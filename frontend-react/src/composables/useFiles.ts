@@ -890,7 +890,7 @@ export async function fetchShareLinkEmails(id: string) {
   return await $fetch<{ items: ShareLinkEmailEntry[]; limits: ShareLinkEmailLimits }>(`/api/files/share/${id}/emails`)
 }
 
-/** 채팅 채널에 파일 메시지로 전송(파일만, 10개·50MB 까지 — 서버 규칙) */
+/** 채팅 채널에 파일 메시지로 전송(파일만, 10개까지 · 크기는 서버 업로드 설정) */
 export async function shareToChannel(channelId: string, paths: string[], message?: string) {
   return await $fetch<{ ok: boolean }>('/api/files/share-channel', { method: 'POST', body: { channel_id: channelId, paths, message: message || null } })
 }

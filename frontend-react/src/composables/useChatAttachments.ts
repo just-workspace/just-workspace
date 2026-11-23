@@ -1,12 +1,12 @@
 /**
  * 채팅 첨부 트레이 + 묶음 전송.
  *
- * 여러 첨부를 **메시지 하나로**(디스코드식, 최대 10개 · 파일당 50MB) 전송한다.
+ * 여러 첨부를 **메시지 하나로**(디스코드식, 최대 10개 · 파일당 상한은 서버의 업로드 설정) 전송한다.
  *  - 트레이 추가 시에는 대기('queued')만 한다(채널·스레드 동일). 항목별 스포일러(spoiler) · 대체 텍스트(alt).
  *  - 전송(sendAttachments) = 낙관적 메시지 한 줄(id 'local-up-…', ChatMessage._upload)을 목록 끝에 추가하고
  *    chatApi22.postAttachments(본문 · reply_to_id · reply_ping · silent · parent_id · also_to_channel 포함)로 업로드한다.
  *    진행률은 해당 줄의 _upload.progress(0–1). 성공 시 서버 메시지로 교체하고, 실패 = state 'failed'(retryUpload),
- *    크기 초과(파일 > 50MB 또는 413) = 'too_large'(재시도 불가, discardUpload 로 삭제만 가능).
+ *    크기 초과(파일 > 상한 또는 413) = 'too_large'(재시도 불가, discardUpload 로 삭제만 가능).
  *  - 구 서버(/attachments 가 404·405)에서는 이전 경로(POST /channels/{id}/upload 파일마다)로 fallback 한다 — 본문은 별도 전송한다.
  *
  * React: const { forChannel, addFiles, remove, setSpoiler, setAlt, ... } = useChatAttachments()
@@ -25,7 +25,8 @@ export type ChatAttachmentStatus = 'queued' | 'uploading' | 'done' | 'error'
 
 /** 한 메시지 첨부 최대 개수 · 파일당 최대 크기(디스코드 · 서버 계약) */
 export const MAX_ATTACHMENTS = 10
-export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
+// 실제 상한은 서버(관리자 업로드 설정, 최대 10GB)가 정하고 넘으면 413 → too_large. 여기선 그 최대치만 미리 거른다.
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024 * 1024
 
 export interface ChatAttachmentResult {
   path: string
@@ -56,7 +57,7 @@ export interface ChatAttachment {
   spoiler: boolean
   /** 대체 텍스트 */
   alt: string | null
-  /** 50MB 초과 — 전송 불가 */
+  /** 상한 초과 — 전송 불가 */
   tooLarge: boolean
 }
 

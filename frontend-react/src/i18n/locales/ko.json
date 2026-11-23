@@ -2927,7 +2927,7 @@
         "failed": "업로드하지 못했습니다",
         "failedDesc": "네트워크가 끊겼습니다",
         "tooLarge": "파일이 너무 큽니다",
-        "tooLargeDesc": "{name} {size} · 한 파일 최대 50 MB",
+        "tooLargeDesc": "{name} {size} · 파일 크기 상한 초과",
         "retry": "다시 시도",
         "discard": "제거"
       },
@@ -3433,8 +3433,8 @@
         "altTitle": "대체 텍스트",
         "altPh": "이미지를 볼 수 없는 사람에게 읽어 줄 설명",
         "altHint": "화면 읽기 프로그램이 이 설명을 읽습니다.",
-        "tooLarge": "50MB를 넘어 보낼 수 없습니다",
-        "tooLargeSend": "50MB를 넘는 첨부를 제거하고 보내십시오",
+        "tooLarge": "크기 상한을 넘어 보낼 수 없습니다",
+        "tooLargeSend": "크기 상한을 넘는 첨부를 제거하고 보내십시오",
         "tooMany": "한 번에 첨부는 {n}개까지입니다"
       },
       "ac": {

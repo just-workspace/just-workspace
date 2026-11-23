@@ -393,8 +393,9 @@ async def upload_chat_file(
     disk_name = f"{unique_prefix}_{safe_name}"
     target = chat_files_dir / disk_name
 
-    # Stream write with size limit (50 MB for chat files)
-    max_bytes = 50 * 1024 * 1024
+    # 파일당 상한 = 관리자 업로드 설정(첨부 경로와 같다)
+    from app.chat.router22 import max_file_bytes
+    max_bytes = await max_file_bytes(db)
     written = 0
     with open(target, "wb") as f:
         while chunk := await file.read(1024 * 1024):
@@ -402,7 +403,7 @@ async def upload_chat_file(
             if written > max_bytes:
                 f.close()
                 target.unlink(missing_ok=True)
-                raise HTTPException(413, "파일 크기가 50MB를 초과합니다")
+                raise HTTPException(413, f"파일 크기가 {max_bytes // (1024 * 1024)}MB를 초과합니다")
             f.write(chunk)
 
     # Determine mime type

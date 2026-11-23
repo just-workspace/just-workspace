@@ -31,7 +31,16 @@ from app.realtime.events import emit_to_channel
 router = APIRouter(prefix="/api/chat", tags=["chat22"])
 
 MAX_FILES = 10
-MAX_FILE_BYTES = 50 * 1024 * 1024
+# 파일당 상한은 파일 업로드와 같은 관리자 설정(general.upload_max_size_mb)을 따른다. 시험에서만 값을 박는다.
+MAX_FILE_BYTES: int | None = None
+
+
+async def max_file_bytes(db: AsyncSession) -> int:
+    if MAX_FILE_BYTES is not None:
+        return MAX_FILE_BYTES
+    from app.admin.settings import get_setting
+    db_max = await get_setting(db, "general.upload_max_size_mb")
+    return (int(db_max) if db_max else get_settings().upload_max_size_mb) * 1024 * 1024
 MAX_ALT = 1024
 
 
@@ -109,7 +118,7 @@ async def upload_attachments(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """파일 1–10개 = 메시지 1개(message_type=file, attachments N). 파일당 50MB. 이미지인 경우 width/height 포함."""
+    """파일 1–10개 = 메시지 1개(message_type=file, attachments N). 파일당 상한은 관리자 업로드 설정. 이미지인 경우 width/height 포함."""
     if not await perms.allowed(db, user, "file.upload", channel_id):
         raise HTTPException(403, "채널 멤버가 아닙니다")
     if not files or len(files) > MAX_FILES:
@@ -132,6 +141,7 @@ async def upload_attachments(
 
     spoiler_idx = _parse_spoilers(spoilers, len(files))
     alt_list = _parse_alts(alts, len(files))
+    limit = await max_file_bytes(db)
     root = Path(get_settings().storage_root) / "chat_files" / channel_id
     root.mkdir(parents=True, exist_ok=True)
     written_paths: list[Path] = []
@@ -146,8 +156,8 @@ async def upload_attachments(
                 written_paths.append(target)
                 while chunk := await f.read(1024 * 1024):
                     size += len(chunk)
-                    if size > MAX_FILE_BYTES:
-                        raise _err(413, "too_large", f"파일 크기가 50MB를 초과합니다: {name}")
+                    if size > limit:
+                        raise _err(413, "too_large", f"파일 크기가 {limit // (1024 * 1024)}MB를 초과합니다: {name}")
                     out.write(chunk)
             mime = f.content_type or mimetypes.guess_type(name)[0] or "application/octet-stream"
             item = {

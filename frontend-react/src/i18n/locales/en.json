@@ -2927,7 +2927,7 @@
         "failed": "Upload failed",
         "failedDesc": "The network connection was lost",
         "tooLarge": "File is too large",
-        "tooLargeDesc": "{name} {size} · max 50 MB per file",
+        "tooLargeDesc": "{name} {size} · over the file size limit",
         "retry": "Try again",
         "discard": "Remove"
       },
@@ -3433,8 +3433,8 @@
         "altTitle": "Alt text",
         "altPh": "Describe the image for people who can't see it",
         "altHint": "Screen readers will read this description.",
-        "tooLarge": "Over 50MB — can't be sent",
-        "tooLargeSend": "Remove attachments over 50MB to send",
+        "tooLarge": "Over the size limit — can't be sent",
+        "tooLargeSend": "Remove attachments over the size limit to send",
         "tooMany": "You can attach up to {n} files at once"
       },
       "ac": {

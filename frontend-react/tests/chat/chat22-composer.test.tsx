@@ -256,11 +256,11 @@ describe('첨부 묶음 보내기', () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     expect(chatStore.getState().messages.find(m => m.id === id)?._upload?.state).toBe('too_large')
   })
-  it('최대 10개 · 50MB 초과 표시', () => {
+  it('최대 10개 · 상한(10GB) 초과 표시', () => {
     const files = Array.from({ length: 12 }, (_, i) => new File(['x'], `f${i}.txt`))
     expect(addFiles('c1', files)).toHaveLength(10)
     const big = new File(['x'], 'big.bin')
-    Object.defineProperty(big, 'size', { value: 51 * 1024 * 1024 })
+    Object.defineProperty(big, 'size', { value: 10 * 1024 * 1024 * 1024 + 1 })
     chatAttachmentsStore.setState({ attachments: [] })
     expect(addFiles('c1', [big])[0].tooLarge).toBe(true)
   })

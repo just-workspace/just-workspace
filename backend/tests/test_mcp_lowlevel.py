@@ -166,6 +166,27 @@ async def test_tool_exception_becomes_ok_false(mcp_client):
     assert payload["ok"] is False and "boom" in payload["error"]
 
 
+async def test_local_only_blocks_connector(mcp_client, monkeypatch):
+    async def blocked(ctx):
+        return True
+    monkeypatch.setattr(http_server, "_local_only_blocked", blocked)
+    async with mcp_client() as ac:
+        r = await ac.post("/api/mcp/read/", json=_rpc("tools/list"), headers=MCP_HEADERS)
+        assert _parse(r)["result"]["tools"] == []
+        r = await ac.post("/api/mcp/read/", json=_rpc("tools/call", {"name": "t_echo", "arguments": {}}),
+                          headers=MCP_HEADERS)
+    payload = json.loads(_parse(r)["result"]["content"][0]["text"])
+    assert payload["ok"] is False and payload["error_code"] == "local_only"
+
+
+async def test_local_only_spares_internal_key(monkeypatch):
+    ctx = http_server.McpContext(
+        user=None, scopes=frozenset({"mcp:read"}),
+        resource=http_server.READ_ENDPOINT.resource, endpoint_scope="mcp:read", internal=True,
+    )
+    assert await http_server._local_only_blocked(ctx) is False
+
+
 async def test_hidden_tool_is_not_callable(mcp_client):
     async with mcp_client() as ac:
         r = await ac.post("/api/mcp/read/", json=_rpc("tools/call", {"name": "t_hidden", "arguments": {}}),

@@ -36,6 +36,11 @@ from app.mcp import writes as _writes
 from app.mcp.http_server import READ_ENDPOINT, WRITE_ENDPOINT
 
 router = APIRouter(prefix="/api/ai-connect", tags=["ai-connect"])
+
+
+async def _ai_local_only(db) -> bool:
+    from app.ai.config import local_only
+    return await local_only(db)
 settings = get_settings()
 
 
@@ -56,6 +61,8 @@ async def connector_info(user: User = Depends(get_current_user), db=Depends(get_
         "read_url": READ_ENDPOINT.resource,
         "write_url": WRITE_ENDPOINT.resource,
         "write_enabled": await _access.write_enabled(db),
+        # 로컬 모델만 쓰기 — 켜져 있으면 커넥터 도구가 모두 막힌다(http_server._local_only_blocked)
+        "local_only": await _ai_local_only(db),
         "token_prefix": pat_store.PAT_PREFIX,
         "token_expiry_days": list(TOKEN_EXPIRY_DAYS),
     }

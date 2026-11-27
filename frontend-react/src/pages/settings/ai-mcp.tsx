@@ -28,7 +28,7 @@ import { UiModal } from '~/components/ui/Modal'
 import { UiSelect } from '~/components/ui/Select'
 import { UiSkeleton } from '~/components/ui/Skeleton'
 
-interface Info { read_url: string; write_url: string; write_enabled: boolean; token_prefix?: string; token_expiry_days?: number[] }
+interface Info { read_url: string; write_url: string; write_enabled: boolean; local_only?: boolean; token_prefix?: string; token_expiry_days?: number[] }
 export interface McpApp {
   key: string
   kind: 'oauth' | 'personal_token'
@@ -144,6 +144,12 @@ export default function Page() {
           : infoError ? <UiErrorTile placement="card" title={t('settings.mcp.infoError')} onRetry={() => void loadInfo()} />
             : info && (
               <div className="flex flex-col gap-5">
+                {info.local_only && (
+                  <div role="alert" className="flex gap-2 rounded-lg border border-border bg-secondary px-3 py-2.5 text-[12.5px] leading-[19px] text-foreground">
+                    <UiIcon name="shield" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    <span>{t('settings.mcp.localOnlyNote')}</span>
+                  </div>
+                )}
                 <div className="flex flex-col gap-2">
                   <div className="flex items-center gap-2">
                     <span className="text-[13px] font-semibold text-foreground">{t('settings.mcp.read')}</span>

@@ -352,6 +352,20 @@ async def allowed_tool_names(ctx: McpContext) -> set[str]:
     return allowed
 
 
+async def _local_only_blocked(ctx: McpContext) -> bool:
+    """관리자가 '로컬 모델만 쓰기'를 켜면 외부 AI 앱(claude.ai 등)의 커넥터도 막는다.
+
+    워크스페이스 내용이 외부 AI 로 나가지 않는다는 설정 취지에 맞춰, 사용자 토큰으로
+    들어온 호출은 도구 목록을 비우고 호출을 거절한다. 내부 고정 키 호출은 외부 AI 가
+    아니므로 그대로 둔다. 호출마다 다시 보므로 켜는 즉시 열린 연결에도 적용된다.
+    """
+    if ctx.internal:
+        return False
+    from app.ai.config import local_only
+    async with async_session() as db:
+        return await local_only(db)
+
+
 async def _disconnected(ctx: McpContext) -> bool:
     """장시간 유지되는 연결(구 SSE)용 — 연결 시에만 인증하므로, 이후 사용자가 연결을 해제했는지 호출마다 재확인한다."""
     if ctx.user is None:
@@ -367,7 +381,7 @@ async def _list_tools(
     _rctx: ServerRequestContext, _params: PaginatedRequestParams | None
 ) -> ListToolsResult:
     ctx = _mcp_ctx.get()
-    if ctx is None or await _disconnected(ctx):
+    if ctx is None or await _disconnected(ctx) or await _local_only_blocked(ctx):
         return ListToolsResult(tools=[])
     names = await allowed_tool_names(ctx)
     return ListToolsResult(tools=[
@@ -382,6 +396,8 @@ async def _call_tool(_rctx: ServerRequestContext, params: CallToolRequestParams)
     ctx = _mcp_ctx.get()
     if ctx is None or await _disconnected(ctx):
         result = {"ok": False, "error": "unauthenticated"}
+    elif await _local_only_blocked(ctx):
+        result = fail("local_only", "이 워크스페이스는 로컬 모델만 쓰도록 설정되어 외부 AI 앱 연결이 막혀 있습니다.")
     else:
         names = await allowed_tool_names(ctx)
         if name not in names:

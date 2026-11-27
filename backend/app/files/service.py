@@ -36,6 +36,14 @@ class AccessDeniedError(Exception):
     pass
 
 
+def _ensure_dir(path: Path) -> None:
+    """디렉터리 생성을 시도한다. 실패(저장소 미마운트·권한)는 무시하고 이후 단계의 존재 확인에 판정을 맡긴다."""
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        logger.warning("개인 폴더 생성 실패: %s (%s)", path, e)
+
+
 def _resolve_virtual_path(virtual_path: str, user: User) -> Path:
     """Resolve a virtual path (my/... or shared/...) to a real filesystem path.
 
@@ -53,6 +61,9 @@ def _resolve_virtual_path(virtual_path: str, user: User) -> Path:
 
     if root_segment == "my":
         base = STORAGE_ROOT / "users" / user.id
+        # 개인 폴더는 최초 사용 시점에 생성한다. 파일 화면 이외의 진입 경로(대시보드의 문서 생성 등)가
+        # 파일 화면보다 먼저 호출되면 폴더가 없어 404 로 실패하였으므로, 경로 해석 단계에서 생성을 보장한다.
+        _ensure_dir(base)
     elif root_segment == "shared":
         base = STORAGE_ROOT / "shared"
     elif root_segment == "users" and user.is_admin:

@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
   acquireInitial, classifyMediaError, detectBrowser, formatElapsed, guestJoinLock, httpsUrlFor, isInsecureContext,
-  joinNoteFor, meterSegments, pairSpeaker, permissionHintKey, rmsLevel, scheduleChime, sinkSelectable,
+  joinNoteFor, memberRoomPath, meterSegments, pairSpeaker, permissionHintKey, rmsLevel, scheduleChime, sinkSelectable,
 } from '~/components/meetings/prejoin'
 
 const err = (name: string) => Object.assign(new Error(name), { name })
@@ -173,5 +173,21 @@ describe('레벨 · 경과 · 차임', () => {
     expect(oscs.length).toBe(3)
     expect(oscs[0].start).toHaveBeenCalledWith(10)
     expect(oscs[2].stop.mock.calls[0][0]).toBeCloseTo(10 + len + 0.02, 5)
+  })
+})
+
+describe('memberRoomPath', () => {
+  it('호스트·초대 대상은 링크로 들어와도 회의 화면으로 전환한다', () => {
+    expect(memberRoomPath({ name: 'kickoff', member_access: 'host' })).toBe('/meetings/room/kickoff')
+    expect(memberRoomPath({ name: '매출 50% 회의', member_access: 'invited' })).toBe('/meetings/room/%EB%A7%A4%EC%B6%9C%2050%25%20%ED%9A%8C%EC%9D%98')
+    expect(memberRoomPath({ request_id: '', status: 'member', room: 'kickoff' } as never)).toBe('/meetings/room/kickoff')
+  })
+  it('게스트는 기존 참가 신청 절차를 유지한다', () => {
+    expect(memberRoomPath({ name: 'kickoff', member_access: null })).toBeNull()
+    expect(memberRoomPath({ name: 'kickoff' })).toBeNull()
+    expect(memberRoomPath({ status: 'approved', room: null })).toBeNull()
+    expect(memberRoomPath({ status: 'pending' })).toBeNull()
+    expect(memberRoomPath({ status: 'member', room: '' })).toBeNull()
+    expect(memberRoomPath(null)).toBeNull()
   })
 })

@@ -1172,12 +1172,37 @@ async def _channel_name(channel_id: str | None) -> str | None:
         return None
 
 
+async def _link_member(meta, uid) -> tuple[str, User] | None:
+    """초대 링크로 들어온 로그인 사용자가 호스트·초대 대상인지 판정 — ("host" | "invited", 사용자), 해당 없으면 None.
+
+    호스트·초대 대상은 목록의 [참여]와 동일하게 토큰 발급(/token)으로 입장한다. 판정 기준은 create_token 과 동일하다
+    (호스트 = meta.host_user_id, 초대 대상 = _is_invited). 과거에는 진입 경로에 따라 호스트가 링크로 들어오면
+    게스트 참가 신청 절차(대기실·비밀번호)가 적용되었다. 판독 실패는 해당 없음(게스트 절차)으로 간주한다.
+    """
+    if not (isinstance(uid, str) and uid) or meta is None:
+        return None
+    try:
+        async with repo.session() as db:
+            user = await db.get(User, uid)
+            if user is None or not user.is_active:
+                return None
+            if meta.host_user_id == uid:
+                return "host", user
+            if await _is_invited(db, meta, user):
+                return "invited", user
+    except Exception:
+        logger.debug("링크 입장자 판정 실패(%s)", getattr(meta, "name", ""), exc_info=True)
+    return None
+
+
 @router.get("/join/{token}", response_model=JoinRoomInfo)
-async def get_join_info(token: str):
+async def get_join_info(token: str, link_uid: str | None = Depends(_optional_user_id)):
     """공유링크 → 회의실 정보 조회 (인증 불요).
 
     종료됐거나 취소된 회의의 링크이면 410 + detail {code: "ended", name, host_name, ended_at} —
     결과 화면이 "'회의' 는 10월 15일 16:00에 끝났습니다" 를 표시한다. 알 수 없는 링크는 404.
+    로그인 사용자가 호스트·초대 대상이면 member_access 에 그 근거를 반환한다 — 입장 화면은 게스트 절차 대신
+    회의 화면(/meetings/room/{name})으로 전환한다.
     """
     _check_configured()
     meta = await store.get_room_by_token(token)
@@ -1186,6 +1211,8 @@ async def get_join_info(token: str):
         if ended:
             raise HTTPException(status_code=410, detail=ended)
         raise HTTPException(status_code=404, detail="유효하지 않은 초대 링크입니다")
+
+    member = await _link_member(meta, link_uid)
 
     # LiveKit에서 실시간 참여자 수 조회
     try:
@@ -1204,6 +1231,7 @@ async def get_join_info(token: str):
         duration_minutes=meta.duration_minutes,
         waiting_room=meta.waiting_room,
         channel_name=await _channel_name(meta.chat_channel_id),
+        member_access=member[0] if member else None,
     )
 
 
@@ -1261,6 +1289,12 @@ async def submit_join_request(token: str, body: JoinRequestCreate,
             await store.remember_link_user(meta.name, link_uid)
         except Exception:
             logger.debug("링크 입장 기록 실패(%s)", meta.name, exc_info=True)
+
+    # 호스트·초대 대상은 게스트 신청을 만들지 않는다(대기실·비밀번호·호스트 알림 없음). 입장은 회의 화면의 토큰 발급으로
+    # 수행한다 — 이전 화면이 신청을 보낸 경우에도 status "member" 로 회의 화면 전환을 지시한다.
+    member = await _link_member(meta, link_uid)
+    if member:
+        return JoinRequestResponse(request_id="", status="member", room=meta.name)
 
     nickname = body.nickname.strip()
     if not nickname or len(nickname) > 30:

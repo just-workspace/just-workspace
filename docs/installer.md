@@ -508,7 +508,7 @@ def remove(ctx, zone_id):       # 연동 해제 및 중지(데이터 볼륨은 �
 | 3 | `environment-to-ini` 로 `app.ini` 의 DB 를 워크스페이스의 PostgreSQL(`gitea` 데이터베이스)로 설정하고 재시작 |
 | 4 | 관리 계정 `jw-admin`(무작위 비밀번호 — backend 전용) |
 | 5 | 관리 토큰 발급 → `GITEA_TOKEN`(backend 는 이 토큰 + `Sudo` 헤더로 사용자 권한을 대행한다). 유효한 토큰이 존재하면 재발급하지 않는다 |
-| 6 | 워크스페이스 OAuth 클라이언트 `gitea` → `OAUTH_CLIENTS_JSON`(리다이렉트 `APP_URL/git/user/oauth2/workspace/callback`) |
+| 6 | 워크스페이스 OAuth 클라이언트 `gitea` → `OAUTH_CLIENTS_JSON`(리다이렉트 `APP_URL/git/user/oauth2/workspace/callback`, `pkce_optional: true` — Gitea 의 OpenID Connect 인증 소스는 PKCE 를 전송하지 않는다). 이 항목 없이 등록된 기존 설치는 렌더링 시 `pkce_optional` 을 보충한다(업데이트의 스택 재작성 포함) |
 | 7 | Gitea 의 인증 소스 `workspace`(OpenID Connect, `APP_URL/oauth/.well-known/openid-configuration`) |
 | 8 | 프런트 경로 `/git/` 검증 |
 

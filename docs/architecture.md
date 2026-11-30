@@ -111,7 +111,7 @@ DB 구조에는 버전 번호가 부여된다(`schema_migrations` 표, 코드가
 ## 인증
 
 - **자체 로그인.** Argon2id 비밀번호 해시, TOTP 2단계 인증과 복구 코드, 서명된 세션 쿠키 + Redis 의 세션 목록(기기별 조회·원격 로그아웃).
-- **OAuth 2.0 / OpenID Connect 제공자**(`backend/app/auth/oauth_provider.py`): 인가 코드 + PKCE, 리프레시 토큰 교체, 동의 화면, RS256 ID 토큰과 JWKS, 동적 클라이언트 등록(RFC 7591). 코드 저장소의 로그인 연동, MCP 커넥터, 데스크톱 앱이 이를 사용한다. 사전 등록 클라이언트는 `OAUTH_CLIENTS_JSON` 으로 지정한다([CONFIG.md](CONFIG.md) 4절).
+- **OAuth 2.0 / OpenID Connect 제공자**(`backend/app/auth/oauth_provider.py`): 인가 코드 + PKCE(필수), RFC 9068 액세스 토큰, 리프레시 토큰 교체, 동의 화면, RS256 ID 토큰과 JWKS(서명 키 정기 교체), introspection·revocation, RP-Initiated Logout·백채널 로그아웃, client_credentials·private_key_jwt, 동적 클라이언트 등록(RFC 7591). 코드 저장소의 로그인 연동, MCP 커넥터, 데스크톱 앱이 이를 사용한다. 사전 등록 클라이언트는 `OAUTH_CLIENTS_JSON` 으로 지정한다([CONFIG.md](CONFIG.md) 4절).
 - **외부 LDAP/AD 로그인**(`ldap_client.py`): 외부 디렉터리로 인증하는 기능이다.
 - **SSO·LDAP 제공 애드온**: `sso` 컨테이너(SAML IdP · SCIM — backend 의 세션을 확인해 재발행한다)와 `ldap` 컨테이너(이 워크스페이스가 LDAP 서버로 동작한다. 비밀번호 검증은 backend 의 내부 API 에 위임한다).
 - **backend 내부 API** `/api/internal/*`: 메일 서버의 로그인 검증, LDAP 컨테이너, 설치 관리자의 알림이 사용한다. `INTERNAL_API_KEY` 로 보호하며, nginx 가 외부에서 유입되는 요청을 404 로 차단한다.

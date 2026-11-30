@@ -251,6 +251,12 @@ def test_bundle_compose_uses_the_variables_render_writes(bundle):
     assert "include /etc/nginx/site.d/headers.conf;" in bundle.read("nginx/security-headers.conf")
 
 
+def test_bundle_nginx_rate_limit_answers_429(bundle):
+    """요청 속도 제한 초과는 429 — 기본값 503 은 화면이 점검·교체 중으로 해석한다."""
+    nginx = bundle.read("nginx/nginx.conf")
+    assert "limit_req_zone" in nginx and "limit_req_status 429;" in nginx
+
+
 # ─── 격리 브라우저: 워크스페이스 자체 주소 ───
 
 

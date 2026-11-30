@@ -2,7 +2,7 @@
  * 이어서 하기(기본 2칸): 탭 [최근 연 것 · 즐겨찾기 · 공유받은 것], 두 줄 행 56 =
  * 종류 아이콘 + 이름 / "종류 · 이유"("어제 편집", "○○님이 공유", "○○님이 수정", "안 읽음 3") + 오른쪽 시각.
  * 최근 파일 · 최근 위키 카드를 통합했다(별도 카드 없음). 행 수 = 상한 − 1(시안).
- * 서버: GET /api/dashboard/continue?tab=… (파일·위키·채널·게시글을 단일 목록으로, 열람 가능한 항목만)
+ * 서버: GET /api/dashboard/continue?tab=all (세 탭을 한 응답으로. 탭마다 파일·위키·채널·게시글을 단일 목록으로, 열람 가능한 항목만)
  * 세 탭이 모두 비어 있어야 빈 카드(맨 아래 그룹)로 이동한다.
  */
 import { useEffect, useState } from 'react'
@@ -55,8 +55,9 @@ export function DashboardContinue() {
   async function load() {
     setError(false)
     try {
-      const all = await Promise.all(TABS.map(tb => $fetch<{ items: ContinueItem[] }>('/api/dashboard/continue', { params: { tab: tb, limit } })))
-      setData(Object.fromEntries(TABS.map((tb, i) => [tb, all[i].items || []])))
+      // 세 탭을 한 요청으로 받는다(tab=all) — 홈 첫 화면의 동시 요청 수를 줄인다
+      const r = await $fetch<{ tabs?: Partial<Record<ContinueTab, ContinueItem[]>> }>('/api/dashboard/continue', { params: { tab: 'all', limit } })
+      setData(Object.fromEntries(TABS.map(tb => [tb, r.tabs?.[tb] || []])))
     } catch { setError(true) }
   }
   useEffect(() => { void load() }, [limit]) // eslint-disable-line react-hooks/exhaustive-deps

@@ -35,6 +35,11 @@ vi.mock('~/lib/api', async (orig) => {
       api.status = { ...api.status, vision: true, model: 'claude-sonnet-4-5' }
       return {}
     }
+    const cp = url.match(/^\/api\/ai\/conversations\/([^/]+)$/)
+    if (cp && method === 'PATCH' && opts?.body?.model_ref !== undefined) {
+      api.status = { ...api.status, vision: true, model: 'claude-sonnet-4-5', selected_ref: opts.body.model_ref, effective_ref: opts.body.model_ref }
+      return { ...api.conversations.find(c => c.id === cp[1]), model_ref: opts.body.model_ref }
+    }
     if (url === '/api/ai/conversations' && method === 'GET') return { conversations: api.conversations, temporary: api.temporary }
     if (url === '/api/ai/conversations' && method === 'POST') return { id: 'new1', title: '새 대화', tools_enabled: false, temporary: false, project_id: opts.body.project_id }
     if (url === '/api/ai/projects') return { projects: api.projects }
@@ -277,6 +282,28 @@ describe('첨부', () => {
     fireEvent.click(screen.getByRole('button', { name: '이미지 읽는 모델로 변경' }))
     await waitFor(() => expect(api.calls.some(c => c.url === '/api/ai/my-settings' && c.opts?.method === 'PUT')).toBe(true))
     expect(api.calls.find(c => c.url === '/api/ai/my-settings')!.opts.body).toEqual({ default_model: 'workspace_advanced' })
+    await waitFor(() => expect(screen.queryByText('보내기 막힘')).toBeNull())
+  })
+
+  it('대화별 모델(model_groups)이 있으면 [이미지 읽는 모델로 변경] = 이 대화의 모델을 이미지 입력 지원 등록 모델로(PATCH model_ref)', async () => {
+    api.status = {
+      ...api.status, vision: false, effective_ref: 'k1:qwen3-27b', default_ref: 'k1:qwen3-27b', selected_ref: '',
+      model_groups: [
+        { connection_id: 'k1', name: '사내 LLM', kind: 'compatible', external: false, models: [{ ref: 'k1:qwen3-27b', id: 'qwen3-27b', label: 'qwen3-27b', external: false, vision: false, is_default: true }] },
+        { connection_id: 'a1', name: 'Anthropic', kind: 'anthropic', external: true, models: [{ ref: 'a1:claude-sonnet-4-5', id: 'claude-sonnet-4-5', label: 'Claude Sonnet', external: true, vision: true }] },
+      ],
+    }
+    api.choices = [{ key: 'workspace', available: true, model: 'qwen3-27b', vision: false, current: true }]
+    api.upload = [{ id: 'img1', name: '랙 사진.png', size: 10, kind: 'image', status: 'ready' }]
+    ;(URL as any).createObjectURL = vi.fn(() => 'blob:preview')
+    ;(URL as any).revokeObjectURL = vi.fn()
+    await openC1()
+    fireEvent.change(screen.getByTestId('ai-file-input'), { target: { files: [new File(['x'], '랙 사진.png', { type: 'image/png' })] } })
+    await screen.findByText('보내기 막힘')
+    fireEvent.click(screen.getByRole('button', { name: '이미지 읽는 모델로 변경' }))
+    await waitFor(() => expect(api.calls.some(c => c.url === '/api/ai/conversations/c1' && c.opts?.method === 'PATCH')).toBe(true))
+    expect(api.calls.find(c => c.url === '/api/ai/conversations/c1' && c.opts?.method === 'PATCH')!.opts.body).toEqual({ model_ref: 'a1:claude-sonnet-4-5' })
+    expect(api.calls.some(c => c.url === '/api/ai/my-settings' && c.opts?.method === 'PUT')).toBe(false)
     await waitFor(() => expect(screen.queryByText('보내기 막힘')).toBeNull())
   })
 

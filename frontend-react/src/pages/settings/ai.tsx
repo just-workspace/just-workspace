@@ -11,6 +11,7 @@ import { useHead } from '~/lib/head'
 import { navigateTo } from '~/lib/router'
 import type { MouseEvent } from 'react'
 import { $fetch } from '~/lib/api'
+import { retryOnNoResponse } from '~/utils/netRetry'
 import { useSiteConfig } from '~/composables/useSiteConfig'
 import { addToast } from '~/composables/useToast'
 import { confirmBox } from '~/composables/useDialog'
@@ -67,6 +68,7 @@ export default function SettingsAiPage() {
   const AI_PROVIDERS = [
     { value: 'openai', label: 'OpenAI', needsKey: true, needsBase: false },
     { value: 'anthropic', label: 'Anthropic', needsKey: true, needsBase: false },
+    { value: 'gemini', label: 'Google Gemini', needsKey: true, needsBase: false },
     { value: 'compatible', label: t('settings.ai.compatible'), needsKey: true, needsBase: true },
     { value: 'ollama', label: t('settings.ai.ollama'), needsKey: false, needsBase: true },
   ]
@@ -106,7 +108,8 @@ export default function SettingsAiPage() {
 
   async function load() {
     try {
-      const st = await $fetch<AiStatus>('/api/ai/status', { credentials: 'include' })
+      // 응답 없는 일시 실패(모바일 백그라운드 중단 등)는 짧은 대기 후 재조회한다
+      const st = await retryOnNoResponse(() => $fetch<AiStatus>('/api/ai/status', { credentials: 'include' }))
       setAiStatus(st)
       if (st?.module_enabled) {
         const [c, m] = await Promise.all([
@@ -226,7 +229,10 @@ export default function SettingsAiPage() {
 
       {!loaded
         ? <UiSkeleton preset="card" framed />
-        : !aiStatus?.module_enabled
+        // 상태 조회 자체가 실패하면 "모듈 비활성"이 아니라 불러오기 실패로 표시한다
+        : !aiStatus
+          ? <UiErrorTile placement="panel" title={t('settings.ai.loadError')} onRetry={() => void load()} />
+        : !aiStatus.module_enabled
           ? <UiEmptyState variant="full" icon="sparkles" title={t('ai.settings.moduleOff')} description={t('ai.settings.moduleOffDesc')} />
           : !my
             ? <UiErrorTile placement="panel" title={t('settings.ai.loadError')} onRetry={() => void load()} />

@@ -75,6 +75,15 @@ function dropRun(key: string) {
   stopped.delete(key)
 }
 
+const noticed = new Set<string>()
+/** 대화 모델 대체 안내 — 답변마다 1회(이어 받기로 동일 이벤트를 다시 수신해도 1회) */
+function notifyModelNotice(messageId: string, text: string) {
+  if (messageId && noticed.has(messageId)) return
+  if (messageId) noticed.add(messageId)
+  addToast('info', text)
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('ai-model-notice'))
+}
+
 /** 메시지에 반영할 이벤트 하나 — 새 메시지 객체를 반환한다. 미지의 이벤트는 그대로 둔다. */
 export function aiApplyEvent(prev: AiRunMsg, ev: string, payload: any): { msg: AiRunMsg; parentId?: string; fallback?: boolean } {
   const msg: AiRunMsg = { ...prev, tools: prev.tools ? prev.tools.map(x => ({ ...x })) : [], writes: prev.writes ? [...prev.writes] : prev.writes, memories: prev.memories ? [...prev.memories] : prev.memories }
@@ -87,6 +96,8 @@ export function aiApplyEvent(prev: AiRunMsg, ev: string, payload: any): { msg: A
     if (payload.parent_id) parentId = payload.parent_id
     if (payload.model) msg.model = payload.model
     msg.ai_generated = payload.ai_generated !== false
+    // 대화에서 선택한 모델을 사용할 수 없어 기본 모델로 답변함 — 1회만 알리고 화면이 상태(모델 피커)를 재조회하도록 한다
+    if (payload.model_notice) notifyModelNotice(String(payload.message_id || ''), String(payload.model_notice))
   }
   // 진행 단계 — 같은 id 가 running → done/failed
   else if (ev === 'step' && payload?.id) msg.steps = aiApplyStep(msg.steps, payload)
@@ -97,6 +108,8 @@ export function aiApplyEvent(prev: AiRunMsg, ev: string, payload: any): { msg: A
   else if (ev === 'partial') msg.content = payload.text || ''
   // 생성된 결과물(문서·묶음) → 결과물 카드
   else if (ev === 'artifact' && (payload?.artifact?.id || payload?.job?.id)) msg.artifacts = [...((msg as any).artifacts ?? []), payload]
+  // 거절로 다른 모델이 이어서 답변함(Anthropic 서버측 폴백) — 답변의 모델 표시를 실제 답변한 모델로
+  else if (ev === 'model_switch' && payload?.to) msg.model = String(payload.to)
   // 모델 창 초과로 앞부분을 이번 답변에서 제외함(화면이 대화 최상단에 안내)
   else if (ev === 'context_trimmed' && payload?.dropped) msg.trimmed = { dropped: Number(payload.dropped) || 0, window: Number(payload.window) || 0 }
   // 제공자가 이어 쓰기를 수용하지 못함 → 처음부터 재생성

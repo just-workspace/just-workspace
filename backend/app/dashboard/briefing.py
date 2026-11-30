@@ -62,7 +62,7 @@ async def _availability(db: AsyncSession, user: User):
     """(제공자 설정 | None, 외부 여부, 막힌 이유 | None)."""
     if not is_module_enabled("ai"):
         return None, False, "module_off"
-    cfg, _personal = await ai_config.resolve_provider_for_user(db, user)
+    cfg, _personal = await ai_config.resolve_provider_for_user(db, user, feature="briefing")
     if cfg is None:
         return None, False, "not_configured"
     external = ai_config._is_external(cfg.kind, cfg.base)

@@ -22,6 +22,9 @@ class AIConversation(Base):
     temporary: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # 프로젝트에 연결된 대화(ai_projects.id). FK 는 설정하지 않는다(프로젝트를 삭제해도 대화는 유지되고 연결만 해제된다).
     project_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    # 대화별 모델 선택. "<연결 id>:<모델 id>"(관리자 등록 연결) 또는 "personal"(개인 API 키).
+    # NULL = 사용자 기본 모델(설정 › AI) → 워크스페이스 기본 순으로 결정한다. 스키마 단계 3 이 nullable 로 추가한다.
+    model_ref: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc),
@@ -168,3 +171,34 @@ class AIAttachment(Base):
     extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     meta: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON — docread meta(쪽·시트·note)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class AIConnection(Base):
+    """관리자가 등록한 AI 제공자 연결(복수). 사용자는 연결마다 노출된 모델 중에서 대화별로 선택한다.
+
+    kind: anthropic | openai | gemini | ollama | compatible. base_url 은 비우면 제공자 기본 주소.
+    auth_mode: api_key(저장 키) | wif(Anthropic ID 페더레이션 — wif 열의 조직·규칙·워크스페이스·서비스 계정 ID).
+    api_key_enc: app.mail.crypto.encrypt_password 로 암호화한 키. 화면·API 응답으로 반환하지 않는다.
+    models: JSON 배열 [{id, label?, vision?}] — 사용자에게 표시되는 모델. 비어 있으면 해당 연결은 선택할 수 없다.
+    options: JSON {max_tokens, effort, refusal_fallback} — effort·refusal_fallback 은 Anthropic 전용.
+    워크스페이스 기본·고급 모델은 SystemSetting(ai.models.default · ai.models.advanced)에 "<연결 id>:<모델 id>" 로 저장한다.
+    """
+
+    __tablename__ = "ai_connections"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    name: Mapped[str] = mapped_column(String(100), default="")
+    kind: Mapped[str] = mapped_column(String(20))
+    base_url: Mapped[str] = mapped_column(String(500), default="")
+    auth_mode: Mapped[str] = mapped_column(String(16), default="api_key")
+    api_key_enc: Mapped[str] = mapped_column(Text, default="")
+    wif: Mapped[str] = mapped_column(Text, default="{}")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    models: Mapped[str] = mapped_column(Text, default="[]")
+    options: Mapped[str] = mapped_column(Text, default="{}")
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )

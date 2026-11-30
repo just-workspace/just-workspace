@@ -195,7 +195,7 @@ async def test_step_2_adds_the_homes_for_state_that_lived_in_redis(eng):
     }
 
     result = await mg.migrate(eng, log=quiet)
-    assert [v for v, _ in result.applied] == [2]
+    assert [v for v, _ in result.applied] == list(range(2, sv.SCHEMA_VERSION + 1))
     assert await mg.find_drift(eng) == []
     assert await scalar(eng, "SELECT email FROM mail_accounts WHERE id = 'a1'") == "x@example.com"
     assert await scalar(eng, "SELECT last_seen_uid FROM mail_accounts WHERE id = 'a1'") is None

@@ -208,6 +208,7 @@ LOOPS: list[tuple[str, str]] = [
     ("calendar", "app.main:_calendar_subscription_loop"),    # 외부 캘린더 구독(.ics) 갱신
     ("rbi", "app.rbi.service:run_reaper"),                   # 격리 브라우저 세션 정리
     ("ai", "app.ai.ops_retention:run_ai_retention"),         # AI 감사 기록·피드백 스냅샷 정리
+    ("ai", "app.ai.wif:run_workload_token_writer"),          # 다른 워크로드용 Anthropic ID 토큰 파일(JW_WIF_WORKLOADS 미지정 시 즉시 종료)
 ]
 
 # 실시간 소켓(app/realtime/socket.py)이 클라이언트로부터 수신하는 프레임의 처리기.

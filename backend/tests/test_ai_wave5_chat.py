@@ -152,13 +152,13 @@ async def test_edit_keeps_only_chosen_attachments(env):
 
 
 async def test_model_choices_vision(env):
-    async def resolve_provider(db_, advanced=False):
+    async def resolve_provider(db_, advanced=False, feature=None):
         return ProviderConfig(kind="anthropic", model="claude-sonnet-4-5") if advanced else ProviderConfig(kind="compatible", model="qwen3-27b")
 
     async def get_cfg(db_):
         return {"advanced_model": "claude-sonnet-4-5", "governance": {"allow_user_keys": False}}
 
-    async def resolve_for_user(db_, user):
+    async def resolve_for_user(db_, user, **_kw):
         return ProviderConfig(kind="compatible", model="qwen3-27b"), False
     env.mp.setattr(ai_config, "resolve_provider", resolve_provider)
     env.mp.setattr(ai_config, "get_ai_config", get_cfg)

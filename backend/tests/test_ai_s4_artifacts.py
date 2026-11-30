@@ -278,7 +278,7 @@ async def test_save_quota_and_stale_job(env, monkeypatch):
         writes.call_context.reset(t)
     aid = r["result"]["result"]["artifact"]["id"]
 
-    async def tiny(db_, user):
+    async def tiny(db_, user, **_kw):
         return 10
     monkeypatch.setattr(arts, "quota_room", tiny)
     with pytest.raises(HTTPException) as e:

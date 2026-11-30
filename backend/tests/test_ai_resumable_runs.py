@@ -303,7 +303,7 @@ async def test_streaming_without_heartbeat_is_interrupted(env, monkeypatch):
     out = await ai_router.get_messages.__wrapped__(env["conv"], user=env["alice"], db=db)
     assert out["messages"][-1]["status"] == "streaming"
     # 생성 중에는 이어 받기·재생성 거부
-    async def _prov(db, user):
+    async def _prov(db, user, **_kw):
         return CFG, False
     monkeypatch.setattr(ai_config, "resolve_provider_for_user", _prov)
     for call in (ai_router.chat_regenerate, ai_router.chat_continue):

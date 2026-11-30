@@ -37,7 +37,7 @@ async def env(db, monkeypatch, tmp_path):
         yield db
     monkeypatch.setattr(ai_router, "async_session", _session)
 
-    async def resolve(db_, user):
+    async def resolve(db_, user, **_kw):
         return CFG, False
     monkeypatch.setattr(ai_config, "resolve_provider_for_user", resolve)
     monkeypatch.setattr(ai_att, "ATTACH_DIR", str(tmp_path / "att"))
@@ -473,7 +473,7 @@ async def test_image_attachment_needs_vision(env):
         await _chat(env, cid, "이 사진 봐 줘", attachment_ids=[img["id"]])
     assert ei.value.status_code == 400 and "이미지를 읽지 못합니다" in ei.value.detail
 
-    async def resolve(db_, user):
+    async def resolve(db_, user, **_kw):
         return VISION_CFG, False
     env.mp.setattr(ai_config, "resolve_provider_for_user", resolve)
     await _chat(env, cid, "이 사진 봐 줘", attachment_ids=[img["id"]])

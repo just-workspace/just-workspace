@@ -208,7 +208,7 @@ async def test_briefing_availability_reasons(db, monkeypatch):
     assert (await br._availability(db, alice))[2] == "module_off"
     monkeypatch.setattr(br, "is_module_enabled", lambda m: True)
 
-    async def none_cfg(db, user):
+    async def none_cfg(db, user, **_kw):
         return None, False
     monkeypatch.setattr(br.ai_config, "resolve_provider_for_user", none_cfg)
     assert (await br._availability(db, alice))[2] == "not_configured"
@@ -216,7 +216,7 @@ async def test_briefing_availability_reasons(db, monkeypatch):
     class Ext:
         kind, base = "openai", "https://api.openai.com"
 
-    async def ext_cfg(db, user):
+    async def ext_cfg(db, user, **_kw):
         return Ext(), False
     monkeypatch.setattr(br.ai_config, "resolve_provider_for_user", ext_cfg)
     # 외부 제공자 + 관리자가 외부 개인데이터를 차단한 상태(기본값) → 브리핑 불가, 활성화도 거부

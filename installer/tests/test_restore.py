@@ -36,6 +36,7 @@ OLD_ENV = {
     "LETSENCRYPT_EMAIL": "ops@example.com",
     "BRAND_COLOR": "#123456",
     "OAUTH_DYNAMIC_CLIENTS_MAX": "5",
+    "SAML_SPS_JSON": '{"https://sp.example.org/saml/metadata":{"acs_url":"https://sp.example.org/saml/acs"}}',
     "GPU_HOST_IP": "192.168.10.99",
     "MCP_PUBLIC_URL": "https://mcp.old.example.com",
     "BACKEND_WORKERS": "8",
@@ -123,6 +124,7 @@ def test_merge_carries_keys_overrides_address_and_makes_new(bundle, catalog):
     # 이전하는 항목: 암호화 키·DB 비밀번호·구역 키·설치 id·코드 저장소 토큰
     assert carried["SECRET_KEY"] == OLD_KEY and carried["DB_PASSWORD"] == SECRETS["DB_PASSWORD"]
     assert carried["JW_INSTALL_ID"] == BACKUP_ID and carried["GITEA_TOKEN"] == "b" * 40
+    assert carried["SAML_SPS_JSON"] == OLD_ENV["SAML_SPS_JSON"]                         # 관리자가 직접 지정한 변수(render.MANUAL_ENV)
     # 신규 생성 항목: 설치 관리자 내부 키는 이전하지 않는다
     assert "JW_INSTALLER_KEY" not in carried
 
@@ -147,6 +149,7 @@ def test_merge_carries_keys_overrides_address_and_makes_new(bundle, catalog):
     files = render.render(answers, {**carried, "JW_INSTALLER_KEY": "n" * 48, render.EXTRA_ENV_KEY: extra}, facts, bundle)
     env = envfile.parse(files[".env"])
     assert env["SECRET_KEY"] == OLD_KEY and env["JW_INSTALL_ID"] == BACKUP_ID          # 이전한 항목
+    assert env["SAML_SPS_JSON"] == OLD_ENV["SAML_SPS_JSON"]
     assert env["APP_NAME"] == "Acme Workspace" and env["BRAND_COLOR"] == "#123456"
     assert env["DOMAIN"] == "example.com" and env["ADMIN_EMAILS"] == "root@example.com"
     assert env["APP_URL"] == "https://new.example.com" and env["GIT_SSH_DOMAIN"] == "new.example.com"   # 덮어쓴 항목

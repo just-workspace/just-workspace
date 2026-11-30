@@ -75,8 +75,8 @@ export default function Page() {
 
   function goAfterLogin() {
     const dest = redirectTo
-    // /oauth/·/rbi-login 은 앱 화면이 아닌 서버 경로(격리 브라우저 SSO 홉 — app/rbi/site.py) — 전체 페이지 이동
-    if (dest.startsWith('https://') || dest.startsWith('/oauth/') || dest === '/rbi-login' || dest.startsWith('/rbi-login?')) {
+    // /oauth/·/rbi-login·/sso/ 는 앱 화면이 아닌 서버 경로(격리 브라우저 SSO 홉 — app/rbi/site.py, SAML IdP — sso/) — 전체 페이지 이동
+    if (dest.startsWith('https://') || dest.startsWith('/oauth/') || dest.startsWith('/sso/') || dest === '/rbi-login' || dest.startsWith('/rbi-login?')) {
       window.location.href = dest
     } else {
       void navigateTo(dest)

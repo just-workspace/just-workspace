@@ -39,6 +39,10 @@ DKIM_SELECTOR = "default"
 # 설치 관리자가 자체적으로 기록하는 변수 중에서는 `CARRIED_ENV` 만 이 값으로 교체하고, 관리 대상이 아닌 변수는 끝에 추가한다.
 EXTRA_ENV_KEY = "_extra_env"
 CARRIED_ENV = ("APP_NAME", "DOMAIN", "ADMIN_EMAILS")
+# 설정 화면이 없어 관리자가 `.env` 에서 직접 지정하는 변수. 재작성 시에도 소실되지 않도록 값을 `env.secret.json` 에 보관하고,
+# 재작성 직전에 현재 `.env` 의 값을 반영한다(settle_manual_env). `MANUAL_WRITTEN_KEY` 는 직전에 기록한 값이다.
+MANUAL_ENV = ("SAML_SPS_JSON",)
+MANUAL_WRITTEN_KEY = "_manual_env_written"
 CERT_ROOT = "/etc/letsencrypt/live"
 SITE_CA_FILE = "site-ca/ca.pem"                         # 스택 폴더 기준 — 업로드한 인증서의 발급 CA(동반된 체인 + 별도 업로드한 CA, 적용 엔진이 기록)
 SITE_CA_MOUNT = "/etc/ssl/certs/jw-site-ca.pem"         # 컨테이너 내 — 코드 저장소는 시스템 CA 폴더의 파일로 읽고, backend 는 기동 시 CA 번들에 추가
@@ -374,6 +378,10 @@ def env_sections(answers: Answers, secrets: dict, facts: Facts, plan: Plan,
         ]))
     else:
         sections.append(("격리 브라우저", [("RBI_PUBLISH_IP", f"{plan.net_prefix}.1")]))
+    sections.append(("SSO", [
+        # SAML SP 등록부(ws-sso). `.env` 에서 직접 지정한다 — 형식은 sso/README.md
+        ("SAML_SPS_JSON", s("SAML_SPS_JSON")),
+    ]))
     sections.append(("인증서 · 앞단", [
         ("LETSENCRYPT_EMAIL", answers.access.acme_email or (f"admin@{d}" if d and not v.is_ip(d) else "")),
         ("ACME_DOMAINS", ",".join(plan.cert_names)),
@@ -404,6 +412,32 @@ def settle_source_url(store, facts: Facts, stack_dir) -> None:
     if want != (facts.source_url or ""):
         facts.source_url = want or None
         store.update_facts(source_url=facts.source_url)
+
+
+def settle_manual_env(store, stack_dir) -> None:
+    """`MANUAL_ENV` 변수의 현재 `.env` 값을 보관값에 반영한다 — 스택 파일 기록 직전에 호출한다.
+
+    `.env` 의 값이 직전에 기록한 값과 다르면 관리자가 직접 수정한 것으로 보고 해당 값을 채택한다. 동일하면 보관값을 유지한다
+    (복원으로 보관값이 변경된 직후에는 `.env` 가 이전 값을 담고 있으므로 이를 채택하지 않는다). 변수가 없는 `.env`(이 기능이
+    없던 버전에서 기록한 파일)는 변경 없음으로 처리한다. 반영 후의 보관값을 "직전에 기록한 값"으로 함께 저장한다.
+    """
+    current: dict[str, str] = {}
+    try:
+        for line in (stack_dir / ".env").read_text(encoding="utf-8").splitlines():
+            key, sep, raw = line.partition("=")
+            if sep and key in MANUAL_ENV:
+                current[key] = envfile.unquote(raw.strip())
+    except OSError:
+        pass
+    stored = store.env_secrets()
+    written = stored.get(MANUAL_WRITTEN_KEY) if isinstance(stored.get(MANUAL_WRITTEN_KEY), dict) else {}
+    changes: dict = {}
+    for key in MANUAL_ENV:
+        if key in current and current[key] != written.get(key, "") and current[key] != stored.get(key, ""):
+            changes[key] = current[key]
+    final = {key: changes.get(key, stored.get(key, "")) for key in MANUAL_ENV}
+    if changes or final != written:
+        store.update_env_secrets({**changes, MANUAL_WRITTEN_KEY: final})
 
 
 def carry_extra_env(sections: list[tuple[str, list[tuple[str, str]]]], extra) -> list[tuple[str, list[tuple[str, str]]]]:

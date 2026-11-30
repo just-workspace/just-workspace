@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import text
@@ -32,6 +33,12 @@ _signer = URLSafeTimedSerializer(settings.secret_key)
 
 engine = create_async_engine(settings.database_url, pool_pre_ping=True, pool_size=5)
 Session = async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def get_db():
+    """FastAPI 의존성. 테스트는 dependency_overrides 로 교체한다."""
+    async with Session() as db:
+        yield db
 
 
 @dataclass(frozen=True)
@@ -94,8 +101,17 @@ def _to_identity(row) -> tuple[Identity, int]:
     )
 
 
-async def resolve_session(db: AsyncSession, cookie: str | None) -> Identity | None:
-    """backend 가 발급한 ws_session 쿠키를 검증하여 사용자를 반환한다.
+@dataclass(frozen=True)
+class SessionInfo:
+    """검증을 통과한 세션. signed_at 은 쿠키 서명 시각이다(backend 가 로그인 시 서명한다)."""
+
+    identity: Identity
+    signed_at: datetime
+    sid: str
+
+
+async def resolve_session_info(db: AsyncSession, cookie: str | None) -> SessionInfo | None:
+    """backend 가 발급한 ws_session 쿠키를 검증하여 세션 정보를 반환한다.
 
     서명 검증 → 사용자 조회 → **token_version 대조**까지 수행한다. tv 를 확인하지 않으면
     비밀번호 변경이나 강제 로그아웃으로 폐기된 쿠키가 여기서 계속 유효하다.
@@ -106,7 +122,7 @@ async def resolve_session(db: AsyncSession, cookie: str | None) -> Identity | No
     if not cookie:
         return None
     try:
-        data = _signer.loads(cookie, max_age=SESSION_MAX_AGE)
+        data, signed_at = _signer.loads(cookie, max_age=SESSION_MAX_AGE, return_timestamp=True)
     except BadSignature:
         return None
     if not isinstance(data, dict) or "user_id" not in data:
@@ -121,4 +137,25 @@ async def resolve_session(db: AsyncSession, cookie: str | None) -> Identity | No
     if data.get("tv") != token_version:
         logger.info("세션 거부: token_version 불일치 user=%s", identity.username)
         return None
-    return identity
+    return SessionInfo(identity=identity, signed_at=signed_at, sid=str(data.get("sid") or ""))
+
+
+async def resolve_session(db: AsyncSession, cookie: str | None) -> Identity | None:
+    """resolve_session_info 의 결과에서 신원만 반환한다."""
+    info = await resolve_session_info(db, cookie)
+    return info.identity if info else None
+
+
+async def get_group_names(db: AsyncSession, user_id: str) -> list[str]:
+    """사용자가 속한 워크스페이스 그룹 이름(groups·group_members 는 backend 소유, 읽기 전용)."""
+    rows = (
+        await db.execute(
+            text(
+                "SELECT g.name FROM groups g "
+                "JOIN group_members m ON m.group_id = g.id "
+                "WHERE m.user_id = :u"
+            ),
+            {"u": user_id},
+        )
+    ).scalars().all()
+    return sorted({r for r in rows if r})

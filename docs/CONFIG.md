@@ -16,6 +16,7 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 | 고정 | 설치 관리자가 지정한 값 |
 | 구역 | 구역 활성화 시 설치 관리자가 설정한다 |
 | 수동 | 설치 관리자가 기록하지 않는다. 필요한 경우 `.env` 에 직접 기재한다(비우면 기본값) |
+| 수동(유지) | `.env` 에 직접 기재한다. 설치 관리자는 재작성 직전에 현재 `.env` 의 값을 보관하고 그대로 다시 기록한다 |
 
 ## 1. `.env` 변수
 
@@ -128,6 +129,7 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 |---|---|---|---|
 | `OAUTH_CLIENTS_JSON` | `{}` | 사전 등록 OAuth 클라이언트([4절](#4-oauth_clients_json--정적-클라이언트)). 코드 저장소 구역을 활성화하면 `gitea` 항목이 추가된다 | 구역 |
 | `OAUTH_DYNAMIC_CLIENTS_MAX` | `500` | 동적 등록(RFC 7591) 클라이언트의 전체 상한 | 수동 |
+| `SAML_SPS_JSON` | (비움) | SAML SP 등록부(ws-sso, `sso` 프로파일). SP entityID 를 키로 하는 JSON 객체 — 형식은 [sso/README.md](../sso/README.md). 설치 관리자로 설치한 경우에도 `.env` 에서 직접 기재하며, 재작성 시 값이 유지된다 | 수동(유지) |
 | `MCP_PUBLIC_URL` | (비움 = `APP_URL`) | MCP 리소스 서버의 공개 주소(전용 하위 도메인을 사용하는 경우) — [CONNECTOR.md](CONNECTOR.md) | 고정(비움) |
 | `MCP_INTERNAL_TOOLS_ENABLED` / `MCP_API_KEY` | `false` / (비움) | 사용자 없이 동작하는 내부 도구용 고정 키 방식. 두 값이 모두 설정되어야 활성화된다 | 수동 |
 | `MCP_RESPONSE_MAX_CHARS` | `40000` | MCP 도구 응답 1건의 상한(글자 수) | 수동 |

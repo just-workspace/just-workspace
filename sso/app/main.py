@@ -4,12 +4,13 @@
 유지하고, 여기서는 backend 가 발급한 세션을 검증해 신원을 확인한 뒤 각 프로토콜
 형식으로 재발행한다. 상세 사유는 app/identity.py 참고.
 
-현재 단계: 골격 + 신원 조회 경계 검증. SAML/SCIM 은 이 위에 구현한다.
+현재 단계: 신원 조회 경계 + SAML 2.0 IdP(app/saml_router.py). SCIM 은 이 위에 구현한다.
 """
 
 import logging
+from contextlib import asynccontextmanager
 
-from fastapi import Cookie, Depends, FastAPI, HTTPException
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import secret_guard
@@ -26,14 +27,36 @@ if not secret_guard.enforce([
 ]):
     raise SystemExit(1)
 
-from app.identity import SESSION_COOKIE, Session, list_users, resolve_session  # noqa: E402
+from app.identity import SESSION_COOKIE, get_db, list_users, resolve_session  # noqa: E402
+from app.saml_router import get_idp  # noqa: E402
+from app.saml_router import router as saml_router  # noqa: E402
 
-app = FastAPI(title="just-workspace SSO", docs_url=None, redoc_url=None)
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # 기동 시점에 SAML IdP 를 구성한다: 서명 키가 없으면 여기서 생성하고, SAML_SPS_JSON 형식
+    # 오류는 예외로 기동을 실패시킨다. 최초 요청 시점까지 지연하면 설정 오류가 늦게, 사용자 화면에서 드러난다.
+    idp = get_idp()
+    logger.info("SAML IdP 준비 완료 entity_id=%s 등록 SP=%d", idp.entity_id, len(idp.sps))
+    yield
 
 
-async def get_db():
-    async with Session() as db:
-        yield db
+app = FastAPI(
+    title="just-workspace SSO", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
+)
+app.include_router(saml_router)
+
+# 응답이 자체 CSP 를 지정하지 않은 경우의 기본값. nginx 는 /sso/ 에 전역 CSP 를 추가하지 않으므로
+# (form-action 'self' 가 SP 로의 POST 를 차단하기 때문 — nginx.conf 참고) 여기서 지정한다.
+_DEFAULT_CSP = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("Content-Security-Policy", _DEFAULT_CSP)
+    response.headers.setdefault("Cache-Control", "no-store")
+    return response
 
 
 @app.get("/sso/health")

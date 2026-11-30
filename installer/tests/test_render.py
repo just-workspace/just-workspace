@@ -285,3 +285,49 @@ def test_pkce_exempt_builtin_fills_legacy_gitea_entry():
     assert render.pkce_exempt_builtin(explicit) == explicit
     assert render.pkce_exempt_builtin('{"other":{"secret":"s"}}') == '{"other":{"secret":"s"}}'
     assert render.pkce_exempt_builtin("not json") == "not json"
+
+
+class _EnvStore:
+    """settle_manual_env 시험용 — env.secret.json 의 읽기·병합만 흉내 낸다."""
+
+    def __init__(self, data: dict | None = None):
+        self.data = dict(data or {})
+
+    def env_secrets(self) -> dict:
+        return dict(self.data)
+
+    def update_env_secrets(self, changes: dict) -> dict:
+        self.data.update(changes)
+        return dict(self.data)
+
+
+def test_settle_manual_env_adopts_hand_edit_and_survives_rerender(tmp_path):
+    from app import envfile
+
+    sps = '{"https://sp.example.com/saml/metadata":{"acs_url":"https://sp.example.com/saml/acs"}}'
+    store = _EnvStore()
+    # 이 기능이 없던 버전에서 기록한 .env — 변수가 없으면 변경 없음
+    (tmp_path / ".env").write_text("APP_URL=https://ws.example.com\n", encoding="utf-8")
+    render.settle_manual_env(store, tmp_path)
+    assert store.data.get("SAML_SPS_JSON", "") == "" and store.data[render.MANUAL_WRITTEN_KEY] == {"SAML_SPS_JSON": ""}
+    # 관리자가 .env 에 직접 기재 → 보관값으로 채택
+    (tmp_path / ".env").write_text(f"SAML_SPS_JSON={envfile.quote(sps)}\n", encoding="utf-8")
+    render.settle_manual_env(store, tmp_path)
+    assert store.data["SAML_SPS_JSON"] == sps
+    # 재작성 후에도 동일 값 유지(동일 값이면 변경 없음)
+    (tmp_path / ".env").write_text(f"SAML_SPS_JSON={envfile.quote(store.data['SAML_SPS_JSON'])}\n", encoding="utf-8")
+    render.settle_manual_env(store, tmp_path)
+    assert store.data["SAML_SPS_JSON"] == sps
+    # 관리자가 값을 비우면 비운 값을 채택
+    (tmp_path / ".env").write_text("SAML_SPS_JSON=\n", encoding="utf-8")
+    render.settle_manual_env(store, tmp_path)
+    assert store.data["SAML_SPS_JSON"] == ""
+
+
+def test_settle_manual_env_keeps_restored_value(tmp_path):
+    # 복원 직후: 보관값은 백업의 값, .env 는 직전에 기록한 빈 값 → 보관값 유지
+    sps = '{"https://sp.example.com/m":{"acs_url":"https://sp.example.com/acs"}}'
+    store = _EnvStore({"SAML_SPS_JSON": sps, render.MANUAL_WRITTEN_KEY: {"SAML_SPS_JSON": ""}})
+    (tmp_path / ".env").write_text("SAML_SPS_JSON=\n", encoding="utf-8")
+    render.settle_manual_env(store, tmp_path)
+    assert store.data["SAML_SPS_JSON"] == sps and store.data[render.MANUAL_WRITTEN_KEY] == {"SAML_SPS_JSON": sps}

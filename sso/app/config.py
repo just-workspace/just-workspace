@@ -20,11 +20,26 @@ class Settings(BaseSettings):
     # SAML IdP entityID. 관례상 메타데이터 URL 을 사용한다.
     saml_entity_id: str = ""
 
+    # SAML SP 등록부(JSON 객체, 키 = SP entityID). 형식은 sso/README.md 참고.
+    # backend 의 OAUTH_CLIENTS_JSON 과 동일한 정적 등록 방식이다. 비어 있으면 등록된 SP 가 없는
+    # 상태로 동작한다(메타데이터는 제공하고, 인증 요청은 모두 거부한다).
+    saml_sps_json: str = ""
+
+    # IdP 서명 키·인증서 보관 위치. compose 는 sso-data 명명 볼륨을 이 경로에 마운트한다.
+    sso_data_dir: str = "/data"
+
+    # xmlsec1 실행 파일 경로. 비우면 PATH 에서 탐색한다(이미지에는 /usr/bin/xmlsec1).
+    xmlsec_binary: str = ""
+
     log_level: str = "INFO"
 
     @property
     def entity_id(self) -> str:
-        return self.saml_entity_id or f"{self.public_url.rstrip('/')}/sso/saml/metadata"
+        return self.saml_entity_id or f"{self.base_url}/sso/saml/metadata"
+
+    @property
+    def base_url(self) -> str:
+        return self.public_url.rstrip("/")
 
 
 settings = Settings()

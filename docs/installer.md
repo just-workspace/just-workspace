@@ -443,6 +443,7 @@ compose 는 저장소 볼륨(`ws-storage-data`)을 `external` 로 사용한다. 
 | `RBI_PUBLISH_IP` | 파생 | 내부 대역의 `.1` |
 | `RBI_PROTECTED` | 감지 | 격리 브라우저인 경우 이 서버의 주소와 기본 게이트웨이(사전 점검이 감지한 값, 사설 주소만), 프런트 프록시의 내부 주소가 확인되면 해당 주소도 포함. 감지하지 못하면 빈 값 |
 | `LDAP_PLAIN_BIND` | 고정 | `127.0.0.1` |
+| `SAML_SPS_JSON` | 유지 | 관리자가 `.env` 에 직접 기재하는 SAML SP 등록부. 재작성 직전에 현재 `.env` 의 값이 직전에 기록한 값과 다르면 보관값으로 채택하고(`render.settle_manual_env`), 보관값을 기록한다. 복원 시 백업의 값을 승계한다 |
 | `LETSENCRYPT_EMAIL` | 입력/파생 | `access.acme_email` 또는 `admin@DOMAIN` |
 | `ACME_DOMAINS` | 파생 | 인증서에 포함될 이름(첫 번째 이름 = 접속 주소) |
 | `RP_LAN_IP` / `HAIRPIN_HOST` | 파생 | 컨테이너가 접속 주소로 회귀 접속(hairpin)할 때의 우회 경로. 직접 수신하는 구성: 내장 nginx(`<내부 대역>.2`). `proxy`: 프록시 주소가 단일 주소이면 해당 주소, 그 외에는 비활성(`hairpin-off.invalid`) |
@@ -691,7 +692,7 @@ node installer/e2e/update-home-ui.cjs --url https://<접속 주소> --addr <서�
 
 | 구분 | 대상 |
 |---|---|
-| **백업에서 승계한다** | 비밀값 전체 — 암호화 키 `SECRET_KEY`(변경되면 DB 내 암호화된 값을 복호화할 수 없다), `INTERNAL_API_KEY`, `DB_PASSWORD`(코드 저장소의 설정 파일에도 기록되어 있다), 구역별 키·토큰, `SMTP_PASSWORD`, `GITEA_TOKEN`, `OAUTH_CLIENTS_JSON`. **소스 주소**(`JW_SOURCE_URL` — 수정본의 소스를 가리키던 서버는 이전 후에도 해당 주소를 가리켜야 한다. 신규 설치 관리자에 `-e JW_SOURCE_URL` 을 지정한 경우 그 값이 우선한다). **설치 id**(`JW_INSTALL_ID` — 저장소 마커와 일치해야 한다. 설치 관리자의 `install.json` 도 이 값으로 변경한다). 구역 목록, 메일 종류·메일 도메인(`DOMAIN` — 계정의 메일 주소), 외부 SMTP, 코드 저장소 이미지, `ADMIN_EMAILS`, `APP_NAME`, 인증서 연락처. 또한 설치 관리자가 관리하지 않는 변수(브랜드·기능 플래그·상한 등)는 `.env` 말미의 "백업에서 옮겨 온 설정"에 그대로 기록한다 |
+| **백업에서 승계한다** | 비밀값 전체 — 암호화 키 `SECRET_KEY`(변경되면 DB 내 암호화된 값을 복호화할 수 없다), `INTERNAL_API_KEY`, `DB_PASSWORD`(코드 저장소의 설정 파일에도 기록되어 있다), 구역별 키·토큰, `SMTP_PASSWORD`, `GITEA_TOKEN`, `OAUTH_CLIENTS_JSON`. SAML SP 등록부(`SAML_SPS_JSON`). **소스 주소**(`JW_SOURCE_URL` — 수정본의 소스를 가리키던 서버는 이전 후에도 해당 주소를 가리켜야 한다. 신규 설치 관리자에 `-e JW_SOURCE_URL` 을 지정한 경우 그 값이 우선한다). **설치 id**(`JW_INSTALL_ID` — 저장소 마커와 일치해야 한다. 설치 관리자의 `install.json` 도 이 값으로 변경한다). 구역 목록, 메일 종류·메일 도메인(`DOMAIN` — 계정의 메일 주소), 외부 SMTP, 코드 저장소 이미지, `ADMIN_EMAILS`, `APP_NAME`, 인증서 연락처. 또한 설치 관리자가 관리하지 않는 변수(브랜드·기능 플래그·상한 등)는 `.env` 말미의 "백업에서 옮겨 온 설정"에 그대로 기록한다 |
 | **신규 입력값으로 대체한다** | `APP_URL`, `GITEA_EXTERNAL_URL`, `GIT_SSH_DOMAIN`, `RBI_PUBLIC_ORIGIN`, `ACME_DOMAINS`, `DEPLOY_MODE`, `COMPOSE_PROFILES`, `HAIRPIN_HOST`·`RP_LAN_IP`, `JW_NET_PREFIX`, `BACKEND_WORKERS`, `JW_REGISTRY`·`JW_VERSION`, nginx `site.d`, 회의 서버 설정(신규 서버의 공인 주소), 저장소 볼륨. 원 서버에 종속된 값(`GPU_HOST_IP`, `JW_HOST_REPO`, `BACKUP_VOLUME`, `GITEA_DATA_PATH`, `MCP_PUBLIC_URL`, `DOMAIN_ALIAS`, `DATABASE_URL` 등)은 이전하지 않는다 |
 | **신규 생성한다** | 설치 관리자 내부 API 키(`JW_INSTALLER_KEY`), 설치 토큰·세션·설치 관리자의 인증서, 백업에 없던 비밀값 |
 

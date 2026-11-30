@@ -256,6 +256,7 @@ docker system df -v         # 이미지·볼륨의 사용 공간
 | `ws-postgres-data` | 데이터베이스 |
 | `ws-mail-data` · `ws-mail-state` · `ws-mail-logs` | 메일함 · 메일 상태 · 메일 로그 |
 | `ws-gitea-data` | 코드 저장소 |
+| `ws-sso-data` | SAML IdP 서명 키·인증서(SSO·LDAP 제공). 관리 화면의 백업에 포함되지 않는다 — 삭제·이전 시 모든 SP 에 메타데이터를 재등록해야 한다([sso/README.md](../sso/README.md)) |
 | `ws-backups` | 관리 화면의 백업과 업데이트 직전 백업 |
 | `ws-egress-out` | 회의 녹화의 임시 출력 |
 | `ws-certbot-data` | 인증서 |

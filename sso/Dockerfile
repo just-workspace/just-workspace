@@ -22,8 +22,10 @@ COPY app/ ./app/
 COPY --from=licenses --chmod=0755 LICENSE /licenses/
 COPY --from=licenses --chmod=0644 LICENSE NOTICE THIRD_PARTY_LICENSES.md /licenses/
 
-# 비루트 실행
-RUN useradd -u 10001 -m sso && chown -R sso:sso /app
+# 비루트 실행. /data 는 SAML 서명 키 보관 위치(명명 볼륨 sso-data)이다. 빈 명명 볼륨은 최초 마운트 시
+# 이미지의 소유자·권한을 복사하므로, 여기서 생성해 두어야 uid 10001 이 키를 기록할 수 있다.
+RUN useradd -u 10001 -m sso && chown -R sso:sso /app \
+    && mkdir -p /data && chown sso:sso /data && chmod 700 /data
 USER sso
 
 EXPOSE 8000

@@ -417,6 +417,11 @@ services:
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       DATABASE_URL: postgresql+asyncpg://${DB_USER:-workspace}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-workspace}
       PUBLIC_URL: ${APP_URL:-http://localhost}
+      # SAML IdP 서명 키·인증서(최초 기동 시 생성, 이후 재사용). 볼륨을 삭제하면 키가 변경되어
+      # 모든 SP 에 메타데이터를 재등록해야 한다. SP 등록부는 .env 의 SAML_SPS_JSON.
+      SSO_DATA_DIR: /data
+    volumes:
+      - sso-data:/data
     depends_on:
       postgres:
         condition: service_healthy
@@ -867,6 +872,8 @@ volumes:
   docconv-sock:
   sandbox-sock:
   ldap-certs:
+  sso-data:
+    name: ws-sso-data
   postgres-data:
     name: ws-postgres-data
   redis-data:

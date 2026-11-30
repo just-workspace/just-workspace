@@ -25,7 +25,7 @@ from app import envfile
 from app import validators as v
 from app.bundle import Bundle
 from app.catalog import Catalog
-from app.render import CARRIED_ENV
+from app.render import CARRIED_ENV, MANUAL_ENV
 
 # render 가 `.env` 에 기록하는 변수 중 백업 값을 그대로 승계하는 것(나머지 render 변수는 새 답변·감지값에서 재생성한다)
 CARRIED_KEYS = CARRIED_ENV
@@ -70,8 +70,8 @@ def secret_names(bundle: Bundle) -> list[str]:
 
 
 def carried_secrets(env: dict[str, str], bundle: Bundle) -> dict[str, str]:
-    """백업에서 가져오는 비밀값(빈 값은 제외 — 새 서버에서 생성한다)."""
-    return {name: env[name] for name in secret_names(bundle)
+    """백업에서 가져오는 비밀값과 관리자가 직접 지정한 변수(`MANUAL_ENV`). 빈 값은 제외한다 — 비밀값은 새 서버에서 생성한다."""
+    return {name: env[name] for name in (*secret_names(bundle), *MANUAL_ENV)
             if env.get(name) and name not in REGENERATED and "\n" not in env[name]}
 
 

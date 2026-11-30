@@ -15,11 +15,12 @@ import base64
 import logging
 import secrets
 import threading
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import OAuthSigningKey
@@ -29,10 +30,19 @@ logger = logging.getLogger(__name__)
 ALGORITHM = "RS256"
 KEY_SIZE = 2048
 PURPOSE = "oidc"
+# 다음 서명 키 — JWKS 에 먼저 게시한 후(사전 게시) 교체 시점에 PURPOSE 로 승격한다.
+# 부분 유니크 인덱스(purpose, retired_at IS NULL)가 목적별이므로 활성 키와 공존할 수 있다.
+NEXT_PURPOSE = "oidc-next"
+# 폐기 키 — 목적 값을 변경해 두면 부분 인덱스를 지원하지 않는 DB(테스트 SQLite)에서도 충돌하지 않는다.
+RETIRED_PURPOSE = "oidc-retired"
+ROTATE_DAYS = 90          # 활성 키 수명
+PREPUBLISH = timedelta(days=1)   # 승격 전 JWKS 사전 게시 기간(RP 측 JWKS 캐시 갱신 여유)
+RETAIN = timedelta(days=7)       # 폐기 키를 JWKS 에 유지하는 기간(최장 토큰 수명 1시간보다 충분히 길게)
+CACHE_TTL = 60            # 워커별 활성 키 캐시(초) — 다른 워커가 교체해도 이 시간 내에 반영된다
 
 # 프로세스 내 캐시 — 워커별로 하나씩 생성된다. 키는 거의 변경되지 않으므로 단순 캐시로 충분하다.
 _lock = threading.Lock()
-_cache: dict[str, object] = {"active": None, "all": None}
+_cache: dict[str, object] = {"active": None, "all": None, "at": 0.0}
 
 
 def _generate() -> tuple[str, str, str]:
@@ -57,7 +67,7 @@ async def get_active_key(db: AsyncSession) -> OAuthSigningKey:
     부분 유니크 인덱스가 두 번째 INSERT 를 차단하며, 그 경우 타 워커가 생성한 키를 재조회한다.
     """
     cached = _cache.get("active")
-    if isinstance(cached, OAuthSigningKey):
+    if isinstance(cached, OAuthSigningKey) and time.monotonic() - float(_cache.get("at") or 0) < CACHE_TTL:
         return cached
 
     row = (
@@ -93,6 +103,7 @@ async def get_active_key(db: AsyncSession) -> OAuthSigningKey:
 
     with _lock:
         _cache["active"] = row
+        _cache["at"] = time.monotonic()
     return row
 
 
@@ -105,7 +116,7 @@ async def get_all_keys(db: AsyncSession) -> list[OAuthSigningKey]:
     rows = (
         await db.execute(
             select(OAuthSigningKey)
-            .where(OAuthSigningKey.purpose == PURPOSE)
+            .where(OAuthSigningKey.purpose.in_((PURPOSE, NEXT_PURPOSE, RETIRED_PURPOSE)))
             .order_by(OAuthSigningKey.created_at.desc())
         )
     ).scalars().all()
@@ -149,6 +160,8 @@ async def rotate(db: AsyncSession) -> OAuthSigningKey:
     for row in await get_all_keys(db):
         if row.retired_at is None:
             row.retired_at = now
+            row.purpose = RETIRED_PURPOSE
+    await db.flush()
     kid, priv, pub = _generate()
     new = OAuthSigningKey(
         kid=kid, purpose=PURPOSE, algorithm=ALGORITHM,
@@ -158,5 +171,72 @@ async def rotate(db: AsyncSession) -> OAuthSigningKey:
     await db.commit()
     with _lock:
         _cache["active"] = new
+        _cache["at"] = time.monotonic()
     logger.info("OIDC 서명키 회전: 새 kid=%s", kid)
     return new
+
+
+def _aware(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+async def maintain(db: AsyncSession, now: datetime | None = None) -> str:
+    """정기 교체 1회분 — 사전 게시 → (게시 기간 경과 후) 승격 → 오래된 폐기 키 정리.
+
+    반환: 수행한 동작(none|prepublish|promote). 정리는 항상 함께 수행한다.
+    """
+    now = now or datetime.now(timezone.utc)
+    await get_active_key(db)   # 없으면 생성한다
+    # 캐시 객체는 다른 세션에 속하므로 변경이 반영되지 않는다 — 현재 세션에서 재조회한다
+    active = (await db.execute(select(OAuthSigningKey).where(
+        OAuthSigningKey.purpose == PURPOSE, OAuthSigningKey.retired_at.is_(None)))).scalar_one()
+    nxt = (await db.execute(select(OAuthSigningKey).where(
+        OAuthSigningKey.purpose == NEXT_PURPOSE, OAuthSigningKey.retired_at.is_(None)))).scalar_one_or_none()
+    age = now - (_aware(active.created_at) or now)
+    action = "none"
+    if nxt is None and age >= timedelta(days=ROTATE_DAYS) - PREPUBLISH:
+        kid, priv, pub = _generate()
+        db.add(OAuthSigningKey(kid=kid, purpose=NEXT_PURPOSE, algorithm=ALGORITHM, private_pem=priv, public_pem=pub,
+                               created_at=now))
+        await db.commit()
+        logger.info("OIDC 다음 서명키 사전 게시: kid=%s", kid)
+        action = "prepublish"
+    elif nxt is not None and age >= timedelta(days=ROTATE_DAYS) and now - (_aware(nxt.created_at) or now) >= PREPUBLISH:
+        active.retired_at = now
+        active.purpose = RETIRED_PURPOSE
+        await db.flush()
+        nxt.purpose = PURPOSE
+        await db.commit()
+        with _lock:
+            _cache["active"] = nxt
+            _cache["at"] = time.monotonic()
+        logger.info("OIDC 서명키 교체: kid %s → %s", active.kid, nxt.kid)
+        action = "promote"
+    res = await db.execute(delete(OAuthSigningKey).where(
+        OAuthSigningKey.purpose.in_((PURPOSE, RETIRED_PURPOSE)), OAuthSigningKey.retired_at.is_not(None),
+        OAuthSigningKey.retired_at < now - RETAIN))
+    if res.rowcount:
+        logger.info("OIDC 폐기 서명키 정리: %d개", res.rowcount)
+    await db.commit()
+    return action
+
+
+async def run_key_maintenance() -> None:
+    """6시간마다 maintain 을 수행한다 — 단일 워커만(Redis 락). Redis 를 사용할 수 없으면 해당 회차를 생략한다."""
+    import asyncio
+
+    from app.db.session import async_session
+    while True:
+        try:
+            from app.chat.redis_client import get_redis
+            r = await get_redis()
+            if await r.set("oauth:jwks:maint", "1", nx=True, ex=3000):
+                async with async_session() as db:
+                    await maintain(db)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[jwks] 서명키 정기 작업 실패: %s", e)
+        await asyncio.sleep(6 * 3600)

@@ -198,6 +198,7 @@ LOOPS: list[tuple[str, str]] = [
     ("core", "app.files.indexer:run_indexer"),               # 파일 검색 색인
     ("core", "app.middleware.access_log:run_log_flusher"),
     ("core", "app.middleware.access_log:run_log_cleanup"),
+    ("core", "app.auth.jwks:run_key_maintenance"),           # OIDC 서명 키 정기 교체(사전 게시 → 승격 → 폐기 키 정리, 단일 워커)
     ("calendar", "app.main:_reminder_loop"),                 # 일정 알림
     ("mail", "app.mail.poller:run_poller"),                  # 메일 인박스 폴러(새 메일 이벤트)
     ("core", "app.main:_backup_loop"),                       # 예약 백업

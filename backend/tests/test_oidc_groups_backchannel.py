@@ -43,6 +43,12 @@ class FakeRedis:
     async def get(self, k):
         return self.kv.get(k)
 
+    async def set(self, k, v, nx=False, ex=None):
+        if nx and k in self.kv:
+            return None
+        self.kv[k] = v
+        return True
+
     async def getdel(self, k):
         return self.kv.pop(k, None)
 
@@ -736,3 +742,90 @@ async def test_prompt_login_forces_reauth(env):
     fresh = sign_value({"user_id": uid, "tv": 0, "sid": sid})
     r3 = await env["client"].get(back, cookies={"ws_session": fresh})
     assert "code" in _q(r3)
+
+
+# ── SSO 표준화 3단계 ─────────────────────────────────────────
+
+
+async def test_key_rotation_prepublish_promote_prune(env):
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import select
+    from app.db.models import OAuthSigningKey
+    async with async_session() as db:
+        active = await jwks_mod.get_active_key(db)
+        t0 = datetime.now(timezone.utc)
+        assert await jwks_mod.maintain(db, now=t0) == "none"
+        t1 = (active.created_at if active.created_at.tzinfo else active.created_at.replace(tzinfo=timezone.utc)) + timedelta(days=89, hours=1)
+        assert await jwks_mod.maintain(db, now=t1) == "prepublish"
+        doc = await jwks_mod.jwks_document(db)
+        assert len(doc["keys"]) >= 2   # 다음 키가 JWKS 에 먼저 게시된다
+        old_kid = active.kid
+        # 서명은 아직 기존 키로 수행한다
+        assert (await jwks_mod.get_active_key(db)).kid == old_kid
+        t2 = t1 + timedelta(days=1, hours=1)
+        assert await jwks_mod.maintain(db, now=t2) == "promote"
+        new = await jwks_mod.get_active_key(db)
+        assert new.kid != old_kid
+        kids = {k["kid"] for k in (await jwks_mod.jwks_document(db))["keys"]}
+        assert old_kid in kids        # 폐기 키는 보존 기간 동안 유지된다
+        await jwks_mod.maintain(db, now=t2 + timedelta(days=8))
+        kids = {k["kid"] for k in (await jwks_mod.jwks_document(db))["keys"]}
+        assert old_kid not in kids and new.kid in kids
+
+
+async def test_resource_allowlist(env):
+    uid = await _user()
+    _, cookie = await _login(uid)
+    v, ch = _pkce()
+    r = await env["client"].get("/oauth/authorize", params={
+        "response_type": "code", "client_id": "netlab", "redirect_uri": LAB_CB, "scope": "openid", "state": "s",
+        "code_challenge": ch, "code_challenge_method": "S256", "resource": "https://evil.test/api"},
+        cookies={"ws_session": cookie})
+    assert _q(r)["error"] == ["invalid_target"]
+
+
+def _rsa_jwk():
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    k = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pub = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(k.public_key()))
+    pub.update(kid="svc-1", alg="RS256", use="sig")
+    return k, pub
+
+
+async def test_client_credentials_with_private_key_jwt(env):
+    import time as _t
+    key, pub = _rsa_jwk()
+    env["clients"]["svc-a"] = {"grant_types": ["client_credentials"], "scopes": ["reports:read"],
+                               "jwks": {"keys": [pub]}, "redirect_uris": []}
+    env["clients"]["netlab"]["grant_types"] = ["authorization_code", "refresh_token"]
+    env["monkeypatch"].setattr(op.settings, "oauth_clients_json", json.dumps(env["clients"]))
+    c = env["client"]
+
+    def assertion(jti, aud=f"{ISS}/oauth/token", exp=300):
+        now = int(_t.time())
+        return jwt.encode({"iss": "svc-a", "sub": "svc-a", "aud": aud, "iat": now, "exp": now + exp, "jti": jti},
+                          key, algorithm="RS256", headers={"kid": "svc-1"})
+
+    form = {"grant_type": "client_credentials", "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"}
+    r = await c.post("/oauth/token", data={**form, "client_assertion": assertion("j1")})
+    assert r.status_code == 200, r.text
+    tok = r.json()
+    assert tok["scope"] == "reports:read" and "refresh_token" not in tok and "id_token" not in tok
+    claims = await _verify(tok["access_token"], f"{ISS}/api")
+    assert claims["sub"] == "svc-a" and claims["client_id"] == "svc-a"
+    # 동일 jti 재사용·잘못된 aud·장기 assertion 은 거부한다
+    assert (await c.post("/oauth/token", data={**form, "client_assertion": assertion("j1")})).status_code == 401
+    assert (await c.post("/oauth/token", data={**form, "client_assertion": assertion("j2", aud="https://x.test")})).status_code == 401
+    assert (await c.post("/oauth/token", data={**form, "client_assertion": assertion("j3", exp=3600)})).status_code == 401
+    # 허용되지 않은 스코프·클라이언트
+    assert (await c.post("/oauth/token", data={**form, "client_assertion": assertion("j4"), "scope": "mcp:read"})).status_code == 400
+    nl = await c.post("/oauth/token", data={"grant_type": "client_credentials", "client_id": "netlab", "client_secret": "lab-secret"})
+    assert nl.status_code == 400 and nl.json()["error"] == "unauthorized_client"
+    # 사용자 토큰이 아니므로 userinfo 사용 불가
+    assert (await c.get("/oauth/userinfo", headers={"authorization": f"Bearer {tok['access_token']}"})).status_code in (401, 403)
+
+
+async def test_discovery_step3(env):
+    m = (await env["client"].get("/.well-known/openid-configuration")).json()
+    assert "client_credentials" in m["grant_types_supported"]
+    assert "private_key_jwt" in m["token_endpoint_auth_methods_supported"]

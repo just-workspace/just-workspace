@@ -103,7 +103,7 @@ def _authorization_server_metadata() -> dict:
         # the user needs no manual Client ID/Secret (login-only UX).
         "registration_endpoint": f"{base}/oauth/register",
         "response_types_supported": ["code"],
-        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials"],
         "subject_types_supported": ["public"],
         # OIDC Discovery 1.0: jwks_uri 는 REQUIRED, RS256 은 MUST.
         "jwks_uri": f"{base}/oauth/jwks.json",
@@ -123,8 +123,10 @@ def _authorization_server_metadata() -> dict:
         "token_endpoint_auth_methods_supported": [
             "client_secret_post",
             "client_secret_basic",
+            "private_key_jwt",   # RFC 7523 — 정적 클라이언트에 공개키(jwks)를 등록한 경우
             "none",   # 공개 클라이언트(데스크톱 앱) — PKCE 로 증명한다
         ],
+        "token_endpoint_auth_signing_alg_values_supported": ["RS256", "ES256"],
         "revocation_endpoint_auth_methods_supported": [
             "client_secret_post",
             "client_secret_basic",
@@ -214,6 +216,12 @@ async def _lookup_client(db: AsyncSession, client_id: str) -> dict | None:
             "pkce_optional": bool(cfg.get("pkce_optional")),
             # RP-Initiated Logout — 로그아웃 후 복귀할 주소(정확히 일치하는 경우만 허용)
             "post_logout_redirect_uris": list(cfg.get("post_logout_redirect_uris") or []),
+            # client_credentials 등 추가 grant 허용(명시한 정적 클라이언트만 해당)
+            "grant_types": list(cfg.get("grant_types") or ["authorization_code", "refresh_token"]),
+            # private_key_jwt 용 공개키(JWK 배열, 인라인 지정만 허용 — 외부 URL 을 조회하지 않는다)
+            "jwks": list((cfg.get("jwks") or {}).get("keys") or []) if isinstance(cfg.get("jwks"), dict) else [],
+            # RFC 8707 — 해당 클라이언트가 추가로 요청할 수 있는 resource
+            "resources": list(cfg.get("resources") or []),
         }
 
     row = (
@@ -348,6 +356,12 @@ def is_access_token(token: str, payload: dict) -> bool:
 async def verify_access_token(db: AsyncSession, token: str, **kw) -> dict:
     """발행한 서명 키(RS256, 교체 중이면 복수)로 검증한다. 일치하는 키가 없으면 JWTError."""
     keys = await jwks_mod.get_all_keys(db)
+    try:
+        kid = jwt.get_unverified_header(token).get("kid")
+    except JWTError:
+        kid = None
+    if kid:   # RFC 7515 — kid 가 있으면 해당 키로만 검증한다
+        keys = [k for k in keys if k.kid == kid]
     last: Exception | None = None
     for k in keys:
         try:
@@ -735,6 +749,10 @@ async def authorize(
                 "invalid_scope", f"not allowed for client: {' '.join(excess)}"
             )
 
+    # RFC 8707 — resource 는 알려진 대상만 허용한다(MCP 엔드포인트·워크스페이스 API·클라이언트별 추가 대상).
+    if resource is not None and not _resource_allowed(resource, client_cfg):
+        return _redirect_error("invalid_target", "unknown resource")
+
     # PKCE — OAuth 2.1 은 모든 클라이언트에 요구한다. S256 만 허용한다.
     # code_challenge_method 를 생략하면 RFC 7636 기본값이 plain 이므로 S256 을 명시해야 한다.
     # 예외는 PKCE 를 전송하지 못하는 기존 정적 클라이언트에 "pkce_optional": true 를 명시한 경우뿐이다
@@ -1086,6 +1104,8 @@ async def _authenticate_client(
     hash. Returns (client_id, client_cfg) on success, or None on auth failure
     (caller responds with invalid_client / 401).
     """
+    if data.get("client_assertion") or data.get("client_assertion_type"):
+        return await _authenticate_private_key_jwt(request, data, db)
     client_id = data.get("client_id", "")
     client_secret = data.get("client_secret", "")
     parsed = _parse_basic_auth(request.headers.get("authorization", ""))
@@ -1165,6 +1185,8 @@ async def token(request: Request, db: AsyncSession = Depends(get_db)):
         resp = await _grant_authorization_code(db, data, client_id, client_cfg)
     elif grant_type == "refresh_token":
         resp = await _grant_refresh_token(db, data, client_id)
+    elif grant_type == "client_credentials":
+        resp = await _grant_client_credentials(db, data, client_id, client_cfg)
     else:
         return _oauth_error(
             "unsupported_grant_type", f"Unsupported grant_type: {grant_type}"
@@ -1570,3 +1592,87 @@ async def end_session(request: Request, ws_session: str | None = Cookie(None), d
     resp = RedirectResponse(url=url, status_code=302)
     resp.delete_cookie(SESSION_COOKIE, path="/")
     return resp
+
+
+# ── RFC 8707 resource 허용 목록 ───────────────────────────────
+
+
+def _resource_allowed(resource: str, client_cfg: dict) -> bool:
+    known = {_mcp_resource(), _mcp_resource("read"), _mcp_resource("write"), api_audience()}
+    return resource in known or resource in (client_cfg.get("resources") or [])
+
+
+# ── private_key_jwt (RFC 7523 §2.2, OIDC Core §9) ────────────
+
+_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+
+
+async def _authenticate_private_key_jwt(request: Request, data: dict, db: AsyncSession) -> tuple[str, dict] | None:
+    """client_assertion 검증 — iss=sub=client_id, aud 에 토큰(또는 발급자·introspection·revoke) 주소, exp 필수,
+    jti 1회용(Redis), 등록된 공개키(jwks, 인라인)로 서명을 확인한다. HMAC·none 은 거부한다."""
+    if data.get("client_assertion_type") != _ASSERTION_TYPE or not data.get("client_assertion"):
+        return None
+    assertion = data["client_assertion"]
+    try:
+        hdr = jwt.get_unverified_header(assertion)
+        unverified = jwt.decode(assertion, options={"verify_signature": False})
+    except JWTError:
+        return None
+    cid = unverified.get("iss") or ""
+    if not cid or unverified.get("sub") != cid or (data.get("client_id") and data["client_id"] != cid):
+        return None
+    cfg = await _lookup_client(db, cid)
+    if not cfg or cfg.get("dynamic") or cfg.get("public") or not cfg.get("jwks"):
+        return None
+    alg = hdr.get("alg")
+    if alg not in ("RS256", "ES256"):
+        return None
+    base = settings.app_url
+    audiences = [base, f"{base}/oauth/token", f"{base}/oauth/introspect", f"{base}/oauth/revoke"]
+    jwk_list = [k for k in cfg["jwks"] if not hdr.get("kid") or k.get("kid") == hdr.get("kid")]
+    for jwk in jwk_list:
+        try:
+            key = jwt.PyJWK.from_dict(jwk).key
+            claims = jwt.decode(assertion, key, algorithms=[alg], audience=audiences,
+                                options={"require": ["exp", "iss", "sub", "aud", "jti"]})
+        except (JWTError, ValueError, TypeError):
+            continue
+        if claims.get("exp", 0) - int(time.time()) > 600:   # 장기 assertion 거부(만료 10분 이내만 허용)
+            return None
+        try:
+            from app.chat.redis_client import get_redis
+            if not await (await get_redis()).set(f"oauth:cajti:{cid}:{claims['jti']}", "1", nx=True,
+                                                 ex=max(60, claims["exp"] - int(time.time()) + 60)):
+                logger.warning("[oauth] client_assertion jti 재사용: client=%s", cid)
+                return None
+        except Exception:  # noqa: BLE001 — Redis 장애 시 재사용 검사만 생략한다(만료가 10분 이내이므로 위험이 제한된다)
+            pass
+        return cid, {**cfg, "auth_method": "private_key_jwt"}
+    return None
+
+
+# ── client_credentials (RFC 6749 §4.4) ───────────────────────
+
+
+async def _grant_client_credentials(db: AsyncSession, data: dict, client_id: str, client_cfg: dict) -> JSONResponse:
+    """서버 간 호출용 — 사용자 없이 클라이언트 자신(sub=client_id)의 액세스 토큰을 발급한다. 리프레시·ID 토큰은 없다.
+
+    grant_types 에 client_credentials 를 명시한 비공개 정적 클라이언트만 허용한다. 스코프는 해당 클라이언트의
+    scopes 범위 내로 한정한다(mcp:* 등 사용자 데이터를 전제한 스코프는 사용자 토큰 전용이므로 제외).
+    """
+    if client_cfg.get("public") or client_cfg.get("dynamic") or "client_credentials" not in (client_cfg.get("grant_types") or []):
+        return _oauth_error("unauthorized_client", "client_credentials not allowed for this client")
+    allowed = [s for s in (client_cfg.get("scopes") or []) if s not in MCP_SCOPES and s not in ("openid", "profile", "email", "groups")]
+    req = [s for s in (data.get("scope") or "").split() if s] or allowed
+    if any(s not in allowed for s in req):
+        return _oauth_error("invalid_scope", "Requested scope not allowed")
+    resource = data.get("resource")
+    if resource is not None and not _resource_allowed(resource, client_cfg):
+        return _oauth_error("invalid_target", "unknown resource")
+    scope = " ".join(req)
+    token = await _create_access_token(db, client_id, scope=scope or None, aud=resource, client_id=client_id)
+    logger.info("[oauth] client_credentials 발급: client=%s scope=%s", client_id, scope)
+    body = {"access_token": token, "token_type": "Bearer", "expires_in": ACCESS_TOKEN_TTL}
+    if scope:
+        body["scope"] = scope
+    return _token_response(body)

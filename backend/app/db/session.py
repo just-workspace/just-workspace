@@ -16,6 +16,7 @@ import app.groups.models  # noqa: F401,E402
 # 내장 AI 대화·메시지·피드백(ai_message_feedback)·프로젝트·메모리·첨부 — init_db 단독 실행에서도 테이블이 생성되도록 import
 import app.ai.models  # noqa: F401,E402
 import app.ai.artifact_models  # noqa: F401,E402  — 결과물(ai_artifacts·ai_artifact_jobs)
+import app.scim_push.models  # noqa: F401,E402  — SCIM 내보내기 대상·대응표(scim_targets·scim_user_maps·scim_group_maps)
 
 settings = get_settings()
 engine = create_async_engine(

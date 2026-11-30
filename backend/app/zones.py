@@ -144,6 +144,7 @@ ROUTERS: list[tuple[str, str]] = [
     ("core", "app.admin.router:router"),
     ("core", "app.admin.users_ext:router"),          # 관리 사용자 일괄·삭제·초대·운영 요약
     ("core", "app.admin.settings_ext:router"),       # 관리 로그인 보호 정책·저장소 요약·사용자 할당
+    ("core", "app.scim_push.router:router"),         # 관리 › SCIM 프로비저닝(외부 서비스로 사용자·그룹 내보내기)
     ("core", "app.system.router:router"),            # 관리 › 구역 활성화·비활성화·설정(설치 관리자 대리 호출) · 저장소 상태
     ("core", "app.system.router:public_router"),     # 파일 탭·알림 띠 — 저장소 접근 가능 여부
     ("core", "app.system.update_router:router"),           # 관리 › 업데이트(설치 관리자 대리 호출)
@@ -208,6 +209,7 @@ LOOPS: list[tuple[str, str]] = [
     ("calendar", "app.main:_calendar_subscription_loop"),    # 외부 캘린더 구독(.ics) 갱신
     ("rbi", "app.rbi.service:run_reaper"),                   # 격리 브라우저 세션 정리
     ("ai", "app.ai.ops_retention:run_ai_retention"),         # AI 감사 기록·피드백 스냅샷 정리
+    ("core", "app.scim_push.engine:run_scim_loop"),          # SCIM 내보내기 — 변경 훅 설치 + 15분 대조(한 워커만)
 ]
 
 # 실시간 소켓(app/realtime/socket.py)이 클라이언트로부터 수신하는 프레임의 처리기.

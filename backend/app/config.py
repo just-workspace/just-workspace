@@ -165,6 +165,10 @@ class Settings(BaseSettings):
     # 워크스페이스 자체(대상으로 지정 시 거부 — 관리자가 강제하면 경고와 함께 허용). IP/CIDR 쉼표 구분. 예: 앱 호스트·LAN 게이트웨이
     rbi_protected: str = ""              # rbi 출처 세션(쿠키·Redis) 수명. 워크스페이스 로그아웃 시 그 전에 종료된다
 
+    # ── SCIM 내보내기 프로비저닝(app/scim_push) ──
+    # 사설·루프백·링크로컬 주소의 SCIM 대상을 허용한다. 기본값은 거부(SSRF 방지). 사내 IdP·시험 서버로 전송하는 경우에만 활성화한다.
+    scim_allow_internal_targets: bool = False
+
     model_config = {"env_file": ".env", "extra": "ignore"}
 
 

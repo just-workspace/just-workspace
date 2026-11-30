@@ -101,6 +101,7 @@ docker logs jw-installer
 | 기능별 | [docs/CONNECTOR.md](docs/CONNECTOR.md) | MCP 커넥터 |
 | | [docs/chat-permissions.md](docs/chat-permissions.md) | 채팅 역할·권한 |
 | | [docs/rbi.md](docs/rbi.md) | 격리 브라우저 |
+| | [docs/scim.md](docs/scim.md) | SCIM 내보내기 프로비저닝 |
 | | [docs/voice-lossless.md](docs/voice-lossless.md) | 무손실 오디오 |
 | | [apps/README.md](apps/README.md) · [apps/desktop/README.md](apps/desktop/README.md) | 모바일 · 데스크톱 앱 |
 | 개발자 | [CONTRIBUTING.md](CONTRIBUTING.md) | 개발 환경, 테스트, 커밋·PR |

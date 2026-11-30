@@ -97,6 +97,7 @@ export function useSettingsNav(scope: 'settings' | 'admin') {
         { to: '/admin/mail', ...L('shell.adminNav', 'mail') },
         { to: '/admin/storage', ...L('shell.adminNav', 'storage') },
         { to: '/admin/security', ...L('shell.adminNav', 'security'), ...sslMeta },
+        { to: '/admin/scim', ...L('shell.adminNav', 'scim') },
         { to: '/admin/ai', ...L('shell.adminNav', 'ai'), zone: 'ai' },
         { to: '/admin/app-build', ...L('shell.adminNav', 'appBuild') },
       ] },

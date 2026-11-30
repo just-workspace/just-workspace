@@ -195,12 +195,35 @@ async def test_step_2_adds_the_homes_for_state_that_lived_in_redis(eng):
     }
 
     result = await mg.migrate(eng, log=quiet)
-    assert [v for v, _ in result.applied] == [2]
+    assert [v for v, _ in result.applied] == list(range(2, sv.SCHEMA_VERSION + 1))  # 단계 2 와 후속 단계
     assert await mg.find_drift(eng) == []
     assert await scalar(eng, "SELECT email FROM mail_accounts WHERE id = 'a1'") == "x@example.com"
     assert await scalar(eng, "SELECT last_seen_uid FROM mail_accounts WHERE id = 'a1'") is None
     assert not await scalar(eng, "SELECT pop3_state_imported FROM mail_accounts WHERE id = 'a1'")
     assert await scalar(eng, "SELECT count(*) FROM privacy_pins") == 0
+
+
+async def test_step_3_creates_scim_push_tables(eng):
+    """버전 2 의 DB(SCIM 내보내기 표 없음)에 단계 3 을 적용한다 — 1.0.0 설치본의 업데이트 경로. 기존 행은 유지."""
+    from app.db.models import Base
+
+    mg.register_models()
+    async with eng.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+        for name in ("scim_user_maps", "scim_group_maps", "scim_targets"):
+            await conn.execute(text(f"DROP TABLE {name}"))
+        await conn.execute(text("INSERT INTO groups (id, name, description, created_at) VALUES ('g1', 'g', '', '2026-01-01')"))
+        await conn.run_sync(lambda sync: mg.schema_migrations.create(sync, checkfirst=True))
+        await mg._record(conn, 1, mg.BASELINE_NAME)
+        await mg._record(conn, 2, "단계 2")
+    assert (await mg.read_state(eng)).current == 2
+    assert set(await mg.find_drift(eng)) == {"scim_targets", "scim_user_maps", "scim_group_maps"}
+
+    result = await mg.migrate(eng, log=quiet)
+    assert [v for v, _ in result.applied][0] == 3
+    assert await mg.find_drift(eng) == []
+    assert await scalar(eng, "SELECT count(*) FROM scim_targets") == 0
+    assert await scalar(eng, "SELECT name FROM groups WHERE id = 'g1'") == "g"
 
 
 # ─── 단계 적용 ───

@@ -106,6 +106,15 @@ async def _0002_state_out_of_redis(conn: AsyncConnection) -> None:
     await add_column(conn, "mail_accounts", "pop3_state_imported")
 
 
+async def _0003_scim_push(conn: AsyncConnection) -> None:
+    """SCIM 내보내기 프로비저닝 — 대상과 사용자·그룹 대응표(app/scim_push/models.py).
+
+    모델 등록은 app.db.migrate.MODEL_MODULES 가 수행한다. 대응표는 대상을 참조하므로 대상 표를 먼저 생성한다.
+    """
+    await create_tables(conn, "scim_targets", "scim_user_maps", "scim_group_maps")
+
+
 STEPS: tuple[Step, ...] = (
     Step(2, "개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 DB 로", _0002_state_out_of_redis),
+    Step(3, "SCIM 내보내기 대상·대응표", _0003_scim_push),
 )

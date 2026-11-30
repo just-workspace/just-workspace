@@ -829,3 +829,27 @@ async def test_discovery_step3(env):
     m = (await env["client"].get("/.well-known/openid-configuration")).json()
     assert "client_credentials" in m["grant_types_supported"]
     assert "private_key_jwt" in m["token_endpoint_auth_methods_supported"]
+
+
+# ── 데스크톱 링크 로그인 POST ────────────────────────────────
+
+
+async def test_link_login_post_requires_header_and_is_one_time(env):
+    uid = await _user()
+    _, cookie = await _login(uid)
+    c = env["client"]
+    tok = (await c.post("/api/auth/link-token", cookies={"ws_session": cookie})).json()["token"]
+    # 헤더 없는 POST(다른 사이트의 폼 모방)는 거부한다 — 토큰은 소비되지 않는다
+    r = await c.post("/api/auth/link-login", data={"token": tok, "redirect": "/mail"})
+    assert r.status_code == 403
+    r = await c.post("/api/auth/link-login", data={"token": tok, "redirect": "/mail"},
+                     headers={"x-jw-link-login": "1", "origin": "null"})
+    assert r.status_code == 303 and r.headers["location"] == "/mail"
+    assert "ws_session=" in r.headers.get("set-cookie", "") and r.headers["cache-control"] == "no-store"
+    again = await c.post("/api/auth/link-login", data={"token": tok}, headers={"x-jw-link-login": "1"})
+    assert again.status_code == 401
+    # 열린 리다이렉트 방지 유지
+    tok2 = (await c.post("/api/auth/link-token", cookies={"ws_session": cookie})).json()["token"]
+    r = await c.post("/api/auth/link-login", data={"token": tok2, "redirect": "//evil.example"},
+                     headers={"x-jw-link-login": "1"})
+    assert r.headers["location"] == "/"

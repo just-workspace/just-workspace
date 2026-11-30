@@ -10,7 +10,7 @@
 import { app, BrowserWindow, ipcMain, session, WebContentsView, shell as electronShell } from 'electron';
 import path from 'node:path';
 import { CONFIG, isServerUrl } from '../config';
-import { sessionUrl } from '../session';
+import { sessionTarget } from '../session';
 import { attachNativeAudioView } from '../nativeAudio/ipc';
 
 /** `/meetings/room/<name>` 에서 방 이름을 추출한다. 해당하지 않으면 null. */
@@ -209,8 +209,8 @@ export class ShellWindow {
     this.currentPath = appPath;
     if (!this.view) return;
 
-    const url = await sessionUrl(appPath);
-    await this.view.webContents.loadURL(url).catch((e) => {
+    const t = await sessionTarget(appPath);
+    await this.view.webContents.loadURL(t.url, t.options).catch((e) => {
       this.win.webContents.send('shell:content-error', String(e?.message ?? e));
     });
   }

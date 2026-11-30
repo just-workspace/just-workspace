@@ -56,6 +56,7 @@ EXEMPT_EXACT = frozenset({
     "/oauth/token", "/oauth/revoke", "/oauth/register", "/oauth/introspect", "/oauth/userinfo",
     "/api/meetings/livekit/webhook",      # LiveKit 서버 → 서명 검증
     "/api/mcp",                           # 접두 일치는 경계까지만 적용 — "/api/mcpx…" 같은 인접 경로가 예외에 포함되지 않도록 함
+    "/api/auth/link-login",               # 데스크톱 링크 로그인 POST — 핸들러가 X-JW-Link-Login 헤더로 검사한다
 })
 
 

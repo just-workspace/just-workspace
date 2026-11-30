@@ -894,24 +894,16 @@ def safe_local_redirect(target: str) -> str:
     return t
 
 
-@router.get("/link-login")
-async def link_login(
-    request: Request,
-    token: str = Query(...),
-    redirect: str = Query("/"),
-    db: AsyncSession = Depends(get_db),
-):
-    """One-time token login — creates session and redirects. Used by desktop client."""
+async def _link_login(request: Request, token: str, redirect: str, db: AsyncSession):
+    """일회용 링크 토큰 → 웹 세션. 데스크톱 앱이 임베드 뷰에 세션을 연결할 때 사용한다."""
     from starlette.responses import RedirectResponse
     from app.chat.redis_client import get_redis
 
     redis = await get_redis()
-    user_id = await redis.get(f"link_token:{token}")
+    # 조회와 삭제를 원자적으로 수행한다(1회용) — 두 요청이 동일 토큰으로 동시에 도달해도 하나만 통과한다.
+    user_id = await redis.getdel(f"link_token:{token}") if token else None
     if not user_id:
         raise HTTPException(status_code=401, detail="토큰이 만료되었거나 유효하지 않습니다")
-
-    # Delete token (one-time use)
-    await redis.delete(f"link_token:{token}")
 
     user = await db.get(User, user_id.decode() if isinstance(user_id, bytes) else user_id)
     if not user or not user.is_active:
@@ -922,7 +914,6 @@ async def link_login(
     # (앱 로그아웃은 웹 쿠키를 삭제하지 않는다), 전환을 차단하면 앱은 B 계정인데 화면은 이전 사용자 A 로 열린다.
     # 토큰은 30초·1회용이며 이동 주소는 위에서 앱 내부 경로로 제한했다.
 
-    # Create session cookie and redirect
     from app.auth import sessions as sess_mod
     ip = sess_mod.client_ip(request)
     hostname = await sess_mod.resolve_hostname(ip)
@@ -932,7 +923,7 @@ async def link_login(
     session_data = sign_value({"user_id": user.id, "tv": user.token_version, "sid": sid})
     is_https = settings.app_url.startswith("https://")
 
-    response = RedirectResponse(url=safe_redirect, status_code=302)
+    response = RedirectResponse(url=safe_redirect, status_code=303)
     response.set_cookie(
         SESSION_COOKIE,
         session_data,
@@ -942,7 +933,36 @@ async def link_login(
         max_age=SESSION_MAX_AGE_DEFAULT,
         path="/",
     )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
     return response
+
+
+@router.post("/link-login")
+async def link_login_post(request: Request, db: AsyncSession = Depends(get_db)):
+    """링크 로그인(권장) — 토큰을 POST 본문으로 수신한다. 주소에 남지 않으므로 접속 기록·Referer 로 유출되지 않는다.
+
+    다른 사이트의 폼이 이 주소로 POST 하여 피해자 브라우저를 공격자 계정으로 전환하는 로그인 CSRF 를 방지하기 위해
+    사용자 정의 헤더(X-JW-Link-Login)를 요구한다. HTML 폼·샌드박스 iframe 은 이 헤더를 추가할 수 없으며,
+    데스크톱 앱은 loadURL 의 extraHeaders 로 추가한다. 브라우저가 시작한 이동이므로 Origin 이 null 일 수 있어
+    Origin 검사로는 구분할 수 없다 — 따라서 쿠키 출처 검사의 예외로 두고 이 헤더로 차단한다.
+    """
+    if request.headers.get("x-jw-link-login") != "1":
+        raise HTTPException(status_code=403, detail="허용되지 않은 요청입니다")
+    form = await request.form()
+    return await _link_login(request, str(form.get("token") or ""), str(form.get("redirect") or "/"), db)
+
+
+@router.get("/link-login")
+async def link_login(
+    request: Request,
+    token: str = Query(...),
+    redirect: str = Query("/"),
+    db: AsyncSession = Depends(get_db),
+):
+    """링크 로그인(구형) — 토큰이 쿼리에 포함된다. POST 를 사용하는 데스크톱 앱 버전이 보급되면 제거한다."""
+    logger.info("[auth] 구형 GET 링크 로그인 사용(데스크톱 구버전)")
+    return await _link_login(request, token, redirect, db)
 
 
 # ── GET /api/auth/users — 워크스페이스 사용자 목록 ────────────

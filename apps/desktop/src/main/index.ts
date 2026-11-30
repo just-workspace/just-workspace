@@ -32,7 +32,7 @@ import { installPermissionHandlers } from './permissions';
 import { installContextMenu } from './contextMenu';
 import { createLoginWindow } from './windows/login';
 import { closeMeeting, getMeetingWindow, showMeeting } from './windows/meeting';
-import { sessionUrl } from './session';
+import { sessionTarget } from './session';
 import { destroySettings, settingsWindow, showSettings } from './windows/settings';
 import {
   addFolder,
@@ -195,8 +195,8 @@ async function showShell(): Promise<void> {
 
 /** 회의 방 창을 연다. 세션은 셸 본문과 동일한 방식으로 연결한다. */
 async function openMeeting(room: string): Promise<void> {
-  const url = await sessionUrl(`/meetings/room/${encodeURIComponent(room)}`);
-  showMeeting(room, url);
+  const target = await sessionTarget(`/meetings/room/${encodeURIComponent(room)}`);
+  showMeeting(room, target);
 }
 
 /** 내 정보(이름·id) — 트레이 메뉴 이름·본인 메시지 필터링·토스트 멘션 표기에 사용한다. 셸 기동 시 1회 조회한다. */

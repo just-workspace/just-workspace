@@ -11,6 +11,7 @@
  * 항상-위 컨트롤 바를 연결한다.
  */
 import { BrowserWindow, shell as electronShell } from 'electron';
+import type { SessionTarget } from '../session';
 import path from 'node:path';
 import { isServerUrl } from '../config';
 
@@ -27,14 +28,14 @@ export function getMeetingWindow(): BrowserWindow | null {
 }
 
 /**
- * 회의 방을 연다. `url` 은 셸이 링크 로그인을 거쳐 생성한 최종 주소이다 —
+ * 회의 방을 연다. `target` 은 셸이 링크 로그인을 거쳐 생성한 대상(주소 + POST 본문)이다 —
  * 세션 연결은 호출부가 수행한다(shell.ts 와 동일한 방식).
  */
-export function showMeeting(room: string, url: string): BrowserWindow {
+export function showMeeting(room: string, target: SessionTarget): BrowserWindow {
   if (win && !win.isDestroyed()) {
     if (currentRoom !== room) {
       currentRoom = room;
-      void win.loadURL(url);
+      void win.loadURL(target.url, target.options);
     }
     if (win.isMinimized()) win.restore();
     win.focus();
@@ -80,7 +81,7 @@ export function showMeeting(room: string, url: string): BrowserWindow {
     }
   });
 
-  void win.loadURL(url);
+  void win.loadURL(target.url, target.options);
   win.once('ready-to-show', () => win?.show());
   win.on('closed', () => {
     win = null;

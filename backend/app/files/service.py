@@ -462,10 +462,26 @@ def get_dir_size(path: Path) -> int:
         if now - ts < _SIZE_CACHE_TTL:
             return size
 
+    # rglob 은 항목마다 is_file()·stat() 으로 stat 을 2회 호출한다(NAS 에서는 각각 네트워크 왕복).
+    # os.scandir 는 항목 종류를 d_type 으로 제공하므로 파일에 대해서만 stat 1회로 충분하다. 링크된 디렉터리로는
+    # 내려가지 않고(rglob 과 동일), 링크된 파일은 대상의 크기를 합산한다(is_file 과 동일).
     total = 0
-    for f in path.rglob("*"):
-        if f.is_file():
-            total += f.stat().st_size
+    stack = [str(path)]
+    while stack:
+        d = stack.pop()
+        try:
+            it = os.scandir(d)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(e.path)
+                    elif e.is_file():
+                        total += e.stat().st_size
+                except OSError:
+                    continue
 
     _size_cache[cache_key] = (now, total)
     return total

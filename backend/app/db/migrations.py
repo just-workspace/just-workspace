@@ -106,6 +106,15 @@ async def _0002_state_out_of_redis(conn: AsyncConnection) -> None:
     await add_column(conn, "mail_accounts", "pop3_state_imported")
 
 
+async def _0003_file_index_indexed_at(conn: AsyncConnection) -> None:
+    """file_index (indexed_at, id) 인덱스 — 색인 시각 순으로 이어 읽는 질의가 표 전체를 정렬하지 않도록 한다.
+
+    신규 설치는 모델 선언(FileIndex.__table_args__)으로 이미 생성되어 있으므로 IF NOT EXISTS 로 생략된다.
+    """
+    await run_sql(conn, "CREATE INDEX IF NOT EXISTS ix_file_index_indexed_at_id ON file_index (indexed_at, id)")
+
+
 STEPS: tuple[Step, ...] = (
     Step(2, "개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 DB 로", _0002_state_out_of_redis),
+    Step(3, "file_index 색인 시각 순 인덱스", _0003_file_index_indexed_at),
 )

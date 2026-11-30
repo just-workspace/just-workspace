@@ -18,6 +18,7 @@ ws-ldap 에 password_hash 읽기 권한을 부여하면 **해시가 두 서비�
 # 주의: from __future__ import annotations 사용 금지.
 #   PEP 563 에 의해 애노테이션이 문자열화되면 FastAPI 가 Pydantic 본문 모델을 인식하지
 #   못하고 쿼리 파라미터로 오인한다(422 {"loc":["query","body"]}).
+import asyncio
 import hmac
 import logging
 
@@ -102,7 +103,8 @@ async def verify_credentials(
         if len(secret) > 6 and secret[-6:].isdigit():
             secret, otp = secret[:-6], secret[-6:]
 
-    ok, new_hash = verify_and_upgrade(secret, user.password_hash)
+    # argon2 는 의도적으로 느린 해시(수십 ms·19MiB)이므로 이벤트 루프를 차단하지 않도록 스레드에서 수행한다
+    ok, new_hash = await asyncio.to_thread(verify_and_upgrade, secret, user.password_hash)
     if not ok:
         return VerifyResponse(ok=False, reason="invalid_credentials")
     if new_hash:
@@ -175,7 +177,8 @@ async def mail_auth(
         # 비밀번호 뒤에 OTP 6자리를 덧붙이는 방식만 허용한다.
         secret, otp = secret[:-6], secret[-6:]
 
-    ok, new_hash = verify_and_upgrade(secret, user.password_hash)
+    # argon2 는 의도적으로 느린 해시(수십 ms·19MiB)이므로 이벤트 루프를 차단하지 않도록 스레드에서 수행한다
+    ok, new_hash = await asyncio.to_thread(verify_and_upgrade, secret, user.password_hash)
     if not ok:
         return fail
     if new_hash:

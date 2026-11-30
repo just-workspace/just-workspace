@@ -1783,6 +1783,8 @@ class FileIndex(Base):
         Index("ix_file_index_unique", "scope", "rel_path", unique=True),
         Index("ix_file_index_scope_dir", "scope", "parent_dir"),
         Index("ix_file_index_mtime", "mtime"),
+        # 색인 시각 순으로 이어 읽는 질의(indexed_at, id 워터마크)용. 기존 설치는 변경 단계 3 이 생성한다
+        Index("ix_file_index_indexed_at_id", "indexed_at", "id"),
     )
 
     id: Mapped[str] = mapped_column(

@@ -286,3 +286,18 @@ async def test_step_2_on_a_version_1_database_keeps_rows_and_matches_new_install
     assert await scalar(eng, "SELECT pop3_state_imported FROM mail_accounts WHERE id = 'a1'") is False
     assert await columns(eng) == fresh_columns
     assert await mg.ensure_schema(eng, verify=True, env={}, log=quiet) == sv.SCHEMA_VERSION
+
+
+async def test_step_3_creates_file_index_order_index_on_a_version_2_database(eng):
+    """1.0.0 설치(버전 2, 인덱스 없음)를 모사한다 — 단계 3 이 인덱스를 생성하여 신규 설치와 동일해진다."""
+    await mg.migrate(eng, log=quiet)
+    fresh_indexes = await indexes(eng)
+    assert "ix_file_index_indexed_at_id" in fresh_indexes
+    async with eng.begin() as conn:
+        await conn.execute(text("DELETE FROM schema_migrations WHERE version >= 3"))
+        await conn.execute(text("DROP INDEX ix_file_index_indexed_at_id"))
+    assert (await mg.read_state(eng)).current == 2
+
+    result = await mg.migrate(eng, log=quiet)
+    assert [v for v, _ in result.applied] == list(range(3, sv.SCHEMA_VERSION + 1))
+    assert await indexes(eng) == fresh_indexes

@@ -457,7 +457,7 @@ describe('요약', () => {
     await screen.findByText('80 · 443 · 25 · 465 · 587 · 993')
     expect(screen.getByText('https://workspace.example.com')).toBeTruthy()
     expect(screen.getByText(/공인 주소에 직접 연결 · 인증서 자동 발급/)).toBeTruthy()
-    expect(screen.getByText('기본, 메일, 채팅, 일정·연락처·할 일, 문서 편집·위키·게시판')).toBeTruthy()
+    expect(screen.getByText('기본, 메일, 채팅, 캘린더·연락처·할 일, 문서 편집·위키·게시판')).toBeTruthy()
     expect(screen.getByText('admin@example.com')).toBeTruthy()
     expect(within(screen.getByRole('main')).getByText('AI 도우미')).toBeTruthy()
     expect(within(screen.getByRole('main')).queryByText('AI')).toBeNull()
@@ -476,7 +476,7 @@ describe('요약', () => {
     await heading('이대로 설치합니다')
   })
 
-  it('전체 묶음 — 회의 · AI 도우미 · 코드 저장소 값과 열리는 포트', async () => {
+  it('전체 묶음 — 회의 · AI 도우미 · Git 값과 열리는 포트', async () => {
     open('ready,full', '#/summary')
     await heading('이대로 설치합니다')
     await screen.findByText('TCP 80 · TCP 443 · TCP 25 · TCP 465 · TCP 587 · TCP 993 · TCP 7881 · UDP 7882-7892 · UDP 3478 · UDP 4433 · TCP 2222 · TCP 389 · TCP 636')

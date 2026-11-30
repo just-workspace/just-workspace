@@ -46,7 +46,7 @@ export interface ZoneListing {
   core: { name: Record<string, string>; recommend_mb: number }
   zones: ZoneRow[]
   addons: ZoneRow[]
-  /** 코드 저장소의 "검증된 버전"에 해당하는 버전(설치 관리자가 제공하는 경우에만) */
+  /** Git 의 "검증된 버전"에 해당하는 버전(설치 관리자가 제공하는 경우에만) */
   git_verified_version?: string | null
 }
 export interface ZoneCheck {

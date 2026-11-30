@@ -30,7 +30,7 @@ NAMES = {
     "redis": {"ko": "캐시", "en": "Cache"},
     "nginx": {"ko": "웹 서버", "en": "Web server"},
     "certbot": {"ko": "인증서 발급", "en": "Certificate issuer"},
-    "gitea": {"ko": "코드 저장소", "en": "Code hosting"},
+    "gitea": {"ko": "Git", "en": "Code hosting"},
     "livekit": {"ko": "회의 서버", "en": "Meeting server"},
     "egress": {"ko": "회의 녹화", "en": "Meeting recorder"},
     "onlyoffice": {"ko": "문서 편집기", "en": "Document editor"},

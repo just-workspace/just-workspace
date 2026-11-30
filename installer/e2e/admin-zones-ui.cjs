@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * 설치 후 관리 화면(관리 › 구역)에서 구역을 활성화·비활성화한다 — 화면 → backend → 설치 관리자 내부 API 경로를 실제로 경유한다.
- * 최소 프리셋으로 설치된 서버에서 실행한다: 채팅 활성화 → 코드 저장소 활성화(검증된 버전) → 채팅 비활성화.
+ * 최소 프리셋으로 설치된 서버에서 실행한다: 채팅 활성화 → Git 활성화(검증된 버전) → 채팅 비활성화.
  *
  *   node admin-zones-ui.cjs --url https://ws.e2e.example --addr 192.168.10.20 --password-file <파일> [--out <폴더>] [--chrome <경로>]
  *
@@ -116,8 +116,8 @@ const expect = (n, c, d) => (c ? ok(n) : bad(n, d))
   await act('채팅', 'chat', true)
   const menu = await page.locator('body').innerText()
   expect('메뉴에 채팅이 생겼다', (await page.locator('a[href="/chat"], a[href^="/chat"]').count()) > 0 || /채팅/.test(menu.split('구역')[0]))
-  await act('코드 저장소', 'git', true)
-  expect('코드 저장소 API 가 동작한다', (await api('/api/git/repos')).status === 200)
+  await act('Git', 'git', true)
+  expect('Git API 가 동작한다', (await api('/api/git/repos')).status === 200)
   await act('채팅', 'chat', false)
 
   await browser.close()

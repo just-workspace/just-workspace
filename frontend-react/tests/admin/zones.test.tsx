@@ -48,7 +48,7 @@ const listing = (over: Record<string, Record<string, unknown>> = {}, top: Record
     row('chat', '채팅', { enabled: true, recommend_mb: 0, ...over.chat }),
     row('docs', '문서 편집·위키·게시판', { enabled: true, recommend_mb: 2000, ...over.docs }),
     row('meetings', '회의', { has_settings: true, ...over.meetings }),
-    row('git', '코드 저장소', { has_settings: true, recommend_mb: 500, ...over.git }),
+    row('git', 'Git', { has_settings: true, recommend_mb: 500, ...over.git }),
     row('ai', 'AI 도우미', { has_settings: true, ...over.ai }),
   ],
   addons: [
@@ -176,7 +176,7 @@ describe('관리 › 구역 — 켜기 창', () => {
     expect(screen.getByTestId('zone-meetings-stage-connect').textContent).toContain('대기')
     expect(toggle('회의').getAttribute('aria-checked')).toBe('true')
     // 동시 1건 — 다른 구역 스위치는 잠김
-    expect((toggle('코드 저장소') as HTMLButtonElement).disabled).toBe(true)
+    expect((toggle('Git') as HTMLButtonElement).disabled).toBe(true)
     expect((toggle('회의') as HTMLButtonElement).disabled).toBe(true)
   })
 
@@ -315,11 +315,11 @@ describe('관리 › 구역 — 켜기 창', () => {
     await waitFor(() => expect(called('POST', `${B}/zones/ai/check`)[0]?.body).toEqual({ settings: { mode: 'later' } }))
   })
 
-  it('코드 저장소: 직접 지정은 버전을 적어야 하고, 검증된 버전이 아니면 경고', async () => {
+  it('Git: 직접 지정은 버전을 적어야 하고, 검증된 버전이 아니면 경고', async () => {
     api.routes[`GET ${B}/zones/git/settings`] = () => ({ zone: 'git', enabled: false, settings: { version: 'tested', custom_version: null }, detected: {} })
     api.routes[`POST ${B}/zones/git/check`] = () => check({ ports: ['2222/tcp'] })
     renderPage()
-    fireEvent.click(await screen.findByRole('switch', { name: '코드 저장소 활성화' }))
+    fireEvent.click(await screen.findByRole('switch', { name: 'Git 활성화' }))
     const next = await screen.findByRole('button', { name: '다음' }) as HTMLButtonElement
     await waitFor(() => expect(next.disabled).toBe(false))
     expect(screen.queryByText('연동을 확인하지 않은 버전')).toBeNull()
@@ -337,12 +337,12 @@ describe('관리 › 구역 — 켜기 창', () => {
     api.routes[`GET ${B}/zones/git/settings`] = () => ({ zone: 'git', enabled: false, settings: { version: 'latest' }, detected: {} })
     api.routes[`POST ${B}/zones/git/check`] = () => { throw fail(422, 'settings_invalid', { errors: [{ field: 'version', code: 'invalid_value' }] }) }
     renderPage()
-    fireEvent.click(await screen.findByRole('switch', { name: '코드 저장소 활성화' }))
+    fireEvent.click(await screen.findByRole('switch', { name: 'Git 활성화' }))
     const next = await screen.findByRole('button', { name: '다음' }) as HTMLButtonElement
     await waitFor(() => expect(next.disabled).toBe(false))
     fireEvent.click(next)
     expect((await screen.findByTestId('zone-dialog-error')).textContent).toContain('version: invalid_value')
-    expect(screen.getByRole('heading', { name: '코드 저장소 활성화 · 1/3 설정' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Git 활성화 · 1/3 설정' })).toBeTruthy()
   })
 })
 
@@ -581,13 +581,13 @@ describe('관리 › 구역 — 켜진 구역의 설정 다시 열기', () => {
       settings: { kind: 'external', host: 'smtp2.example.com', port: 587, security: 'starttls', username: 'u@example.com' } }))
   })
 
-  it('코드 저장소: 버전 변경', async () => {
+  it('Git: 버전 변경', async () => {
     api.routes[`GET ${B}/zones`] = () => listing({ git: { enabled: true } })
     api.routes[`GET ${B}/zones/git/settings`] = () => ({ zone: 'git', enabled: true, settings: { version: 'tested', custom_version: null }, detected: {} })
     api.routes[`PUT ${B}/zones/git/settings`] = () => job({ id: 'job7', kind: 'update', zone: 'git', stages: [] })
     api.routes[`GET ${B}/jobs/job7`] = () => job({ id: 'job7', kind: 'update', zone: 'git', stages: [] })
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: '코드 저장소 설정' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Git 설정' }))
     fireEvent.click(await screen.findByRole('radio', { name: /최신/ }))
     fireEvent.click(screen.getByRole('button', { name: '저장' }))
     await waitFor(() => expect(called('PUT', `${B}/zones/git/settings`)[0]?.body).toEqual({ settings: { version: 'latest', custom_version: null } }))
@@ -595,28 +595,28 @@ describe('관리 › 구역 — 켜진 구역의 설정 다시 열기', () => {
 })
 
 describe('관리 › 구역 — 검증된 버전 · 켜기 전 주의', () => {
-  it('코드 저장소: "검증된 버전" 옆에 실제 버전 글자가 보인다(설정이 알려 준 값이 우선, 없으면 목록의 값)', async () => {
+  it('Git: "검증된 버전" 옆에 실제 버전 글자가 보인다(설정이 알려 준 값이 우선, 없으면 목록의 값)', async () => {
     api.routes[`GET ${B}/zones`] = () => listing({}, { git_verified_version: '1.25.3' })
     api.routes[`GET ${B}/zones/git/settings`] = () => ({ zone: 'git', enabled: false, settings: { version: 'tested' }, detected: {}, verified_version: '1.25.4' })
     renderPage()
-    fireEvent.click(await screen.findByRole('switch', { name: '코드 저장소 활성화' }))
+    fireEvent.click(await screen.findByRole('switch', { name: 'Git 활성화' }))
     const tested = await screen.findByRole('radio', { name: /검증된 버전/ })
     await waitFor(() => expect(tested.textContent).toContain('1.25.4'))
     expect(screen.getByRole('radio', { name: /최신/ }).textContent).not.toContain('1.25')
   })
 
-  it('코드 저장소: 설정을 못 읽어도 목록이 알려 준 버전을 쓰고, 아무도 모르면 적지 않는다', async () => {
+  it('Git: 설정을 못 읽어도 목록이 알려 준 버전을 쓰고, 아무도 모르면 적지 않는다', async () => {
     api.routes[`GET ${B}/zones`] = () => listing({}, { git_verified_version: '1.25.3' })
     api.routes[`GET ${B}/zones/git/settings`] = () => { throw fail(502, 'installer_error') }
     const first = renderPage()
-    fireEvent.click(await screen.findByRole('switch', { name: '코드 저장소 활성화' }))
+    fireEvent.click(await screen.findByRole('switch', { name: 'Git 활성화' }))
     expect((await screen.findByRole('radio', { name: /검증된 버전/ })).textContent).toContain('1.25.3')
     first.unmount()
 
     api.routes[`GET ${B}/zones`] = () => listing()
     api.routes[`GET ${B}/zones/git/settings`] = () => ({ zone: 'git', enabled: false, settings: { version: 'tested' }, detected: {} })
     renderPage()
-    fireEvent.click(await screen.findByRole('switch', { name: '코드 저장소 활성화' }))
+    fireEvent.click(await screen.findByRole('switch', { name: 'Git 활성화' }))
     expect((await screen.findByRole('radio', { name: /검증된 버전/ })).textContent).toBe('검증된 버전이 워크스페이스 버전과 연동을 확인한 버전입니다')
   })
 
@@ -633,13 +633,13 @@ describe('관리 › 구역 — 검증된 버전 · 켜기 전 주의', () => {
       ],
     })
     renderPage()
-    fireEvent.click(await screen.findByRole('switch', { name: '코드 저장소 활성화' }))
+    fireEvent.click(await screen.findByRole('switch', { name: 'Git 활성화' }))
     fireEvent.click(await screen.findByRole('button', { name: '다음' }))
     const box = await screen.findByTestId('zone-dialog-cautions')
     expect(box.textContent).toContain('활성화 전 확인 사항')
     const items = [...box.querySelectorAll('li')].map(li => li.textContent)
     expect(items).toEqual([
-      '임시 인증서로는 코드 저장소의 로그인 연동이 동작하지 않습니다. 활성화는 되지만 연동이 보류되고, 인증서를 발급한 뒤 다시 연동할 수 있습니다.',
+      '임시 인증서로는 Git 로그인 연동이 동작하지 않습니다. 활성화는 되지만 연동이 보류되고, 인증서를 발급한 뒤 다시 연동할 수 있습니다.',
       '공유기에서 이 서버로 포트 포워딩을 설정해야 외부에서 접속됩니다: TCP 2222 · UDP 7882-7892',
       '프록시를 거치지 않는 이름(mail.example.com, meet.example.com)에는 자체 서명 인증서를 사용합니다. 메일 앱에서 인증서 경고가 표시될 수 있습니다.',
       '계정의 메일 주소는 아이디@example.com 형식이 됩니다.',
@@ -681,8 +681,8 @@ describe('관리 › 구역 — 연결 보류 · 다시 연결', () => {
     const line = screen.getByTestId('zone-git-pending')
     expect(line.textContent).toContain('연동 보류')
     expect(line.textContent).toContain('접속 주소의 인증서가 신뢰되는 인증서로 변경되면 다시 연동할 수 있습니다.')
-    expect(within(line).getByRole('button', { name: '코드 저장소 다시 연동' })).toBeTruthy()
-    expect(toggle('코드 저장소').getAttribute('aria-checked')).toBe('true')      // 활성화된 구역
+    expect(within(line).getByRole('button', { name: 'Git 다시 연동' })).toBeTruthy()
+    expect(toggle('Git').getAttribute('aria-checked')).toBe('true')      // 활성화된 구역
     expect(screen.queryByTestId('zone-mail-pending')).toBeNull()
   })
 
@@ -694,7 +694,7 @@ describe('관리 › 구역 — 연결 보류 · 다시 연결', () => {
     api.routes[`POST ${B}/zones/git/reconnect`] = () => connJob()
     api.routes[`GET ${B}/jobs/conn1`] = () => connJob()
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: '코드 저장소 다시 연동' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Git 다시 연동' }))
     await waitFor(() => expect(zoneRow('git').dataset.state).toBe('busy'))
     expect(called('POST', `${B}/zones/git/reconnect`)).toHaveLength(1)
     expect(screen.getByTestId('zone-git-status').textContent).toBe('다시 연동 중')
@@ -716,7 +716,7 @@ describe('관리 › 구역 — 연결 보류 · 다시 연결', () => {
     renderPage()
     await waitFor(() => expect(zoneRow('git').dataset.state).toBe('failed'))
     expect(screen.getByTestId('zone-git-status').textContent).toBe('연동 실패')
-    expect(zoneRow('git').textContent).toContain('코드 저장소의 로그인 연동을 아직 완료하지 못했습니다.')
+    expect(zoneRow('git').textContent).toContain('Git 로그인 연동을 아직 완료하지 못했습니다.')
     expect(zoneRow('git').textContent).toContain('이 구역은 활성화된 상태로 유지됩니다.')
     expect(screen.queryByTestId('zone-git-pending')).toBeNull()                 // 실패 행이 대신 안내
     expect(screen.queryByRole('button', { name: '비활성화 상태로 두기' })).toBeNull()
@@ -731,12 +731,12 @@ describe('관리 › 구역 — 연결 보류 · 다시 연결', () => {
     api.routes[`GET ${B}/zones`] = () => listing(state === 'pending' ? pendingGit : { git: { enabled: true } })
     api.routes[`POST ${B}/zones/git/reconnect`] = () => { throw fail(409, 'busy') }
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: '코드 저장소 다시 연동' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Git 다시 연동' }))
     await waitFor(() => expect(toasts()).toEqual(['error:다른 작업이 진행 중입니다. 완료된 뒤 다시 시도하십시오.']))
 
     state = 'ok'
     api.routes[`POST ${B}/zones/git/reconnect`] = () => { throw fail(409, 'not_pending') }
-    fireEvent.click(screen.getByRole('button', { name: '코드 저장소 다시 연동' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Git 다시 연동' }))
     await waitFor(() => expect(zoneRow('git').dataset.state).toBe('on'))
     expect(toasts()).toHaveLength(1)
   })
@@ -745,7 +745,7 @@ describe('관리 › 구역 — 연결 보류 · 다시 연결', () => {
     api.routes[`GET ${B}/zones`] = () => listing(pendingGit, { installer: { available: false, reason: 'not_configured' } })
     renderPage()
     await screen.findByTestId('zone-git-pending')
-    expect(screen.queryByRole('button', { name: '코드 저장소 다시 연동' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Git 다시 연동' })).toBeNull()
   })
 })
 

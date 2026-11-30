@@ -160,7 +160,7 @@ describe('인증서 카드 — 다시 발급', () => {
     api.routes[`GET ${B}/jobs/cert1`] = () => finished
     const done = await screen.findByTestId('cert-done')
     expect(done.textContent).toContain('인증서를 변경했습니다.')
-    expect(done.textContent).toContain('코드 저장소의 로그인 연동은 아직 완료되지 않았습니다.')
+    expect(done.textContent).toContain('Git 로그인 연동은 아직 완료되지 않았습니다.')
     await waitFor(() => expect(screen.getByTestId('cert-mode').textContent).toBe("자동 발급 (Let's Encrypt)"))
     expect(screen.queryByTestId('cert-temporary')).toBeNull()
     expect(screen.queryByTestId('cert-job')).toBeNull()
@@ -382,7 +382,7 @@ describe('인증서 카드 — 인증서 올리기', () => {
     const dialog = await screen.findByRole('dialog')
     expect(dialog.textContent).toContain('CA 인증서 (선택)')
     expect(screen.getByTestId('cert-ca-note').textContent).toContain('공개 인증 기관이 발급한 인증서면 비워 둡니다.')
-    expect(screen.getByTestId('cert-ca-note').textContent).toContain('코드 저장소의 로그인 연동')
+    expect(screen.getByTestId('cert-ca-note').textContent).toContain('Git 로그인 연동')
     pick('인증서', file('server.crt', 'LEAF'))
     pick('개인 키', file('server.key', 'KEY'))
     pick('CA 인증서 (선택)', file('ca.crt', 'CA-PEM'))
@@ -398,7 +398,7 @@ describe('인증서 카드 — 인증서 올리기', () => {
     api.routes[`GET ${B}/jobs/ca1`] = () => job({ id: 'ca1' })
     render(<AdminCertCard />)
     const notice = await screen.findByTestId('cert-ca-needed')
-    expect(notice.textContent).toContain('코드 저장소의 로그인 연동이 보류되어 있습니다.')
+    expect(notice.textContent).toContain('Git 로그인 연동이 보류되어 있습니다.')
     expect(notice.textContent).toContain('사설 CA 가 발급한 인증서라면 그 CA 인증서를 업로드하십시오')
     expect(notice.textContent).toContain('공개 인증 기관의 인증서라면 중간 인증서까지 이어 붙인 파일로')
     expect(screen.getByTestId('cert-ca').textContent).toBe('업로드하지 않았습니다')
@@ -437,7 +437,7 @@ describe('인증서 카드 — 인증서 올리기', () => {
 
     trusted = true
     render(<AdminCertCard />)
-    expect((await screen.findByTestId('cert-ca')).textContent).toContain('이 서버의 코드 저장소가 이 인증서를 신뢰합니다.')
+    expect((await screen.findByTestId('cert-ca')).textContent).toContain('이 서버의 Git 서버가 이 인증서를 신뢰합니다.')
     expect(screen.queryByTestId('cert-ca-needed')).toBeNull()
     expect(screen.getByTestId('cert-upload-ca')).toBeTruthy()                  // 교체 업로드는 가능
   })

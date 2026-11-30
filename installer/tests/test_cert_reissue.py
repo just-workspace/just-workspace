@@ -11,7 +11,7 @@ KEY_HEADERS = lambda svc: {api.KEY_HEADER: svc.store.env_secrets()["JW_INSTALLER
 
 
 def temporary_install(tmp_path, **answers):
-    """임시 인증서 + 코드 저장소 — 인증서 문제로 로그인 연동이 적용되지 않은 설치."""
+    """임시 인증서 + Git — 인증서 문제로 로그인 연동이 적용되지 않은 설치."""
     host = gitea_host(tmp_path)
     host.trusted = False
 
@@ -157,7 +157,7 @@ def test_disabling_a_zone_clears_its_pending_mark(tmp_path):
     assert job["status"] == "done" and zones.pending(svc.store) == {}
 
 
-# ─── 업로드한 인증서의 발급 CA 를 코드 저장소의 신뢰 대상에 추가 ───
+# ─── 업로드한 인증서의 발급 CA 를 Git 의 신뢰 대상에 추가 ───
 
 
 def test_uploaded_chain_is_trusted_by_the_git_container(tmp_path):

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# S9 설치 후 터미널에서 수행하는 작업 — 기본 + 코드 저장소, 임시 인증서로 설치한 서버에서:
+# S9 설치 후 터미널에서 수행하는 작업 — 기본 + Git, 임시 인증서로 설치한 서버에서:
 #   · 시작 로그의 버전 알림(JW_INSTALLER_VERSION 없이 기동한 경우)
 #   · jw update-key / jw update-channel — 공개 키가 없어 "구성되지 않음"이던 업데이트 확인이 채널 수신을 시도한다
 #   · jw restore — 전체 백업을 동일 서버에 복원한다(목록, 내용만 조회, 복원, 거부)
-#   · 사설 CA 인증서 — 서버 인증서만 업로드하면 코드 저장소 연결이 보류로 남고, 발급 CA 를 업로드하면(이후 CA 만 · 인증서와 함께 별도로 · 이어 붙여서) 재개된다.
+#   · 사설 CA 인증서 — 서버 인증서만 업로드하면 Git 연결이 보류로 남고, 발급 CA 를 업로드하면(이후 CA 만 · 인증서와 함께 별도로 · 이어 붙여서) 재개된다.
 #     backend 도 동일 CA 를 신뢰한다
 # 사용: s9-operate.sh
 . "$(dirname "$0")/../lib.sh"
@@ -24,7 +24,7 @@ check_core
 check "컨테이너 ws-gitea 준비" wait_ready ws-gitea 180
 
 zone_pending() { internal_api GET /internal/zones | cut -d' ' -f2- | json_get '[z["pending"] for z in d["zones"] if z["id"]=="git"][0]'; }
-expect "임시 인증서 — 코드 저장소의 로그인 연동은 보류" True "$(zone_pending)"
+expect "임시 인증서 — Git 로그인 연동은 보류" True "$(zone_pending)"
 
 # ─── 업데이트 채널의 공개 키·주소 ───
 say "jw update-key · jw update-channel"
@@ -170,7 +170,7 @@ PY
 st="$(reissue "$OP/leaf.pem")"
 note "서버 인증서만 올린 작업: $st"
 expect "서버 인증서만 올리면 연결은 보류로 남는다" True "$(zone_pending)"
-check "코드 저장소 컨테이너에 따로 믿게 한 CA 가 없다" bash -c "! docker exec ws-gitea test -e /etc/ssl/certs/jw-site-ca.pem"
+check "Git 컨테이너에 따로 믿게 한 CA 가 없다" bash -c "! docker exec ws-gitea test -e /etc/ssl/certs/jw-site-ca.pem"
 expect "상태: 믿게 한 발급 CA 없음" False "$(cert_field site_ca)"
 expect "상태: CA 인증서를 따로 올릴 수 있다" True "$(cert_field ca_uploadable)"
 expect "backend 도 그 인증서를 믿지 못한다" untrusted "$(backend_trusts | cut -d" " -f1)"
@@ -183,9 +183,9 @@ expect "서버 인증서를 CA 로 올리면 거부" "422 cert_invalid" "$(set_c
 expect "발급 CA 만 올린 작업" done "$(set_ca "$OP/ca.pem")"
 check "컨테이너 ws-gitea 준비(다시 만든 뒤)" wait_ready ws-gitea 180
 check "컨테이너 ws-backend 준비(다시 만든 뒤)" wait_ready ws-backend 180
-expect "코드 저장소 컨테이너에 그 CA 가 붙었다" "$(fp < "$OP/ca.pem")" "$(gitea_ca)"
+expect "Git 컨테이너에 그 CA 가 붙었다" "$(fp < "$OP/ca.pem")" "$(gitea_ca)"
 expect "보류됐던 로그인 연동이 이어졌다" False "$(zone_pending)"
-contains "코드 저장소에 로그인 원본이 등록됐다" workspace "$(docker exec -u git ws-gitea gitea admin auth list 2>/dev/null)"
+contains "Git 에 로그인 원본이 등록됐다" workspace "$(docker exec -u git ws-gitea gitea admin auth list 2>/dev/null)"
 expect "상태: 믿게 한 발급 CA 있음" True "$(cert_field site_ca)"
 expect "backend 가 접속 주소의 인증서를 믿고, 공개 CA 묶음도 그대로다" "trusted public-cas=True" "$(backend_trusts)"
 check "nginx 가 올린 인증서를 낸다" bash -c "echo | openssl s_client -connect '$E2E_ADDR:443' -servername '$E2E_DOMAIN' -CAfile '$OP/ca.pem' 2>/dev/null | grep -q 'Verify return code: 0'"
@@ -196,7 +196,7 @@ expect "관리 화면의 인증서 상태에도 보인다" "True True" "$(ws_api
 say "CA 걷어 내기 · 인증서와 함께 올리기"
 expect "따로 올린 CA 를 걷어 낸 작업" done "$(set_ca -)"
 check "컨테이너 ws-gitea 준비" wait_ready ws-gitea 180
-check "코드 저장소 컨테이너에서 CA 가 사라졌다" bash -c "! docker exec ws-gitea test -e /etc/ssl/certs/jw-site-ca.pem"
+check "Git 컨테이너에서 CA 가 사라졌다" bash -c "! docker exec ws-gitea test -e /etc/ssl/certs/jw-site-ca.pem"
 check "컨테이너 ws-backend 준비" wait_ready ws-backend 180
 expect "backend 도 다시 믿지 못한다" untrusted "$(backend_trusts | cut -d" " -f1)"
 expect "인증서와 CA 인증서를 따로(칸 둘) 올린 작업" done "$(reissue "$OP/leaf.pem" --ca "$OP/ca.pem")"

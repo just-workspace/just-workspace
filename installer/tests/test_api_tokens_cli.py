@@ -441,7 +441,7 @@ def test_jw_reinstall_lists_first_then_wipes(jw, capsys, monkeypatch):
 
 
 def test_internal_api_for_admin_screens(tmp_path):
-    """설치 후 관리 화면이 사용하는 항목 — 메일 레코드, 공인 주소, 작업 목록, 저장소, 코드 저장소의 검증된 버전."""
+    """설치 후 관리 화면이 사용하는 항목 — 메일 레코드, 공인 주소, 작업 목록, 저장소, Git 의 검증된 버전."""
     host = Host(tmp_path)
     resolver = FakeResolver({("example.com", "MX"): ["10 mail.example.com"]})
     svc = host.services_obj(resolver=resolver, ip_fetchers=[lambda: "203.0.113.10", lambda: "203.0.113.10"])

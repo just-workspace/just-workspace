@@ -117,8 +117,8 @@ python -m app.cli schema-version      # 코드가 요구하는 버전 — 숫자
   mail-config.tar.gz     메일 계정·DKIM 키
   mail-data.tar.gz       메일함
   mail-state.tar.gz      메일 상태
-  gitea-db.dump          코드 저장소 DB
-  gitea-data.tar.gz      코드 저장소 데이터
+  gitea-db.dump          Git DB
+  gitea-data.tar.gz      Git 데이터
   plugins-data.tar.gz
   certs.tar.gz
   app-signing.tar.gz     모바일 앱 서명 키
@@ -156,7 +156,7 @@ python -m app.cli schema-version      # 코드가 요구하는 버전 — 숫자
 | `db` | 제품 DB 전체 | `pg_dump -Fc`(일관된 스냅숏, 서비스 무중단) |
 | `config` | compose 프로젝트 폴더의 `.env` 와 사이트 설정(`docker-compose.override.yml`, `docker-compose.site.yml`, `nginx/site.d`, `nginx/private.d`, `livekit/livekit.yaml` 중 존재하는 것) | tar |
 | `mail` | 메일 계정·DKIM 키(`mailserver/config`), 메일함, 메일 상태 | tar(서비스 무중단 — Maildir 은 메시지 단위 파일이므로 백업 중 수신된 메일만 누락된다) |
-| `gitea` | 코드 저장소의 DB 와 데이터 볼륨 | **일시 중지 후** DB 덤프 + 볼륨 tar, 완료 후 재기동한다. 실행 중에 생성하면 저장소와 DB 가 불일치할 수 있다 |
+| `gitea` | Git 의 DB 와 데이터 볼륨 | **일시 중지 후** DB 덤프 + 볼륨 tar, 완료 후 재기동한다. 실행 중에 생성하면 저장소와 DB 가 불일치할 수 있다 |
 | `plugins-data` | 플러그인 데이터 볼륨 | tar |
 | `certs` | 인증서 볼륨 | tar |
 | `app-signing` | 모바일 앱 서명 키 볼륨(존재하는 경우) — 유실 시 설치된 앱을 갱신할 수 없다 | tar |
@@ -170,7 +170,7 @@ python -m app.cli schema-version      # 코드가 요구하는 버전 — 숫자
 |---|---|---|
 | 용도 | 업데이트 직전 자동 백업 | 정기 백업, 서버 이전 |
 | 항목 | `db`, `config` | 전체(`files` 는 선택) |
-| 서비스 정지 | 없음 | 코드 저장소에 한해 일시 정지 |
+| 서비스 정지 | 없음 | Git 에 한해 일시 정지 |
 
 관리 화면의 "지금 백업"과 예약 백업은 `full` 이다. 파일 저장소의 포함 여부는 예약 설정의 `include_files`(기본 활성)로 지정한다.
 
@@ -270,7 +270,7 @@ sudo bash scripts/restore.sh <백업> --inspect      # 내용만 본다
 | `compat` | 버전 판정(아래), 암호화 키 지문, 복원 대상 위치 확인 | 〃 |
 | `extract` | tar 인 경우 작업 폴더에 추출한다(공간 확인) | 〃 |
 | `safety-dump` | **현재 DB 를 덤프한다** → `<백업 위치>/_pre-restore/<시각>.dump` | 〃 |
-| `stop` | DB 를 사용하는 서비스(backend, SSO, LDAP)와 복원 대상 항목의 서비스(메일, 코드 저장소)를 중지한다 | 재기동한다 |
+| `stop` | DB 를 사용하는 서비스(backend, SSO, LDAP)와 복원 대상 항목의 서비스(메일, Git)를 중지한다 | 재기동한다 |
 | `db-load` | 덤프를 **임시 DB**(`<이름>_restore_new`)에 적재한다. 오류가 하나라도 발생하면 중단한다 | 임시 DB 를 삭제하고 서비스를 재기동한다. 기존 DB 는 변경되지 않는다 |
 | `db-swap` | 기존 DB 를 `<이름>_restore_old` 로 변경하고 신규 DB 를 원래 이름으로 변경한다(이름 변경) | 이름을 원상 복구한다 |
 | `migrate` | 복원한 DB 에 스키마 변경 단계를 적용한다 | **원래 DB 로 복구한다** |

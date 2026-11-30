@@ -77,7 +77,7 @@ docker compose config --quiet && docker compose up -d
 - 프록시는 접속자의 주소를 `X-Real-IP` 로, 원 프로토콜을 `X-Forwarded-Proto` 로 전달해야 한다. `ws-nginx` 는 위에 지정된 주소에서 수신한 연결의 `X-Real-IP` 만 신뢰한다.
 - WebSocket(`/ws/`, `/livekit/`, `/git/`, `/onlyoffice/`) 업그레이드와 `/api/mcp` 스트리밍(버퍼링 비활성화)을 프록시에서도 통과시켜야 한다.
 - 대용량 파일 업로드를 위해 프록시의 본문 크기 제한도 해제해야 한다(내장 nginx 는 `/api/files/upload` 에 10 GB 까지 허용한다).
-- 컨테이너(코드 저장소·문서 편집기)에서 접속 주소로의 회귀 경로가 차단되어 있으면 `.env` 의 `RP_LAN_IP` 에 프록시의 내부 주소를 지정한다.
+- 컨테이너(Git·문서 편집기)에서 접속 주소로의 회귀 경로가 차단되어 있으면 `.env` 의 `RP_LAN_IP` 에 프록시의 내부 주소를 지정한다.
 - 사이트 전용 nginx location 은 `nginx/private.d/*.conf`(git 추적 대상이 아니다)에 둔다.
 
 **이 서버가 TLS 를 직접 종단하는 구성**(443 게시, 인증서 발급·갱신)은 설치 관리자가 `nginx/site.d/` 의 파일과 compose 조각을 생성해 구성한다. 수동 구성 절차는 별도로 문서화되어 있지 않다 — 필요한 경우 설치 관리자를 사용하거나, 설치 관리자가 생성하는 내용([installer.md](installer.md) 8절)을 참조해 직접 작성한다. `docker exec jw-installer jw render --answers <파일> --out <폴더>` 는 응답 파일로부터 생성되는 파일을 지정 폴더에 출력한다.
@@ -117,7 +117,7 @@ FEATURE_BUILTIN_MAILSERVER=true
 
 - **회의**: `cp livekit/livekit.example.yaml livekit/livekit.yaml` 실행 후 키와 서버의 공인 주소를 지정한다.
 - **메일**: 메일 서명 키를 생성한다(`bash scripts/generate-dkim.sh`). 메일 도메인의 DNS 레코드는 [operate.md](operate.md#6-메일-dns-레코드).
-- **코드 저장소**: Gitea 기동 후 관리 토큰(`GITEA_TOKEN`), 워크스페이스 측 OAuth 클라이언트(`OAUTH_CLIENTS_JSON`), Gitea 측 인증 소스를 직접 등록한다. 설치 관리자의 처리 순서는 [installer.md](installer.md) 10절의 "코드 저장소(Gitea)".
+- **Git**: Gitea 기동 후 관리 토큰(`GITEA_TOKEN`), 워크스페이스 측 OAuth 클라이언트(`OAUTH_CLIENTS_JSON`), Gitea 측 인증 소스를 직접 등록한다. 설치 관리자의 처리 순서는 [installer.md](installer.md) 10절의 "Git(Gitea)".
 - **격리 브라우저**: 세션 이미지를 별도로 빌드한다 — `docker compose --profile rbi-build build rbi-mirror`.
 
 ## 운영

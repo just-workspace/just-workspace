@@ -48,7 +48,7 @@ AGPL 과 GPL 의 차이점이다. 프로그램을 **수정**한 자는 그 수�
 | Redis 8.8 | RSALv2 / SSPLv1 / AGPL-3.0 삼중(이용자가 택일) | 기본 |
 | nginx | BSD-2-Clause | 기본 |
 | certbot | Apache-2.0 | 기본(인증서 자동 발급 사용 시) |
-| Gitea | MIT | 코드 저장소 구역 |
+| Gitea | MIT | Git 구역 |
 | LiveKit server · egress | Apache-2.0 | 회의 구역 |
 | OnlyOffice Document Server | **AGPL-3.0** | 문서 편집 구역 |
 | SearXNG | **AGPL-3.0** | AI 도우미 구역 |

@@ -116,7 +116,7 @@
     {
       "id": "calendar",
       "name": {
-        "ko": "일정·연락처·할 일",
+        "ko": "캘린더·연락처·할 일",
         "en": "Calendar, contacts, tasks"
       },
       "summary": {
@@ -208,7 +208,7 @@
     {
       "id": "git",
       "name": {
-        "ko": "코드 저장소",
+        "ko": "Git",
         "en": "Code hosting"
       },
       "summary": {

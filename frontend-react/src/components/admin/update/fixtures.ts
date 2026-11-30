@@ -168,7 +168,7 @@ export const extraImages = (doc: ExtraImage['state'] = 'present'): ExtraImage[] 
   image('nginx', '웹 서버'),
   image('onlyoffice', '문서 편집기', { reason: 'zone', zone: { id: 'docs', name: { ko: '문서', en: 'Documents' } }, state: doc }),
   image('livekit', '회의 서버', { reason: 'zone', zone: { id: 'meetings', name: { ko: '회의', en: 'Meetings' } }, zone_enabled: false, state: 'not_needed' }),
-  image('gitea', '코드 저장소', { reason: 'zone', zone: { id: 'git', name: { ko: '코드 저장소', en: 'Code' } }, zone_enabled: false, state: 'not_needed' }),
+  image('gitea', 'Git', { reason: 'zone', zone: { id: 'git', name: { ko: 'Git', en: 'Code' } }, zone_enabled: false, state: 'not_needed' }),
 ]
 
 export const offline = (over: Partial<OfflineState> = {}): OfflineState => ({

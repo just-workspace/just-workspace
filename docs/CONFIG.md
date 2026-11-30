@@ -52,7 +52,7 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 | `SECRET_KEY` | — | 세션 서명 및 DB 내 값의 암호화 키. **변경하면 암호화된 값을 복호화할 수 없다.** SSO 컨테이너와 동일한 값을 사용한다 | 생성 |
 | `INTERNAL_API_KEY` | (비움) | backend 내부 API(`/api/internal/*`) 키 — 메일 서버의 로그인 검증과 LDAP 컨테이너가 사용한다. 비우면 내부 API 가 비활성화된다 | 생성 |
 | `JW_ALLOW_INSECURE_DEFAULTS` | (비움) | `1` 이면 취약하거나 기본값인 비밀값을 거부하지 않고 경고만 기록한다. **개발·테스트 전용** | 수동 |
-| `RP_LAN_IP` / `HAIRPIN_HOST` | (비움) | 컨테이너(코드 저장소·문서 편집기)가 접속 주소로 헤어핀 접속할 때 사용할 주소와 호스트 이름. 문서 편집기의 허용 주소에도 포함된다 | 파생 |
+| `RP_LAN_IP` / `HAIRPIN_HOST` | (비움) | 컨테이너(Git·문서 편집기)가 접속 주소로 헤어핀 접속할 때 사용할 주소와 호스트 이름. 문서 편집기의 허용 주소에도 포함된다 | 파생 |
 | `DOMAIN_ALIAS` | (비움) | 동일한 앱을 다른 도메인으로도 수신하는 경우의 도메인 이름 | 수동 |
 | `ALLOW_NATIVE_APP_ORIGINS` | `false` | 화면을 앱에 내장해 빌드한 모바일 앱의 출처를 허용 목록에 추가한다 | 수동 |
 | `CSRF_ORIGIN_CHECK` | `true` | 쿠키로 인증된 변경 요청의 출처 검사 | 수동 |
@@ -96,12 +96,12 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 
 | 변수 | 기본 | 설명 | 출처 |
 |---|---|---|---|
-| `GITEA_URL` / `GITEA_EXTERNAL_URL` | `http://gitea:3000` / `APP_URL/git/` | 코드 저장소의 내부 주소 / 브라우저 접속 주소 | 고정 / 파생 |
-| `GITEA_TOKEN` | (비움) | backend 가 코드 저장소 API 를 호출하는 관리 토큰 | 구역 |
-| `GITEA_IMAGE` | (비움 = compose 에 고정한 검증된 버전) | 코드 저장소 이미지 | 답변 |
+| `GITEA_URL` / `GITEA_EXTERNAL_URL` | `http://gitea:3000` / `APP_URL/git/` | Git 의 내부 주소 / 브라우저 접속 주소 | 고정 / 파생 |
+| `GITEA_TOKEN` | (비움) | backend 가 Git API 를 호출하는 관리 토큰 | 구역 |
+| `GITEA_IMAGE` | (비움 = compose 에 고정한 검증된 버전) | Git 이미지 | 답변 |
 | `GIT_SSH_PORT` / `GIT_SSH_DOMAIN` | `2222` / `DOMAIN` | Git SSH 의 호스트 포트 / 주소에 표시할 이름 | 고정 / 파생 |
-| `GITEA_DATA_PATH` | `gitea-data` 볼륨 | 코드 저장소 데이터를 저장할 볼륨 또는 호스트 경로 | 수동 |
-| `GITEA_WEBHOOK_SECRET` / `GITEA_WEBHOOK_CHANNEL` | (비움) / `git-notifications` | 코드 저장소 웹훅을 채팅 채널로 수신하는 경우의 서명 키와 채널 | 수동 |
+| `GITEA_DATA_PATH` | `gitea-data` 볼륨 | Git 데이터를 저장할 볼륨 또는 호스트 경로 | 수동 |
+| `GITEA_WEBHOOK_SECRET` / `GITEA_WEBHOOK_CHANNEL` | (비움) / `git-notifications` | Git 웹훅을 채팅 채널로 수신하는 경우의 서명 키와 채널 | 수동 |
 | `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | (비움) | 회의 서버 인증. 비우면 회의가 비활성화된다 | 생성 |
 | `LIVEKIT_URL` / `LIVEKIT_WS_URL` | `http://livekit:7880` / (`APP_URL` 에서 파생) | 회의 서버의 내부 주소 / 브라우저 접속 주소 | 고정 / 수동 |
 | `LIVEKIT_TURN_TLS_PUBLISH` | `443` | 회의 중계의 보안 연결(TURN/TLS)을 게시할 호스트 포트 | 파생(프록시 하단 443, 그 외 5349) |
@@ -126,7 +126,7 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 
 | 변수 | 기본 | 설명 | 출처 |
 |---|---|---|---|
-| `OAUTH_CLIENTS_JSON` | `{}` | 사전 등록 OAuth 클라이언트([4절](#4-oauth_clients_json--정적-클라이언트)). 코드 저장소 구역을 활성화하면 `gitea` 항목이 추가된다 | 구역 |
+| `OAUTH_CLIENTS_JSON` | `{}` | 사전 등록 OAuth 클라이언트([4절](#4-oauth_clients_json--정적-클라이언트)). Git 구역을 활성화하면 `gitea` 항목이 추가된다 | 구역 |
 | `OAUTH_DYNAMIC_CLIENTS_MAX` | `500` | 동적 등록(RFC 7591) 클라이언트의 전체 상한 | 수동 |
 | `MCP_PUBLIC_URL` | (비움 = `APP_URL`) | MCP 리소스 서버의 공개 주소(전용 하위 도메인을 사용하는 경우) — [CONNECTOR.md](CONNECTOR.md) | 고정(비움) |
 | `MCP_INTERNAL_TOOLS_ENABLED` / `MCP_API_KEY` | `false` / (비움) | 사용자 없이 동작하는 내부 도구용 고정 키 방식. 두 값이 모두 설정되어야 활성화된다 | 수동 |
@@ -220,10 +220,10 @@ docker compose exec backend python -m app.cli reset-admin <아이디> --disable-
 
 ## 4. `OAUTH_CLIENTS_JSON` — 정적 클라이언트
 
-backend 의 OAuth 제공자에 사전 등록하는 클라이언트 맵이다(코드 저장소 로그인 · claude.ai MCP 커넥터 등).
+backend 의 OAuth 제공자에 사전 등록하는 클라이언트 맵이다(Git 로그인 · claude.ai MCP 커넥터 등).
 **동적 클라이언트 등록(DCR, RFC 7591)은 구현되어 있다** — discovery 가 `registration_endpoint`(`APP_URL/oauth/register`)를 광고하며,
 claude.ai 등의 MCP 클라이언트는 커넥터 URL 을 입력하고 로그인하면 자동 등록된다. 동적 클라이언트는 `mcp:read` 전용 및 https 정확 일치
-redirect_uri 로 제한되며 시크릿은 해시로 저장된다. 정적 맵은 코드 저장소 로그인 또는 `mcp:write` 가 필요한 고정 클라이언트에 사용한다.
+redirect_uri 로 제한되며 시크릿은 해시로 저장된다. 정적 맵은 Git 로그인 또는 `mcp:write` 가 필요한 고정 클라이언트에 사용한다.
 데스크톱 앱 클라이언트(`desktop-app`, public + 루프백 리다이렉트)는 backend 에 내장되어 있으므로 등록할 필요가 없다.
 
 | 필드 | 필수 | 설명 |
@@ -274,9 +274,9 @@ claude.ai 커넥터 고정 등록 예(읽기 전용):
 
 읽기+쓰기는 `"scopes": ["mcp:read", "mcp:write"]` 로 지정한다. Gitea 항목과 단일 JSON 으로 병합할 수 있다.
 
-- access token 은 MCP 플로우인 경우 `aud`(리소스 URL, RFC 8707)와 `scope` 클레임을 포함한다. 코드 저장소 로그인용 토큰에는 `aud` 가 없다. MCP 스코프 요청에는 PKCE(S256)가 필수다.
+- access token 은 MCP 플로우인 경우 `aud`(리소스 URL, RFC 8707)와 `scope` 클레임을 포함한다. Git 로그인용 토큰에는 `aud` 가 없다. MCP 스코프 요청에는 PKCE(S256)가 필수다.
 - ID 토큰은 RS256 이며 키는 `/oauth/jwks.json` 으로 제공된다. discovery 는 `claims_supported`·`backchannel_logout_supported`·`backchannel_logout_session_supported` 도 광고한다.
-- 디스커버리: `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`(루트), `/oauth/.well-known/openid-configuration`(코드 저장소가 사용한다),
+- 디스커버리: `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`(루트), `/oauth/.well-known/openid-configuration`(Git 서버가 사용한다),
   보호 리소스 메타데이터(RFC 9728) `/.well-known/oauth-protected-resource[/api/mcp/read]`.
 
 ## 5. 리포 제외 대상 (`.gitignore`)

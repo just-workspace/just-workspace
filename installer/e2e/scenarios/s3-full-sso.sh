@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S3 전체 프리셋 + 애드온(SSO·LDAP) — 메일·채팅·일정·문서·회의·코드 저장소·AI(나중에 연결) + sso.
+# S3 전체 프리셋 + 애드온(SSO·LDAP) — 메일·채팅·일정·문서·회의·Git·AI(나중에 연결) + sso.
 # 메모리 12GB 서버를 전제로 한다.
 # 사용: s3-full-sso.sh [file|api]
 . "$(dirname "$0")/../lib.sh"
@@ -44,7 +44,7 @@ check "UDP 3478 을 호스트가 듣는다" bash -c "sudo ss -lunH | grep -qE ':
 check "UDP 7882 를 호스트가 듣는다" bash -c "sudo ss -lunH | grep -qE ':7882\s'"
 contains "LiveKit 이 알리는 주소(node_ip)" "$E2E_ADDR" "$(sudo cat "$E2E_HOST_DIR/stack/livekit/livekit.yaml")"
 
-say "코드 저장소(Gitea 구역 훅)"
+say "Git(Gitea 구역 훅)"
 expect "버전 verified = compose 의 고정 이미지" "$(grep -oE 'gitea/gitea@sha256:[0-9a-f]{64}' "$E2E_REPO/docker-compose.yml" | head -1)" "$(env_value GITEA_IMAGE)"
 contains "실제 컨테이너 이미지" "$(env_value GITEA_IMAGE | cut -d@ -f2)" "$(docker inspect -f '{{.Config.Image}}' ws-gitea)"
 contains "초기 설정: DB 가 워크스페이스의 PostgreSQL" "DB_TYPE = postgres" "$(docker exec -u git ws-gitea cat /data/gitea/conf/app.ini | tr -s ' ')"

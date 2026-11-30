@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S13 프런트 프록시 하단 + 코드 저장소 — Gitea 가 생성하는 절대 주소(페이지의 복제 주소, API 의 html_url·clone_url,
+# S13 프런트 프록시 하단 + Git — Gitea 가 생성하는 절대 주소(페이지의 복제 주소, API 의 html_url·clone_url,
 # 릴리스 첨부의 browser_download_url)가 프런트 프록시가 전달한 스킴(https)을 따르는지 확인한다.
 # 프록시 하단 구성에서 nginx 의 $scheme 은 내부 구간의 http 이다. 이 서버에서 송신한 요청이 프런트 프록시 역할을 한다
 # (X-Forwarded-Proto: https 를 직접 지정해 80 으로 요청한다).

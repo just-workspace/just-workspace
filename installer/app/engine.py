@@ -434,9 +434,9 @@ def uploaded_ca(ctx: Context) -> str:
 
 
 def set_site_ca(ctx: Context, chain: str) -> None:
-    """업로드한 인증서의 발급 CA 를 이 서버의 컨테이너(코드 저장소·backend)가 신뢰하도록 설정한다 — 없으면 제거한다.
+    """업로드한 인증서의 발급 CA 를 이 서버의 컨테이너(Git·backend)가 신뢰하도록 설정한다 — 없으면 제거한다.
 
-    사설 CA 발급 인증서를 업로드하면 코드 저장소(Gitea)는 접속 주소의 인증서를 신뢰하지 못하여 로그인 연동이 보류된다.
+    사설 CA 발급 인증서를 업로드하면 Git(Gitea)는 접속 주소의 인증서를 신뢰하지 못하여 로그인 연동이 보류된다.
     발급 CA 가 확인되면(인증서 파일에 체인이 동반되었거나 CA 인증서를 별도 업로드 — certs.trust_pem) 이를 스택 폴더에 저장하고
     사이트 조각이 컨테이너의 신뢰 저장소에 마운트한다(app/render.py 의 site_compose).
     서버 인증서 1건만 업로드한 경우 신뢰 대상 CA 를 확인할 수 없으므로 아무 작업도 수행하지 않는다.
@@ -451,7 +451,7 @@ def set_site_ca(ctx: Context, chain: str) -> None:
         ctx.facts.site_ca = have
         ctx.store.update_facts(site_ca=have)
         ctx.write_stack()                               # 사이트 조각의 마운트 줄이 추가 또는 제거됨
-        ctx.log("올린 인증서의 발급 CA 를 코드 저장소와 backend 가 믿게 합니다" if have else "따로 믿게 한 CA 를 걷어 냅니다")
+        ctx.log("올린 인증서의 발급 CA 를 Git 서버와 backend 가 믿게 합니다" if have else "따로 믿게 한 CA 를 걷어 냅니다")
 
 
 def read_cert(ctx: Context, name: str) -> str | None:

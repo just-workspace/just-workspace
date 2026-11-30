@@ -120,7 +120,7 @@ def test_parse_env_reads_installer_and_hand_written_files():
 
 def test_merge_carries_keys_overrides_address_and_makes_new(bundle, catalog):
     carried = rc.carried_secrets(OLD_ENV, bundle)
-    # 이전하는 항목: 암호화 키·DB 비밀번호·구역 키·설치 id·코드 저장소 토큰
+    # 이전하는 항목: 암호화 키·DB 비밀번호·구역 키·설치 id·Git 토큰
     assert carried["SECRET_KEY"] == OLD_KEY and carried["DB_PASSWORD"] == SECRETS["DB_PASSWORD"]
     assert carried["JW_INSTALL_ID"] == BACKUP_ID and carried["GITEA_TOKEN"] == "b" * 40
     # 신규 생성 항목: 설치 관리자 내부 키는 이전하지 않는다
@@ -421,7 +421,7 @@ def test_restore_to_new_address_with_files(tmp_path):
     assert "type=bind,source=/srv/backups/ws.jwbak,target=/restore-src,readonly" in files and "ws-storage-data:/storage" in files
     assert files[files.index("--member") + 1] == "files.tar" and "--user" not in files[:files.index("sha256:selfimage")]
     assert r.index("app.helper", "restore-files") < len(r.calls) and r.find("app.helper", "write-marker")
-    # 코드 저장소의 로그인 원본은 새 주소로 갱신한다
+    # Git 의 로그인 원본은 새 주소로 갱신한다
     update = r.find("exec", "ws-gitea", "auth", "update-oauth")[0]
     assert update[update.index("--id") + 1] == "1"
     assert update[update.index("--auto-discover-url") + 1] == "https://new.example.com/oauth/.well-known/openid-configuration"

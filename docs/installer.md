@@ -214,7 +214,7 @@ docker compose -p just-workspace
 | `facts.memory_mb` · `public_ip` · `disk_free_gb` | 감지한 메모리 · 공인 주소 · 여유 공간(사전 점검 실행 후 설정된다. 미확인 시 `null`) |
 | `facts.lan_ip` | 서버의 아웃바운드 경로 주소 |
 | `facts.detected_network` | 해당 주소가 공인이면 `direct`, 사설이면 `router`, 미확인이면 `null`. 프런트 프록시 하단 여부는 판별할 수 없다 |
-| `info.git_verified_version` | 코드 저장소의 검증된 버전(compose 의 고정 이미지 옆 주석) |
+| `info.git_verified_version` | Git 의 검증된 버전(compose 의 고정 이미지 옆 주석) |
 | `info.default_storage_path` | 기본 저장소(도커 볼륨)가 위치하는 호스트 폴더 |
 | `info.source_url` | 본 제품의 소스 위치 — 화면 모서리의 "소스 코드" 링크. 설치 관리자의 환경변수 `JW_SOURCE_URL`, 없으면 릴리스 도구의 `source_repo_url`. 잠금 후에도 제공한다 |
 | `info.commands` | 서버 터미널에서 실행하는 명령(`reissue_token`·`reset_admin`·`install_from_answers`·`reinstall`) — 실제 컨테이너 이름으로 생성한다. 잠금 후에는 `reinstall`·`reset_admin` 만 제공한다 |
@@ -245,7 +245,7 @@ docker compose -p just-workspace
 | `POST /internal/zones/<id>/check` `{"settings"}` | 활성화 가능 여부 — 설정 오류, 메모리, 신규 개방 포트, 주의 항목(변경은 수행하지 않는다) |
 | `POST /internal/zones/<id>/enable` `{"settings"}` | 활성화(202 + 작업). 메모리 부족 시 `409 memory_insufficient`, 설정 오류 시 `422 settings_invalid` |
 | `POST /internal/zones/<id>/disable` | 비활성화(연동 해제 + 컨테이너 중지, 데이터 볼륨은 유지된다) |
-| `GET /internal/zones/<id>/settings` | 활성 구역의 설정 조회(비밀값은 `…_set` 여부만 제공). 코드 저장소는 `verified_version`(검증된 버전 문자열)도 포함 |
+| `GET /internal/zones/<id>/settings` | 활성 구역의 설정 조회(비밀값은 `…_set` 여부만 제공). Git 은 `verified_version`(검증된 버전 문자열)도 포함 |
 | `PUT /internal/zones/<id>/settings` `{"settings"}` | 설정 변경(202 + 작업) |
 | `GET /internal/jobs/<id>` · `/log` | 작업 진행·로그 |
 | `POST /internal/probe/smtp` · `/ai` | 구역 활성화 창의 "연결 확인" |
@@ -336,7 +336,7 @@ docker compose -p just-workspace
 |---|---|
 | `docker-compose.yml`, `nginx/nginx.conf`, `nginx/security-headers.conf`, `init/init-db.sh`, `scripts/certbot-entrypoint.sh`, `mailserver/config/{user-patches.sh,auth-workspace.lua,dovecot.cf}`, `frontend-react/public/maintenance.html` | 번들의 파일을 **수정 없이** 사용 |
 | `.env` (600) | 아래 표 |
-| `docker-compose.site.yml` | 사이트별 오버라이드 — TLS 를 직접 종단하는 경우 nginx 의 `443:443`, 업로드한 인증서의 발급 CA 가 확인된 경우 코드 저장소·backend 컨테이너에 해당 CA 파일을 마운트하는 항목(§15의 "사설 CA") |
+| `docker-compose.site.yml` | 사이트별 오버라이드 — TLS 를 직접 종단하는 경우 nginx 의 `443:443`, 업로드한 인증서의 발급 CA 가 확인된 경우 Git·backend 컨테이너에 해당 CA 파일을 마운트하는 항목(§15의 "사설 CA") |
 | `nginx/site.d/{http,listen-main,listen-rbi,headers}.conf` | 아래 "nginx" |
 | `livekit/livekit.yaml` | 회의 구역이 활성화된 경우 |
 | `mailserver/config/postfix-accounts.cf`, `dovecot-masters.cf`, `rspamd/…`, `user-patches.d/10-dkim.sh` | 내장 메일인 경우 |
@@ -429,7 +429,7 @@ compose 는 저장소 볼륨(`ws-storage-data`)을 `external` 로 사용한다. 
 | `ADMIN_EMAILS` | 파생 | `<관리자 계정>@DOMAIN` |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | — | 사용하지 않는다. 관리자는 `seed-admin` 으로 생성하며 비밀번호는 파일에 기록하지 않는다 |
 | `GITEA_URL` / `GITEA_EXTERNAL_URL` | 고정 / 파생 | `http://gitea:3000` / `APP_URL/git/` |
-| `GITEA_TOKEN`, `OAUTH_CLIENTS_JSON` | 훅 | 코드 저장소 구역 훅 |
+| `GITEA_TOKEN`, `OAUTH_CLIENTS_JSON` | 훅 | Git 구역 훅 |
 | `GITEA_IMAGE` | 입력 | `git.version` |
 | `GIT_SSH_PORT` / `GIT_SSH_DOMAIN` | 고정 / 파생 | 2222 / 접속 주소 |
 | `LIVEKIT_API_KEY`·`SECRET`, `AUDIORELAY_SECRET`, `ONLYOFFICE_JWT_SECRET`, `SANDBOX_TOKEN`, `DOCCONV_TOKEN`, `SEARXNG_SECRET` | 생성 | 해당 구역이 활성화된 경우에만 기록한다 |
@@ -498,7 +498,7 @@ def remove(ctx, zone_id):       # 연동 해제 및 중지(데이터 볼륨은 �
 - 실패는 `StepError(cause, fix, **vars)` 로 보고한다. 설치를 중단할 사유가 아니면 `ctx.warn()` 으로 기록하고 계속 진행한다.
 - 반복 호출되어도 동일한 결과가 보장되어야 한다(멱등성). 명령은 인자 배열로만 구성하고, 비밀값은 `env_file`·`input` 으로 전달한다.
 
-### 코드 저장소(Gitea)
+### Git(Gitea)
 
 | 순서 | 수행 내용 |
 |---|---|
@@ -526,7 +526,7 @@ docker 없이 실행된다. docker·DNS·HTTP·SMTP 는 모의 객체(fake)로 �
 ## 12. 알려진 제한 사항
 
 - **backend 측 호출부**는 `backend/app/system/` 이다. 관리자 권한을 검증하고 내부 API 를 대행 호출하며(`/api/admin/system/zones…`, `/jobs/<id>`, `/probe/…`), 활성화·비활성화·설정 변경을 감사 로그에 기록한다. 화면은 관리 › 구역(`/admin/zones`)이다. `JW_INSTALLER_URL`·`JW_INSTALLER_KEY` 가 비어 있으면(설치 관리자 없이 구성한 설치) 목록은 읽기 전용이며 그 외 요청은 `503 installer_unavailable` 을 반환한다.
-- **코드 저장소의 로그인 연동**(Gitea 의 OpenID Connect 인증 소스)은 접속 주소의 인증서를 **Gitea 컨테이너가** 신뢰할 수 있어야 등록된다. 임시 인증서로 설치하면 "연동 보류" 상태로 유지되며, 신뢰되는 인증서로 교체하면(§15) 재시도한다. 공개 CA 가 아닌 **사설 CA** 가 발급한 인증서는 **발급 CA 가 제공된 경우에만** 연동된다 — 인증서 파일에 체인으로 포함하거나, "CA 인증서(선택)" 항목에 별도로 업로드하거나, 이후에 CA 인증서만 업로드한다(§15의 "사설 CA"). 서버 인증서 1장만 업로드하면 신뢰 대상 CA 를 식별할 수 없어 보류 상태로 유지되며, 화면에 해당 사실과 조치 사항이 표시된다. 해당 CA 를 신뢰하게 되는 대상은 코드 저장소와 backend 컨테이너다. **문서 편집기**(접속 주소로 회귀 접속해 문서를 읽고 쓴다)는 임시 인증서와 발급 CA 가 확인된 사설 CA 인증서 구성에서 회귀 접속의 인증서 검증을 생략한다(`ONLYOFFICE_ALLOW_UNTRUSTED_CERT`). 임시 인증서 환경의 동작은 검증하였고, 사설 CA 인증서 환경의 동작은 검증되지 않았다.
+- **Git 로그인 연동**(Gitea 의 OpenID Connect 인증 소스)은 접속 주소의 인증서를 **Gitea 컨테이너가** 신뢰할 수 있어야 등록된다. 임시 인증서로 설치하면 "연동 보류" 상태로 유지되며, 신뢰되는 인증서로 교체하면(§15) 재시도한다. 공개 CA 가 아닌 **사설 CA** 가 발급한 인증서는 **발급 CA 가 제공된 경우에만** 연동된다 — 인증서 파일에 체인으로 포함하거나, "CA 인증서(선택)" 항목에 별도로 업로드하거나, 이후에 CA 인증서만 업로드한다(§15의 "사설 CA"). 서버 인증서 1장만 업로드하면 신뢰 대상 CA 를 식별할 수 없어 보류 상태로 유지되며, 화면에 해당 사실과 조치 사항이 표시된다. 해당 CA 를 신뢰하게 되는 대상은 Git 서버와 backend 컨테이너다. **문서 편집기**(접속 주소로 회귀 접속해 문서를 읽고 쓴다)는 임시 인증서와 발급 CA 가 확인된 사설 CA 인증서 구성에서 회귀 접속의 인증서 검증을 생략한다(`ONLYOFFICE_ALLOW_UNTRUSTED_CERT`). 임시 인증서 환경의 동작은 검증하였고, 사설 CA 인증서 환경의 동작은 검증되지 않았다.
 - **인증서 자동 발급(Let's Encrypt)의 실제 발급**은 외부에서 80 포트로 도달 가능한 서버에서만 가능하다. 공인 주소를 가진 서버에서 자동 발급·[다시 발급]·`certbot renew --dry-run` 을 검증하였고, 발급 실패 시의 처리 흐름(실패 → 임시 인증서로 계속)도 실서버에서 검증하였다.
 - **TURN/TLS**: 직접 수신하는 구성에서는 5349 에 게시되므로, 443 을 전달하는 장비가 없으면 사용되지 않는다(§8).
 - **프런트 프록시 구성**: 프록시는 클라이언트 주소를 `X-Real-IP` 로 전달해야 한다(`X-Forwarded-For` 만으로는 클라이언트 주소로 인정하지 않는다). 메일·회의 인증서는 자체 서명이다 — 신뢰되는 인증서가 필요한 경우 현재는 수동으로 배치해야 한다.
@@ -547,10 +547,10 @@ docker 없이 실행된다. docker·DNS·HTTP·SMTP 는 모의 객체(fake)로 �
 | 키 | 값(`vars`) | 의미 |
 |---|---|---|
 | `cert_temporary` | `domain` | 임시(자체 서명) 인증서로 설치한다 |
-| `git_sso_needs_trusted_cert` | | 임시 인증서로는 코드 저장소의 로그인 연동이 등록되지 않는다 |
+| `git_sso_needs_trusted_cert` | | 임시 인증서로는 Git 로그인 연동이 등록되지 않는다 |
 | `router_port_forward` | `ports` | 공유기에서 해당 포트를 이 서버로 포워딩해야 한다 |
 | `proxy_side_certs_self_signed` | `names` | 프록시를 경유하지 않는 이름(메일·회의)에는 자체 서명 인증서를 사용한다 |
-| `hairpin_not_configured` | `domain` | 프록시 주소가 단일 주소로 특정되지 않아 컨테이너가 접속 주소로 회귀 접속할 경로가 없다(문서 편집·코드 저장소 연동) |
+| `hairpin_not_configured` | `domain` | 프록시 주소가 단일 주소로 특정되지 않아 컨테이너가 접속 주소로 회귀 접속할 경로가 없다(문서 편집·Git 연동) |
 | `turn_tls_alternate_port` | `port` | 회의 중계의 보안 연결은 해당 포트(5349)로 제공된다 |
 | `mail_needs_dns_and_port25` | `mail_domain` | 내장 메일의 수신에는 메일 레코드와 외부로부터의 25 포트 인바운드가 필요하다 |
 | `account_domain_is_mail_domain` | `mail_domain` | 계정의 메일 주소는 `<아이디>@<메일 도메인>` 이 된다 |
@@ -593,14 +593,14 @@ node installer/e2e/update-home-ui.cjs --url https://<접속 주소> --addr <서�
 | `s3-full-sso` (응답 파일 · API) | 전체 프리셋 + SSO·LDAP 가 12GB 에서 기동(유휴 시 실측 약 1.9GB). 회의 토큰 발급·UDP 게시, Gitea 구역 훅(고정 이미지, PostgreSQL 연결, 관리 계정, 토큰의 backend 주입, OAuth 클라이언트, `/git/`·`/api/git/repos`), LDAPS 636·평문 389 는 루프백 한정. 인증 소스 등록은 임시 인증서이므로 보류됨(주의) — 명령 자체는 내부 주소로 시험 등록해 검증 |
 | `s4-nfs` | 검증 5개 항목 통과, 실패 분류(`unreachable`·`export_not_found`·`permission_denied`·`read_only`), 검증이 export 루트의 소유자를 변경하지 않음, root squash 가 적용된 export 에 설치, 마커·업로드가 NFS 에 기록됨, 서버 중지 시 쓰기 503(`storage_unavailable`, 3초 이내)·다른 API 는 정상, 재기동 시 복구. `no_locking` 은 재현하지 못하였다(NFSv4.1 은 잠금을 비활성화할 수 없다) |
 | `s5-proxy` | 80 평문만 제공(443 미게시, HSTS 없음), 프록시 주소에서 수신한 `X-Real-IP` 만 클라이언트 주소로 인정하고 다른 출발지의 헤더는 무시, backend 의 세션 기록에도 해당 주소가 기록됨 |
-| `s6-zone-toggle` | 내부 API 로 채팅 → 문서 → 코드 저장소 활성화, 문서·코드 저장소 비활성화. `.env` 의 `JW_ZONES`·`COMPOSE_PROFILES`, `/api/health` 의 zones, 비활성화한 구역의 볼륨 유지. 8443·호스트에서는 내부 API 에 접근 불가, 잘못된 키·내부 대역 외부는 404 |
+| `s6-zone-toggle` | 내부 API 로 채팅 → 문서 → Git 활성화, 문서·Git 비활성화. `.env` 의 `JW_ZONES`·`COMPOSE_PROFILES`, `/api/health` 의 zones, 비활성화한 구역의 볼륨 유지. 8443·호스트에서는 내부 API 에 접근 불가, 잘못된 키·내부 대역 외부는 404 |
 | `s7-failure-retry` | 토큰(불일치·재발급·만료·5회 잠금), 존재하지 않는 이미지 → `pull` 실패·원인 키 → 수정 후 해당 단계부터 재개, 적용 도중 설치 관리자 재시작 → 재개 후 완료, 인증서 자동 발급 실패 → 임시 인증서로 계속 |
 | `s8-manual` | 설치 관리자 없이 [deployment.md](deployment.md) 의 절차에 따라 최소 구성 기동, 설정 토큰으로 최초 관리자 생성(로그의 토큰은 1개, 토큰 없이 또는 이전 토큰으로는 403, 11자 비밀번호 400, 생성 후 폐기), `scripts/update.sh --no-pull` 로 재빌드 후 교체 및 `--rollback`(업데이트 전에 부여한 태그의 이미지로 이름을 복원한다) |
-| `s9-operate` | 기본 + 코드 저장소 구성에서: 버전 환경변수 없이 기동한 경우의 로그 고지, `jw update-key`(이미지에 포함된 공개 키를 사용하지 않도록 기동해 "키가 없는 설치"에서 검증 — 비공개 키·무관한 파일 거부, 등록하면 확인 결과가 `unconfigured` → 채널 조회로 전환)·`jw update-channel`, `jw restore`(목록, `--yes` 없이는 내용만 출력, 백업 볼륨의 이름·서버 경로, 복원 후 백업 시점의 파일만 존재하고 쓰기 가능, 존재하지 않는 파일·잘못된 경로 거부), 사설 CA 인증서 — 서버 인증서만 업로드하면 코드 저장소 연동이 보류 상태로 유지되고 backend 도 해당 인증서를 신뢰하지 못함 → **CA 인증서만 이후에 업로드하면**(무관한 CA·서버 인증서는 거부) 두 컨테이너에 CA 가 마운트되고 인증 소스가 등록되며 backend 가 접속 주소의 인증서를 신뢰함(공개 CA 번들은 유지) → 제거하면 다시 신뢰하지 못함 → 인증서와 CA 를 두 항목으로 분리해 업로드 → 인증서 파일에 CA 를 체인으로 포함해 업로드(CA 는 1회만 포함됨) |
+| `s9-operate` | 기본 + Git 구성에서: 버전 환경변수 없이 기동한 경우의 로그 고지, `jw update-key`(이미지에 포함된 공개 키를 사용하지 않도록 기동해 "키가 없는 설치"에서 검증 — 비공개 키·무관한 파일 거부, 등록하면 확인 결과가 `unconfigured` → 채널 조회로 전환)·`jw update-channel`, `jw restore`(목록, `--yes` 없이는 내용만 출력, 백업 볼륨의 이름·서버 경로, 복원 후 백업 시점의 파일만 존재하고 쓰기 가능, 존재하지 않는 파일·잘못된 경로 거부), 사설 CA 인증서 — 서버 인증서만 업로드하면 Git 연동이 보류 상태로 유지되고 backend 도 해당 인증서를 신뢰하지 못함 → **CA 인증서만 이후에 업로드하면**(무관한 CA·서버 인증서는 거부) 두 컨테이너에 CA 가 마운트되고 인증 소스가 등록되며 backend 가 접속 주소의 인증서를 신뢰함(공개 CA 번들은 유지) → 제거하면 다시 신뢰하지 못함 → 인증서와 CA 를 두 항목으로 분리해 업로드 → 인증서 파일에 CA 를 체인으로 포함해 업로드(CA 는 1회만 포함됨) |
 | `s10-rbi` + `rbi-session-ui.cjs` | 기본 + 회의 + 격리 브라우저 구성에서: `.env`·backend 의 `RBI_PROTECTED` = 이 서버의 주소·기본 게이트웨이, 서버 자신을 가리키는 대상은 강제 옵션 없이 거부, 다른 호스트(별도로 생성한 네트워크 네임스페이스의 웹 서버)를 가리키는 대상 저장. 화면: 전용 출처로 로그인 홉 → **미러 방식** 세션의 화면에 대상 페이지의 텍스트와 색상이 렌더링됨(미러 문서의 텍스트를 읽고, 캡처에서 대상의 색상 비율을 측정한다) → **픽셀 방식** 세션(외부 세션 이미지)의 화면에 대상 페이지가 렌더링됨(캡처의 색상 비율 — 캡처는 담당자가 1회 육안으로 확인하였다) → 종료한 세션의 화면 경로 403. 이후(`s10-rbi.sh post`): 격리 규칙 상태·출구 규칙에 대상이 포함됨·세션 컨테이너가 잔존하지 않음·호스트 INPUT 의 세션 브리지 차단 |
 | `s11-acme-local` | 임시 인증서로 설치한 서버에서 ACME 시험 서버(Pebble, 내부망에 기동)를 인증 기관으로 지정해: [다시 발급](auto) 작업 성공, nginx 가 신규 인증서 제공, 갱신 컨테이너가 고정 주소(35번)로 실행, `certbot renew --dry-run`, 강제 갱신 후 설치 관리자가 지문 변경을 감지해 nginx 를 reload, 인증서 상태·`jw status` 의 갱신 정보, 중지된 갱신 컨테이너의 재기동 |
 | `s12-low-cpu` | 코어 4개 미만 서버에서 회의 구역 포함 설치: 사전 점검의 `cpu` 경고(`cpu_below_recording`)·요약의 주의, `EGRESS_CPUS` = 코어 수, 녹화 컨테이너의 CPU 상한과 기동 유지, 회의 토큰 발급 |
-| `s13-git-proxy` | 프런트 프록시 하단 + 코드 저장소 구성에서, 프록시 역할의 요청(80, `X-Forwarded-Proto: https`)에 대해 Gitea 가 생성하는 절대 주소가 https 임: 저장소 API 의 `html_url`·`clone_url`, 릴리스 첨부의 `browser_download_url`·`zipball_url`, 저장소 페이지의 복제 주소(http 절대 주소 없음) |
+| `s13-git-proxy` | 프런트 프록시 하단 + Git 구성에서, 프록시 역할의 요청(80, `X-Forwarded-Proto: https`)에 대해 Gitea 가 생성하는 절대 주소가 https 임: 저장소 API 의 `html_url`·`clone_url`, 릴리스 첨부의 `browser_download_url`·`zipball_url`, 저장소 페이지의 복제 주소(http 절대 주소 없음) |
 | `u-from-public` | 공개된 이전 버전(기본 1.0.0-beta.2)의 이미지로 자동 발급 구성을 설치한 뒤 현재 소스의 빌드로 업데이트: 네트워크 미재생성(id 동일), 설치 관리자가 예약 주소(100번)로 재연결, 갱신 컨테이너가 35번으로 실행, 주소 중복 없음, 데이터 보존, 실행 중인 backend 와 일회용 실행의 공존, 도커 재시작 후 주소 유지 |
 | `meeting-noise-ui.cjs` | 가상 마이크를 사용하는 Chromium 으로 회의에 참가해: "노이즈 제거" 토글을 전환할 때마다 **송신 중인 마이크 트랙**의 `getSettings().noiseSuppression` 이 변경됨(Chromium 은 즉시 변경할 수 없어 트랙을 재획득한다 — 트랙 id 가 변경된다), 반향 제거는 유지, 마이크를 껐다 켜도 선택한 값 유지, 마이크가 꺼지면 토글 잠금 |
 | `wizard-ui.cjs` | 화면 조작으로 일반 설치(협업 프리셋·임시 인증서)와 빠른 설치를 완료 화면까지 수행 — 1280 폭과 390 폭. 토큰이 없는 주소·잘못된 토큰, 사전 점검 14항목, 구역·메모리 합계, 메일 레코드 표, 이어 하기, 요약, 적용, 잠금 화면. 콘솔 오류 없음 |
@@ -685,13 +685,13 @@ node installer/e2e/update-home-ui.cjs --url https://<접속 주소> --addr <서�
 | 파일 저장 위치 | 백업의 저장소가 **NFS** 였으면 NFS 만 허용한다(`storage_must_be_nfs`) — 파일은 백업에 포함되지 않고 해당 공유에 존재한다. 연결 검증 5개 항목에 더해 **마커 파일의 설치 id 가 백업의 값과 일치하는지** 검증한다: 마커가 없으면 `marker_missing`(다른 공유이거나 빈 공유), 다른 설치의 마커이면 `other_install`. 백업의 저장소가 로컬이고 파일이 포함되어 있으면 도커 볼륨·NFS 모두 선택할 수 있다. 로컬이나 파일이 포함되지 않은 경우 파일 없이 복원한다(화면에 경고를 표시한다) |
 | 내부 대역 | 기본값은 백업의 대역 |
 
-구역·메일·회의·코드 저장소 버전·관리자 계정은 **입력받지 않는다** — 백업의 설정(`config` 항목의 `.env`)에서 가져온다.
+구역·메일·회의·Git 서버 버전·관리자 계정은 **입력받지 않는다** — 백업의 설정(`config` 항목의 `.env`)에서 가져온다.
 
 ### 설정 병합 규칙
 
 | 구분 | 대상 |
 |---|---|
-| **백업에서 승계한다** | 비밀값 전체 — 암호화 키 `SECRET_KEY`(변경되면 DB 내 암호화된 값을 복호화할 수 없다), `INTERNAL_API_KEY`, `DB_PASSWORD`(코드 저장소의 설정 파일에도 기록되어 있다), 구역별 키·토큰, `SMTP_PASSWORD`, `GITEA_TOKEN`, `OAUTH_CLIENTS_JSON`. **소스 주소**(`JW_SOURCE_URL` — 수정본의 소스를 가리키던 서버는 이전 후에도 해당 주소를 가리켜야 한다. 신규 설치 관리자에 `-e JW_SOURCE_URL` 을 지정한 경우 그 값이 우선한다). **설치 id**(`JW_INSTALL_ID` — 저장소 마커와 일치해야 한다. 설치 관리자의 `install.json` 도 이 값으로 변경한다). 구역 목록, 메일 종류·메일 도메인(`DOMAIN` — 계정의 메일 주소), 외부 SMTP, 코드 저장소 이미지, `ADMIN_EMAILS`, `APP_NAME`, 인증서 연락처. 또한 설치 관리자가 관리하지 않는 변수(브랜드·기능 플래그·상한 등)는 `.env` 말미의 "백업에서 옮겨 온 설정"에 그대로 기록한다 |
+| **백업에서 승계한다** | 비밀값 전체 — 암호화 키 `SECRET_KEY`(변경되면 DB 내 암호화된 값을 복호화할 수 없다), `INTERNAL_API_KEY`, `DB_PASSWORD`(Git 의 설정 파일에도 기록되어 있다), 구역별 키·토큰, `SMTP_PASSWORD`, `GITEA_TOKEN`, `OAUTH_CLIENTS_JSON`. **소스 주소**(`JW_SOURCE_URL` — 수정본의 소스를 가리키던 서버는 이전 후에도 해당 주소를 가리켜야 한다. 신규 설치 관리자에 `-e JW_SOURCE_URL` 을 지정한 경우 그 값이 우선한다). **설치 id**(`JW_INSTALL_ID` — 저장소 마커와 일치해야 한다. 설치 관리자의 `install.json` 도 이 값으로 변경한다). 구역 목록, 메일 종류·메일 도메인(`DOMAIN` — 계정의 메일 주소), 외부 SMTP, Git 이미지, `ADMIN_EMAILS`, `APP_NAME`, 인증서 연락처. 또한 설치 관리자가 관리하지 않는 변수(브랜드·기능 플래그·상한 등)는 `.env` 말미의 "백업에서 옮겨 온 설정"에 그대로 기록한다 |
 | **신규 입력값으로 대체한다** | `APP_URL`, `GITEA_EXTERNAL_URL`, `GIT_SSH_DOMAIN`, `RBI_PUBLIC_ORIGIN`, `ACME_DOMAINS`, `DEPLOY_MODE`, `COMPOSE_PROFILES`, `HAIRPIN_HOST`·`RP_LAN_IP`, `JW_NET_PREFIX`, `BACKEND_WORKERS`, `JW_REGISTRY`·`JW_VERSION`, nginx `site.d`, 회의 서버 설정(신규 서버의 공인 주소), 저장소 볼륨. 원 서버에 종속된 값(`GPU_HOST_IP`, `JW_HOST_REPO`, `BACKUP_VOLUME`, `GITEA_DATA_PATH`, `MCP_PUBLIC_URL`, `DOMAIN_ALIAS`, `DATABASE_URL` 등)은 이전하지 않는다 |
 | **신규 생성한다** | 설치 관리자 내부 API 키(`JW_INSTALLER_KEY`), 설치 토큰·세션·설치 관리자의 인증서, 백업에 없던 비밀값 |
 
@@ -704,10 +704,10 @@ node installer/e2e/update-home-ui.cjs --url https://<접속 주소> --addr <서�
 | `unpack` | 백업 설정 + 신규 입력값으로 스택 파일 기록(위 병합 규칙), `compose config -q`. 도커 볼륨 저장소인 경우 볼륨·마커까지 생성 | `restore_backup_missing`, `restore_config_failed`, `compose_invalid` |
 | `storage` | (NFS·지정 폴더인 경우에만) 마커 대조 → 볼륨 생성 | `storage_marker_missing`, `storage_other_install`, NFS 관련 원인 |
 | `pull` | 이미지 pull | `image_pull_failed` |
-| `database` | postgres·redis 기동(빈 DB) → 메일·코드 저장소 컨테이너를 **생성만** 하고(볼륨이 생성된다) → `compose run backend python -m app.cli restore <백업> --yes --json --items db,mail,gitea,plugins-data,app-signing[,certs]` → 메일 서명 키 승계, 스택 파일 재생성 → `migrate` | `database_not_ready`, `restore_database_failed`(`stage`·`detail`·`state` — backend 의 복원 단계 이름과 이후의 DB 상태), `database_migrate_failed` |
+| `database` | postgres·redis 기동(빈 DB) → 메일·Git 컨테이너를 **생성만** 하고(볼륨이 생성된다) → `compose run backend python -m app.cli restore <백업> --yes --json --items db,mail,gitea,plugins-data,app-signing[,certs]` → 메일 서명 키 승계, 스택 파일 재생성 → `migrate` | `database_not_ready`, `restore_database_failed`(`stage`·`detail`·`state` — backend 의 복원 단계 이름과 이후의 DB 상태), `database_migrate_failed` |
 | `files` | (백업에 파일이 포함된 경우에만) 백업 내 `files.tar` 를 저장소에 추출한다 — 보조 컨테이너가 root 로 백업을 연 후 backend 의 사용자(1000:1000)로 권한을 낮춰 기록한다(root squash 가 적용된 NFS export 에서도 동작한다). 저장소의 기존 내용은 삭제한다 | `restore_files_failed` |
 | `cert` | 인증서(설치와 동일) | `cert_issue_failed`(대안: 임시 인증서) |
-| `zones` | 구역 기동·연동(코드 저장소의 인증 소스·OAuth 클라이언트를 신규 주소로 재등록) → 검증(전단(nginx) 경유 `/api/health`, 계정 수 = 백업의 계정 수) → 잠금 → 추출한 설정·암호·업로드 사본 삭제 | `service_not_ready`, `git_*` |
+| `zones` | 구역 기동·연동(Git 의 인증 소스·OAuth 클라이언트를 신규 주소로 재등록) → 검증(전단(nginx) 경유 `/api/health`, 계정 수 = 백업의 계정 수) → 잠금 → 추출한 설정·암호·업로드 사본 삭제 | `service_not_ready`, `git_*` |
 
 - 인증서 항목(`certs`)은 접속 주소가 백업과 동일하고 자동 발급인 경우에만 복원한다(기존에 발급받은 인증서를 계속 사용한다). 주소가 변경되었거나 임시 인증서인 경우 생략한다.
 - 관리자 계정은 생성하지 않는다. DB 에 저장되는 설정(외부 SMTP 의 보안 방식·AI 제공자)도 덮어쓰지 않는다 — 백업에 포함되어 복원된다.
@@ -748,7 +748,7 @@ docker exec jw-installer jw apply --answers /data/restore.json
 | `POST /internal/cert/ca` `{"ca"}` | 업로드한 인증서를 사용하는 설치에 **발급 CA 인증서만** 추가한다 — 인증서·개인 키는 유지된다. `{"ca": ""}` 는 별도로 업로드한 CA 를 제거한다. 해당 인증서의 발급 CA 가 아니거나 CA 인증서가 아니면 `422 cert_invalid` + `checks`, 업로드한 인증서를 사용하지 않는 설치이면 `409 cert_ca_needs_upload` |
 | `POST /internal/zones/<id>/reconnect` | 보류된 연동을 재시도한다. 여전히 실패하면 작업이 `failed`(`connection_still_pending`) |
 
-작업(`kind: "cert"`, `zone: null`)의 단계는 `issue`(입력값·설정 변경 후 발급·배치) → `reload`(nginx 재시작, 회의 서버 재시작, 자동 발급이면 갱신 컨테이너 기동·그 외 방식이면 제거, 문서 편집기·backend 재생성) → `reconnect`(보류된 구역의 `connect` 훅 — 코드 저장소의 로그인 연동) 순이다. `issue` 가 실패하면 입력값·설정을 롤백하고 **기존 인증서를 재배치한다**(자동 발급 시도 과정에서 임시 인증서의 링크가 해제되었을 수 있다). 거부: `409 cert_managed_by_proxy`(프런트 프록시가 담당하는 설치), `422 cert_auto_needs_domain`, `409 busy`.
+작업(`kind: "cert"`, `zone: null`)의 단계는 `issue`(입력값·설정 변경 후 발급·배치) → `reload`(nginx 재시작, 회의 서버 재시작, 자동 발급이면 갱신 컨테이너 기동·그 외 방식이면 제거, 문서 편집기·backend 재생성) → `reconnect`(보류된 구역의 `connect` 훅 — Git 로그인 연동) 순이다. `issue` 가 실패하면 입력값·설정을 롤백하고 **기존 인증서를 재배치한다**(자동 발급 시도 과정에서 임시 인증서의 링크가 해제되었을 수 있다). 거부: `409 cert_managed_by_proxy`(프런트 프록시가 담당하는 설치), `422 cert_auto_needs_domain`, `409 busy`.
 
 **사설 CA.** 공개 CA 가 아닌 CA(사내 CA 등)가 발급한 인증서는, 이 서버의 다른 컨테이너가 접속 주소로 회귀 접속할 때 신뢰되지 않는다. 발급 CA 를 제공하는 방법은 3가지이며 결과는 동일하다.
 
@@ -759,13 +759,13 @@ docker exec jw-installer jw apply --answers /data/restore.json
 | 이후 CA 만 추가 | 관리 › 보안의 인증서 카드의 "CA 인증서 업로드"(`POST /internal/cert/ca`) — 서버 인증서 1장만 업로드해 연동이 보류된 경우에 사용한다. 인증서·개인 키는 재업로드하지 않는다 |
 
 - 별도로 업로드한 CA 는 다음을 검증한다: PEM 인증서 여부(`ca_not_pem`, 개인 키이면 `ca_is_private_key`), CA 인증서 여부(`ca_not_a_ca` — 서버 인증서를 잘못 업로드한 경우), 업로드한 인증서 또는 함께 제공된 체인의 인증서를 직접 발급한 CA 인지 여부(`ca_not_issuer`). 인증서 파일에 발급 CA 가 없고 CA 도 업로드하지 않은 경우 차단하지 않고 주의(`cert_chain_missing`)로 고지한다 — 공개 CA 의 인증서일 수 있기 때문이다.
-- 확인된 발급 CA(체인에 포함된 것 + 별도로 업로드한 것, 중복은 1회만 포함)를 `stack/site-ca/ca.pem` 에 보관하며, 사이트 오버라이드(`docker-compose.site.yml`)가 해당 파일을 **코드 저장소와 backend** 컨테이너의 `/etc/ssl/certs/jw-site-ca.pem` 으로 마운트한다. 별도로 업로드한 CA 의 원본은 `state/upload/ca.pem` 에 보관한다.
+- 확인된 발급 CA(체인에 포함된 것 + 별도로 업로드한 것, 중복은 1회만 포함)를 `stack/site-ca/ca.pem` 에 보관하며, 사이트 오버라이드(`docker-compose.site.yml`)가 해당 파일을 **Git 서버와 backend** 컨테이너의 `/etc/ssl/certs/jw-site-ca.pem` 으로 마운트한다. 별도로 업로드한 CA 의 원본은 `state/upload/ca.pem` 에 보관한다.
 - Gitea(Go)는 시스템 CA 번들에 더해 해당 폴더의 파일을 읽는다. backend 는 기동 시(`entrypoint.sh`) 시스템 CA 번들과 해당 파일을 병합한 번들을 생성해 `SSL_CERT_FILE` 로 지정한다 — 파이썬의 기본 TLS 설정과 httpx 가 이를 신뢰 저장소로 사용한다. 두 경우 모두 공개 CA 에 대한 신뢰는 유지된다.
 - `reload` 단계가 두 컨테이너를 재생성하고, 후속 `reconnect` 단계가 보류된 로그인 연동을 등록한다. 자동 발급으로 전환하면 제거한다.
 - `GET /internal/cert` 의 `site_ca`(신뢰하도록 구성한 발급 CA 의 존재 여부)·`ca_uploadable`(CA 를 별도로 업로드할 수 있는 설치인지 여부 — 업로드한 인증서를 사용하며 자체 서명이 아님)로 화면이 판단한다: 업로드한 인증서 + `site_ca` 아님 + 보류된 연동이 있으면 "CA 인증서를 올리세요" 안내를 표시한다.
-- 신뢰 구성의 적용 범위는 **코드 저장소와 backend 컨테이너**다. backend 는 설치 관리자가 구성한 환경에서 자신의 접속 주소로 HTTPS 요청을 보내지 않으나(내부 이름으로 호출한다), 관리자가 등록한 동일 CA 의 주소(로그아웃 통지 수신 주소, 외부 메일·LDAP 서버 등)로 향하는 요청은 이 CA 를 신뢰하게 된다. **문서 편집기 등 다른 컨테이너와 사용자의 브라우저는 적용 대상이 아니다.** 문서 편집기는 발급 CA 를 마운트하지 않고, 접속 주소로의 회귀 접속(내부망의 nginx 로 고정)에서 인증서 검증을 생략한다 — 임시 인증서 구성과 발급 CA 가 확인된 사설 CA 구성에 한한다(`ONLYOFFICE_ALLOW_UNTRUSTED_CERT`).
+- 신뢰 구성의 적용 범위는 **Git 서버와 backend 컨테이너**다. backend 는 설치 관리자가 구성한 환경에서 자신의 접속 주소로 HTTPS 요청을 보내지 않으나(내부 이름으로 호출한다), 관리자가 등록한 동일 CA 의 주소(로그아웃 통지 수신 주소, 외부 메일·LDAP 서버 등)로 향하는 요청은 이 CA 를 신뢰하게 된다. **문서 편집기 등 다른 컨테이너와 사용자의 브라우저는 적용 대상이 아니다.** 문서 편집기는 발급 CA 를 마운트하지 않고, 접속 주소로의 회귀 접속(내부망의 nginx 로 고정)에서 인증서 검증을 생략한다 — 임시 인증서 구성과 발급 CA 가 확인된 사설 CA 구성에 한한다(`ONLYOFFICE_ALLOW_UNTRUSTED_CERT`).
 
-구역 연동이 보류되는 경우는 현재 1가지다: 코드 저장소의 인증 소스 등록(Gitea 가 접속 주소의 인증서를 신뢰하지 못하는 경우). `GET /internal/zones` 의 해당 구역 행에 `pending: true` 가 포함되며, 관리 › 구역에 "연동 보류"와 "다시 연동"이 표시된다.
+구역 연동이 보류되는 경우는 현재 1가지다: Git 의 인증 소스 등록(Gitea 가 접속 주소의 인증서를 신뢰하지 못하는 경우). `GET /internal/zones` 의 해당 구역 행에 `pending: true` 가 포함되며, 관리 › 구역에 "연동 보류"와 "다시 연동"이 표시된다.
 
 ## 16. 업데이트
 

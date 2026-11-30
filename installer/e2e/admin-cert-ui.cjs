@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
  * 설치 후 관리 화면에서 인증서 카드·구역의 연동 보류·저장소 상태 카드를 **화면으로** 확인한다(Playwright, 이 PC 에서 실행).
- * 임시 인증서 + 코드 저장소 구역으로 설치된 서버에서 실행한다.
+ * 임시 인증서 + Git 구역으로 설치된 서버에서 실행한다.
  *
  *   node admin-cert-ui.cjs --url https://ws.e2e.example --addr 192.168.10.20 --password-file <파일> [옵션]
  *
  *   --addr <주소>        접속 주소가 DNS 에 없을 때 해당 이름을 이 주소로 해석한다
  *   --cert <파일> --key <파일>   업로드할 인증서·개인 키(PEM). 지정 시 "인증서 업로드"까지 수행한다
- *   --expect-pending yes|no      업로드 후에도 코드 저장소 연결이 보류로 남는 것이 정상인지 여부(사설 CA 이면 yes)   기본 yes
+ *   --expect-pending yes|no      업로드 후에도 Git 연결이 보류로 남는 것이 정상인지 여부(사설 CA 이면 yes)   기본 yes
  *   --ca <파일>          해당 인증서를 발급한 CA 의 인증서(PEM). 지정 시 보류 안내에서 "CA 인증서 업로드"까지 수행한다 —
  *                        서버 인증서 1장만 업로드한 후(--cert 에 체인을 포함하지 않는다) CA 만 별도 업로드하여 연결이 재개되는지 확인
  *   --only cert|zones|storage    한 화면만 검수
@@ -121,12 +121,12 @@ const want = name => !opt.only || opt.only === name
   if (want('zones')) {
     console.log('== 관리 › 구역 — 연동 보류 · 작업 목록 · 검증된 버전 ==')
     await page.goto(base + '/admin/zones')
-    await page.getByText('코드 저장소').first().waitFor({ state: 'visible', timeout: 60000 })
+    await page.getByText('Git').first().waitFor({ state: 'visible', timeout: 60000 })
     const zones = (await api('/api/admin/system/zones')).body
     const git = zones && [...(zones.zones || []), ...(zones.addons || [])].find(z => z.id === 'git')
     const body = await page.locator('body').innerText()
     if (git && git.pending) {
-      expect('코드 저장소 행에 "연동 보류"가 보인다', /연동 보류/.test(body))
+      expect('Git 행에 "연동 보류"가 보인다', /연동 보류/.test(body))
       expect('"다시 연동" 버튼이 있다', await page.getByRole('button', { name: /다시 연동/ }).count() >= 1)
       await snap('zones-pending')
       await page.getByRole('button', { name: /다시 연동/ }).first().click()
@@ -137,7 +137,7 @@ const want = name => !opt.only || opt.only === name
         opt['expect-pending'] === 'yes' ? /연동하지 못했습니다|완료하지 못했습니다|연동 실패|연동 보류/.test(again) : /다시 연동했습니다/.test(again) || !/연동 보류/.test(again), again.slice(0, 300))
       await snap('zones-reconnect')
     } else {
-      expect('코드 저장소는 보류가 아니다(연결됨)', git && git.enabled && !/연동 보류/.test(body), JSON.stringify(git && { enabled: git.enabled, pending: git.pending }))
+      expect('Git 은 보류가 아니다(연결됨)', git && git.enabled && !/연동 보류/.test(body), JSON.stringify(git && { enabled: git.enabled, pending: git.pending }))
       await snap('zones')
     }
     const jobs = await api('/api/admin/system/jobs')

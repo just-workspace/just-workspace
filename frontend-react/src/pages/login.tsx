@@ -83,9 +83,11 @@ export default function Page() {
     }
   }
 
-  // 이미 로그인 상태이면 이동(최초 실행 시에도 확인)
+  // 이미 로그인 상태이면 이동(최초 실행 시에도 확인).
+  // force=1 은 OIDC prompt=login·max_age 재인증 요청이다 — 로그인 상태여도 다시 입력받는다(성공 시 handleSubmit 이 이동).
+  const forceLogin = route.query.force === '1'
   useEffect(() => {
-    if (user) goAfterLogin()
+    if (user && !forceLogin) goAfterLogin()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user])
 

@@ -616,3 +616,123 @@ async def test_consent_deny_returns_state_and_iss(env):
     d = await env["client"].post("/oauth/consent/decide", json={"rq": rq, "approve": False}, cookies={"ws_session": cookie})
     q = parse_qs(urlparse(d.json()["redirect"]).query)
     assert q["error"] == ["access_denied"] and q["state"] == ["deny-st"] and q["iss"] == [ISS]
+
+
+# ── SSO 표준화 2단계 ─────────────────────────────────────────
+
+
+def _q(r):
+    return parse_qs(urlparse(r.headers["location"]).query)
+
+
+async def test_discovery_step2_fields(env):
+    m = (await env["client"].get("/.well-known/openid-configuration")).json()
+    assert m["end_session_endpoint"] == f"{ISS}/oauth/logout"
+    assert m["introspection_endpoint"] == f"{ISS}/oauth/introspect"
+    assert "login" in m["prompt_values_supported"]
+
+
+async def test_id_token_standard_claims_and_scope_filter(env):
+    uid = await _user()
+    tok, _ = await _flow(env, uid, "netlab", "openid profile email", LAB_CB, secret="lab-secret")
+    c = await _verify(tok["id_token"], "netlab")
+    assert c["at_hash"] == op._at_hash(tok["access_token"])
+    assert isinstance(c["auth_time"], int) and c["auth_time"] <= c["iat"]
+    assert c["email_verified"] is False and c["email"] and c["preferred_username"]
+    tok2, _ = await _flow(env, uid, "netlab", "openid", LAB_CB, secret="lab-secret")
+    c2 = await _verify(tok2["id_token"], "netlab")
+    assert "email" not in c2 and "preferred_username" not in c2
+    ui = (await env["client"].get("/oauth/userinfo", headers={"authorization": f"Bearer {tok2['access_token']}"})).json()
+    assert set(ui) <= {"sub", "groups"}
+
+
+async def test_revoke_access_token_and_introspect(env):
+    uid = await _user()
+    tok, _ = await _flow(env, uid, "netlab", "openid", LAB_CB, secret="lab-secret")
+    at = tok["access_token"]
+    c = env["client"]
+    auth = {"client_id": "netlab", "client_secret": "lab-secret"}
+    i = (await c.post("/oauth/introspect", data={**auth, "token": at})).json()
+    assert i["active"] is True and i["client_id"] == "netlab" and i["sub"] == uid
+    ir = (await c.post("/oauth/introspect", data={**auth, "token": tok["refresh_token"]})).json()
+    assert ir["active"] is True and ir["token_type"] == "refresh_token"
+    # 타 클라이언트의 토큰은 비활성으로 응답한다(비-trusted 클라이언트)
+    other = (await c.post("/oauth/introspect", data={"client_id": "claude-mcp", "client_secret": "mcp-secret", "token": at})).json()
+    assert other == {"active": False}
+    assert (await c.post("/oauth/introspect", data={"token": at})).status_code == 401
+    # 액세스 토큰 폐기 → userinfo·introspect 모두 거부
+    assert (await c.post("/oauth/revoke", data={**auth, "token": at})).status_code == 200
+    assert (await c.get("/oauth/userinfo", headers={"authorization": f"Bearer {at}"})).status_code == 401
+    assert (await c.post("/oauth/introspect", data={**auth, "token": at})).json() == {"active": False}
+
+
+async def test_code_reuse_revokes_issued_tokens(env):
+    uid = await _user()
+    _, cookie = await _login(uid)
+    v, ch = _pkce()
+    c = env["client"]
+    r = await c.get("/oauth/authorize", params={"response_type": "code", "client_id": "netlab", "redirect_uri": LAB_CB,
+                    "scope": "openid", "state": "s", "code_challenge": ch, "code_challenge_method": "S256"},
+                    cookies={"ws_session": cookie})
+    code = _q(r)["code"][0]
+    form = {"grant_type": "authorization_code", "code": code, "redirect_uri": LAB_CB, "client_id": "netlab",
+            "client_secret": "lab-secret", "code_verifier": v}
+    t = (await c.post("/oauth/token", data=form)).json()
+    again = await c.post("/oauth/token", data=form)
+    assert again.status_code == 400
+    assert (await c.get("/oauth/userinfo", headers={"authorization": f"Bearer {t['access_token']}"})).status_code == 401
+    rr = await c.post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": t["refresh_token"],
+                                            "client_id": "netlab", "client_secret": "lab-secret"})
+    assert rr.status_code == 400
+
+
+async def test_rp_initiated_logout(env):
+    env["clients"]["netlab"]["post_logout_redirect_uris"] = ["https://lab.example.test/bye"]
+    env["monkeypatch"].setattr(op.settings, "oauth_clients_json", json.dumps(env["clients"]))
+    uid = await _user()
+    tok, cookie = await _flow(env, uid, "netlab", "openid", LAB_CB, secret="lab-secret")
+    c = env["client"]
+    # 미등록 주소 → 400
+    bad = await c.get("/oauth/logout", params={"id_token_hint": tok["id_token"], "post_logout_redirect_uri": "https://evil.test/"},
+                      cookies={"ws_session": cookie})
+    assert bad.status_code == 400
+    # hint 없이 GET → 확인 화면(세션 유지)
+    page = await c.get("/oauth/logout", params={"client_id": "netlab"}, cookies={"ws_session": cookie})
+    assert page.status_code == 200 and 'name="confirm"' in page.text
+    sid = (await _login_sid(cookie))
+    assert await sess_mod.get_session(sid) is not None
+    # 유효한 hint + 등록 주소 → 바로 로그아웃, state 전달
+    r = await c.get("/oauth/logout", params={"id_token_hint": tok["id_token"], "post_logout_redirect_uri": "https://lab.example.test/bye",
+                    "state": "z"}, cookies={"ws_session": cookie})
+    assert r.status_code == 302 and r.headers["location"] == "https://lab.example.test/bye?state=z"
+    assert await sess_mod.get_session(sid) is None
+
+
+async def _login_sid(cookie):
+    from app.auth.deps import unsign_value
+    return unsign_value(cookie)["sid"]
+
+
+async def test_prompt_login_forces_reauth(env):
+    uid = await _user()
+    _, cookie = await _login(uid)
+    v, ch = _pkce()
+    params = {"response_type": "code", "client_id": "netlab", "redirect_uri": LAB_CB, "scope": "openid", "state": "s",
+              "code_challenge": ch, "code_challenge_method": "S256", "prompt": "login"}
+    r = await env["client"].get("/oauth/authorize", params=params, cookies={"ws_session": cookie})
+    loc = r.headers["location"]
+    assert loc.startswith("/login?force=1&redirect=")
+    back = parse_qs(urlparse(loc).query)["redirect"][0]
+    assert "prompt=login" not in back and "_la=" in back
+    # 이전 세션 그대로 복귀하면 다시 로그인 화면으로
+    r2 = await env["client"].get(back, cookies={"ws_session": cookie})
+    assert r2.headers["location"].startswith("/login?force=1")
+    # 새로 로그인(세션 created 가 _la 이후) → 코드 발급
+    import time as _t
+    la = int(parse_qs(urlparse(back).query)["_la"][0])
+    sid = await sess_mod.create_session(uid, "10.0.0.5", "", "pytest", 3600)
+    rec = json.loads(env["redis"].kv[sess_mod._SESS + sid]); rec["created"] = la + 1
+    env["redis"].kv[sess_mod._SESS + sid] = json.dumps(rec)
+    fresh = sign_value({"user_id": uid, "tv": 0, "sid": sid})
+    r3 = await env["client"].get(back, cookies={"ws_session": fresh})
+    assert "code" in _q(r3)

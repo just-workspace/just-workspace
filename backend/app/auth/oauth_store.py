@@ -37,6 +37,8 @@ class AuthorizationCode:
     # 코드를 발급한 워크스페이스 세션 sid — ID 토큰 sid·백채널 로그아웃 추적용.
     # 기본값이 None 이므로 배포 직전에 Redis 에 저장된 코드(필드 없음)도 그대로 조회된다.
     session_id: str | None = None
+    # 사용자가 실제로 인증한 시각(세션 생성 시각, epoch 초) — ID 토큰의 auth_time
+    auth_time: int | None = None
 
 
 # ── In-memory fallback ──
@@ -86,6 +88,42 @@ async def consume_code_async(code: str) -> AuthorizationCode | None:
     else:
         _cleanup()
         return _codes.pop(code, None)
+
+
+# ── 사용된 인가 코드 표식(RFC 6749 §4.1.2 — 재사용 시 해당 코드로 발급한 토큰을 폐기한다) ──
+_USED = "oauth:code-used:"
+
+
+def _code_key(code: str) -> str:
+    return _USED + hashlib.sha256(code.encode()).hexdigest()
+
+
+async def mark_code_used(code: str, info: dict) -> None:
+    """코드로 토큰을 발급한 후 발급 내역(리프레시 해시·액세스 jti·만료)을 기록한다. Redis 가 없으면 생략한다."""
+    r = await _get_redis()
+    if r:
+        try:
+            await r.setex(_code_key(code), CODE_TTL * 2, json.dumps(info))
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def pop_used_code(code: str) -> dict | None:
+    r = await _get_redis()
+    if not r:
+        return None
+    try:
+        raw = await r.getdel(_code_key(code))
+    except Exception:  # noqa: BLE001
+        return None
+    return json.loads(raw) if raw else None
+
+
+async def revoke_refresh_by_hash(db: AsyncSession, token_hash: str) -> None:
+    """리프레시 토큰과 이후 회전된 후속 토큰을 모두 폐기한다."""
+    row = (await db.execute(select(OAuthRefreshToken).where(OAuthRefreshToken.token_hash == token_hash))).scalar_one_or_none()
+    if row is not None:
+        await _revoke_chain(db, row)
 
 
 # ── Sync wrappers for backward compatibility ──

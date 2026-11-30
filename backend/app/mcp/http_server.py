@@ -270,6 +270,10 @@ async def authenticate(request: Request, endpoint: MCPEndpoint) -> McpContext | 
     except JWTError as e:
         logger.info("[mcp] bearer rejected: %s", e)
         return None
+    from app.auth.oauth_provider import access_token_denied
+    if await access_token_denied(payload):   # RFC 7009 에 따라 폐기된 액세스 토큰
+        logger.info("[mcp] bearer rejected: revoked jti")
+        return None
 
     scopes = frozenset((payload.get("scope") or "").split())
     if endpoint.required_scope not in scopes:

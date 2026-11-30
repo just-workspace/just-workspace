@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from itsdangerous import BadSignature
 import jwt
 from jwt import PyJWTError as JWTError   # 기존 python-jose 의 JWTError 대체
@@ -35,7 +35,11 @@ from app.auth.oauth_store import (
     RefreshReuseError,
     consume_code_async,
     hash_client_secret,
+    hash_refresh_token,
     issue_refresh_token,
+    mark_code_used,
+    pop_used_code,
+    revoke_refresh_by_hash,
     rotate_refresh_token,
     store_code_async,
 )
@@ -90,6 +94,11 @@ def _authorization_server_metadata() -> dict:
         "token_endpoint": f"{base}/oauth/token",
         "userinfo_endpoint": f"{base}/oauth/userinfo",
         "revocation_endpoint": f"{base}/oauth/revoke",
+        # RFC 7662
+        "introspection_endpoint": f"{base}/oauth/introspect",
+        "introspection_endpoint_auth_methods_supported": ["client_secret_post", "client_secret_basic"],
+        # OpenID Connect RP-Initiated Logout 1.0
+        "end_session_endpoint": f"{base}/oauth/logout",
         # RFC 7591 Dynamic Client Registration — claude.ai auto-registers here so
         # the user needs no manual Client ID/Secret (login-only UX).
         "registration_endpoint": f"{base}/oauth/register",
@@ -103,7 +112,7 @@ def _authorization_server_metadata() -> dict:
         "claims_supported": CLAIMS_SUPPORTED,
         "code_challenge_methods_supported": ["S256"],
         # OIDC Core §3.1.2.1 — 실제로 처리하는 값만 광고한다.
-        "prompt_values_supported": ["none", "consent"],
+        "prompt_values_supported": ["none", "consent", "login"],
         # RFC 9207 — authorization response 에 iss 를 포함한다.
         "authorization_response_iss_parameter_supported": True,
         # OpenID Connect Back-Channel Logout 1.0 §2.1 — 워크스페이스 세션 종료 시
@@ -203,6 +212,8 @@ async def _lookup_client(db: AsyncSession, client_id: str) -> dict | None:
             "public": bool(cfg.get("public")),
             # PKCE 를 전송하지 못하는 기존 RP 에만 명시적으로 지정한다(공개 클라이언트·MCP 스코프는 예외 불가)
             "pkce_optional": bool(cfg.get("pkce_optional")),
+            # RP-Initiated Logout — 로그아웃 후 복귀할 주소(정확히 일치하는 경우만 허용)
+            "post_logout_redirect_uris": list(cfg.get("post_logout_redirect_uris") or []),
         }
 
     row = (
@@ -285,6 +296,34 @@ async def _create_access_token(
     if tv is not None:
         payload["tv"] = tv
     return await _sign(db, payload, typ=ACCESS_TOKEN_TYP)
+
+
+# ── 액세스 토큰 폐기 목록(RFC 7009) — jti 를 만료 시각까지 Redis 에 보관한다 ──
+_AT_DENY = "oauth:at:deny:"
+
+
+async def deny_access_token(payload: dict) -> None:
+    jti, exp = payload.get("jti"), int(payload.get("exp") or 0)
+    ttl = exp - int(time.time())
+    if not jti or ttl <= 0:
+        return
+    try:
+        from app.chat.redis_client import get_redis
+        await (await get_redis()).setex(_AT_DENY + str(jti), ttl + 30, "1")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[oauth] 액세스 토큰 폐기 기록 실패: %s", e)
+
+
+async def access_token_denied(payload: dict) -> bool:
+    """폐기된 jti 인지 판정한다. Redis 장애 시에는 통과시킨다(세션 레지스트리와 동일한 fail-open)."""
+    jti = payload.get("jti")
+    if not jti:
+        return False
+    try:
+        from app.chat.redis_client import get_redis
+        return bool(await (await get_redis()).get(_AT_DENY + str(jti)))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def api_audience() -> str:
@@ -647,6 +686,7 @@ async def authorize(
     code_challenge_method: str | None = None,
     resource: str | None = None,
     prompt: str | None = None,
+    max_age: str | None = None,
     ws_session: str | None = Cookie(None),
     db: AsyncSession = Depends(get_db),
 ):
@@ -777,6 +817,39 @@ async def authorize(
         return RedirectResponse(
             url=f"/login?redirect={quote(current_url)}", status_code=302
         )
+    auth_time = int(_rec["created"]) if isinstance(_rec, dict) and _rec.get("created") else None
+
+    # OIDC Core §3.1.2.1 — prompt=login·max_age: 현재 세션의 인증 시각이 기준보다 이전이면 재로그인을 요구한다.
+    # 복귀 주소에서 prompt=login 을 제거하고 기준 시각(_la)을 추가한다 — 새로 로그인한 세션은 그 이후에 생성된다.
+    reauth_after = None
+    if "login" in prompts:
+        reauth_after = int(time.time())
+    if max_age is not None:
+        try:
+            reauth_after = max(reauth_after or 0, int(time.time()) - max(0, int(max_age)))
+        except ValueError:
+            return _redirect_error("invalid_request", "max_age must be an integer")
+    try:
+        la = int(request.query_params.get("_la") or 0)
+    except ValueError:
+        la = 0
+    if la and "login" in prompts:
+        reauth_after = None   # 이미 한 번 재로그인으로 보낸 요청 — 아래 _la 비교로 판정한다
+    need = max(reauth_after or 0, la)
+    # prompt=login 최초 요청은 인증 시각과 무관하게 재로그인을 요구한다(동일 초에 생성된 세션도 재사용하지 않는다)
+    first_login_prompt = "login" in prompts and not la
+    # _la 와 함께 복귀한 요청은 해당 시각 "이후"에 생성된 세션이어야 한다(재로그인 이전 세션의 재사용 방지)
+    stale = auth_time is None or auth_time < need or (bool(la) and auth_time <= la)
+    if need and (first_login_prompt or stale):
+        if silent:
+            return _prompt_error("login_required")
+        qs = [(k, v) for k, v in request.query_params.multi_items() if k not in ("prompt", "_la")]
+        rest = " ".join(p for p in prompts if p != "login")
+        if rest:
+            qs.append(("prompt", rest))
+        qs.append(("_la", str(need)))
+        back = f"/oauth/authorize?{urlencode(qs)}"
+        return RedirectResponse(url=f"/login?force=1&redirect={quote(back)}", status_code=302)
 
     # ── 동의 게이트 ──
     # 이 지점 도달은 "로그인된 사용자" 임을 의미할 뿐, "이 클라이언트에게 권한을
@@ -822,6 +895,7 @@ async def authorize(
             expires_at=time.time() + CODE_TTL,
             # 백채널 로그아웃: 이 코드를 발급한 워크스페이스 세션 식별용.
             session_id=sid,
+            auth_time=auth_time,
         ),
     )
 
@@ -942,6 +1016,29 @@ async def consent_decide(
     )
     # 동의가 기록되었으므로 동일한 authorize 요청을 재실행하면 통과한다.
     return {"redirect": f"/oauth/authorize?{data['q']}"}
+
+
+# ── 표준 클레임 ──────────────────────────────────────────────
+
+
+def _at_hash(access_token: str) -> str:
+    """OIDC Core §3.1.3.6 — RS256 이므로 SHA-256 해시 왼쪽 절반의 base64url."""
+    d = hashlib.sha256(access_token.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(d[: len(d) // 2]).rstrip(b"=").decode()
+
+
+def _profile_claims(user: User | None, scopes: set[str]) -> dict:
+    """OIDC Core §5.4 — profile·email 스코프가 부여된 경우에만, 값이 있는 클레임만 포함한다."""
+    out: dict = {}
+    if not user:
+        return out
+    if "profile" in scopes:
+        out["preferred_username"] = user.username
+        out["name"] = user.display_name or user.username
+    if "email" in scopes and user.email:
+        out["email"] = user.email
+        out["email_verified"] = bool(getattr(user, "email_verified", False))
+    return out
 
 
 # ── groups 클레임 ────────────────────────────────────────────
@@ -1089,6 +1186,15 @@ async def _grant_authorization_code(
     # Consume authorization code (one-time)
     auth_code = await consume_code_async(code)
     if not auth_code:
+        used = await pop_used_code(code) if code else None
+        if used:
+            # RFC 6749 §4.1.2 — 사용된 코드가 재제시되면 해당 코드로 발급한 토큰을 폐기한다(코드 탈취 대응).
+            if used.get("refresh_hash"):
+                await revoke_refresh_by_hash(db, used["refresh_hash"])
+                await db.commit()
+            if used.get("jti"):
+                await deny_access_token({"jti": used["jti"], "exp": used.get("exp")})
+            logger.warning("[oauth] 인가 코드 재사용 — 발급 토큰 폐기: client=%s", client_id)
         return _oauth_error("invalid_grant", "Code expired or invalid")
 
     if auth_code.client_id != client_id:
@@ -1126,11 +1232,13 @@ async def _grant_authorization_code(
         "aud": client_id,
         "iat": now,
         "exp": now + ACCESS_TOKEN_TTL,
-        "preferred_username": user.username if user else "",
-        "name": (user.display_name or user.username) if user else "",
-        "email": user.email if user else "",
+        # OIDC Core §3.1.3.6 — 액세스 토큰과 동일한 응답에서 발급된 ID 토큰임을 결속한다
+        "at_hash": _at_hash(access_token),
+        **_profile_claims(user, granted_scopes),
         "groups": await _groups_claim(db, user, granted_scopes),
     }
+    if auth_code.auth_time:
+        id_claims["auth_time"] = auth_code.auth_time
     if auth_code.nonce:
         id_claims["nonce"] = auth_code.nonce
     # Back-Channel Logout §2.1 — 세션 식별자. logout_token 의 sid 와 동일한 값이다.
@@ -1138,6 +1246,8 @@ async def _grant_authorization_code(
         id_claims["sid"] = backchannel.oidc_sid(auth_code.session_id)
     id_token = await _sign(db, id_claims)
     await backchannel.track(auth_code.user_id, client_id, auth_code.session_id)
+    _used = {"jti": jwt.decode(access_token, options={"verify_signature": False}).get("jti"),
+             "exp": now + ACCESS_TOKEN_TTL}
 
     body = {
         "access_token": access_token,
@@ -1156,6 +1266,8 @@ async def _grant_authorization_code(
         )
         await db.commit()
         body["refresh_token"] = refresh
+        _used["refresh_hash"] = hash_refresh_token(refresh)
+    await mark_code_used(code, _used)
     return _token_response(body)
 
 
@@ -1237,6 +1349,15 @@ async def revoke(request: Request, db: AsyncSession = Depends(get_db)):
     client_id, _ = authed
 
     presented = data.get("token", "")
+    # 액세스 토큰(JWT)이면 jti 를 폐기 목록에 등록한다 — 발급 대상 클라이언트의 요청인 경우만.
+    if presented.count(".") == 2:
+        try:
+            at = await verify_access_token(db, presented, options={"verify_aud": False})
+        except JWTError:
+            at = None
+        if at and is_access_token(presented, at) and at.get("client_id") == client_id:
+            await deny_access_token(at)
+        return _token_response({})
     if presented:
         from datetime import datetime, timezone
 
@@ -1293,6 +1414,8 @@ async def userinfo(request: Request, db: AsyncSession = Depends(get_db)):
     # ID 토큰 등 액세스 토큰이 아닌 토큰은 거부한다(RFC 9068 typ).
     if not is_access_token(auth_header[7:], payload):
         raise _bearer_error(401, "invalid_token", "Not an access token")
+    if await access_token_denied(payload):
+        raise _bearer_error(401, "invalid_token", "Token revoked")
 
     # OIDC Core §5.3.1 — UserInfo 는 openid 스코프를 가진 토큰에만 응답한다.
     scopes = set((payload.get("scope") or "").split())
@@ -1306,10 +1429,144 @@ async def userinfo(request: Request, db: AsyncSession = Depends(get_db)):
     if "tv" in payload and payload.get("tv") != (user.token_version or 0):
         raise _bearer_error(401, "invalid_token", "Token revoked")
 
+    # 스코프 클레임이 없는 기존 토큰에는 종전과 같이 모든 클레임을 반환한다
+    granted = scopes or {"openid", "profile", "email"}
     return {
         "sub": user.id,
-        "preferred_username": user.username,
-        "name": user.display_name or user.username,
-        "email": user.email,
+        **_profile_claims(user, granted),
         "groups": await _groups_claim(db, user, scopes),
     }
+
+
+# ── Introspection (RFC 7662) ─────────────────────────────────
+
+
+@router.post("/introspect")
+async def introspect(request: Request, db: AsyncSession = Depends(get_db)):
+    """토큰 상태 조회. 클라이언트 인증 필수이며, 요청 클라이언트에게 발급된 토큰만 active 로 응답한다
+    (1st-party trusted 정적 클라이언트는 리소스 서버 역할로 모든 토큰을 조회할 수 있다)."""
+    data = dict(await request.form())
+    authed = await _authenticate_client(request, data, db)
+    if authed is None:
+        return _oauth_error("invalid_client", "Invalid client credentials", 401)
+    caller, caller_cfg = authed
+    inactive = _token_response({"active": False})
+    token = data.get("token", "")
+    if not token:
+        return inactive
+
+    def _visible(owner: str | None) -> bool:
+        return owner == caller or (not caller_cfg.get("dynamic") and _client_is_trusted(caller_cfg))
+
+    if token.count(".") == 2:
+        try:
+            p = await verify_access_token(db, token, options={"verify_aud": False}, issuer=settings.app_url)
+        except JWTError:
+            return inactive
+        if not is_access_token(token, p) or await access_token_denied(p) or not _visible(p.get("client_id")):
+            return inactive
+        user = await db.get(User, p.get("sub"))
+        if not user or not user.is_active or ("tv" in p and p.get("tv") != (user.token_version or 0)):
+            return inactive
+        out = {"active": True, "token_type": "Bearer", "username": user.username}
+        for k in ("scope", "client_id", "sub", "aud", "iss", "exp", "iat", "jti"):
+            if p.get(k) is not None:
+                out[k] = p[k]
+        return _token_response(out)
+
+    from app.db.models import OAuthRefreshToken
+    row = (await db.execute(select(OAuthRefreshToken).where(
+        OAuthRefreshToken.token_hash == hash_refresh_token(token)))).scalar_one_or_none()
+    if row is None or row.revoked_at is not None or not _visible(row.client_id):
+        return inactive
+    exp = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+    if exp < datetime.now(timezone.utc):
+        return inactive
+    user = await db.get(User, row.user_id)
+    if not user or not user.is_active:
+        return inactive
+    return _token_response({"active": True, "token_type": "refresh_token", "client_id": row.client_id,
+                            "sub": row.user_id, "username": user.username, "scope": row.scope,
+                            "exp": int(exp.timestamp()), "iss": settings.app_url})
+
+
+# ── RP-Initiated Logout 1.0 ──────────────────────────────────
+
+_LOGOUT_PAGE = """<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>로그아웃</title>
+<style>:root{color-scheme:light dark}body{font-family:system-ui,sans-serif;display:grid;place-items:center;
+min-height:100dvh;margin:0;background:Canvas;color:CanvasText}main{max-width:360px;padding:24px;text-align:center}
+button{font:inherit;padding:8px 18px;margin:4px;border-radius:8px;border:1px solid GrayText;background:transparent;color:inherit;cursor:pointer}
+button.p{background:#2563eb;border-color:#2563eb;color:#fff}</style></head><body><main>
+<h1 style="font-size:18px">워크스페이스에서 로그아웃하시겠습니까?</h1>
+<p style="color:GrayText;font-size:14px">{client} 에서 로그아웃을 요청했습니다.</p>
+<form method="post" action="/oauth/logout">{fields}<input type="hidden" name="confirm" value="1">
+<button class="p" type="submit">로그아웃</button></form>
+<form method="get" action="/"><button type="submit">취소</button></form></main></body></html>"""
+
+
+async def _logout_client(db: AsyncSession, params: dict) -> tuple[dict | None, str | None, dict | None]:
+    """(id_token_hint 클레임, 클라이언트 ID, 클라이언트 설정)을 반환한다. hint 는 서명·iss 만 검증한다(만료되어도 유효 — 규격)."""
+    hint = params.get("id_token_hint") or ""
+    claims = None
+    if hint:
+        try:
+            claims = await verify_access_token(db, hint, options={"verify_aud": False, "verify_exp": False},
+                                               issuer=settings.app_url)
+        except JWTError:
+            claims = None
+        if claims is not None and is_access_token(hint, claims):
+            claims = None   # ID 토큰만 허용한다
+    cid = params.get("client_id") or ""
+    if claims is not None:
+        aud = claims.get("aud")
+        aud_id = aud[0] if isinstance(aud, list) and aud else aud
+        if cid and cid != aud_id:
+            return None, None, None
+        cid = aud_id or cid
+    cfg = await _lookup_client(db, cid) if cid else None
+    return claims, (cid if cfg else None), cfg
+
+
+@router.api_route("/logout", methods=["GET", "POST"])
+async def end_session(request: Request, ws_session: str | None = Cookie(None), db: AsyncSession = Depends(get_db)):
+    """OpenID Connect RP-Initiated Logout 1.0.
+
+    - post_logout_redirect_uri 는 클라이언트 설정 post_logout_redirect_uris 와 정확히 일치해야 한다(불일치 시 400).
+    - 유효한 id_token_hint 의 사용자가 현재 세션의 사용자와 같으면 즉시 로그아웃하고, 그 외에는 확인 화면을 거친다
+      (GET 요청 하나로 타인의 세션을 종료시키는 강제 로그아웃 방지).
+    - 세션 폐기는 revoke_session 을 경유하므로 다른 RP 로의 백채널 로그아웃도 함께 전송된다.
+    """
+    params = dict(request.query_params)
+    if request.method == "POST":
+        params.update({k: v for k, v in (await request.form()).items() if isinstance(v, str)})
+    claims, cid, cfg = await _logout_client(db, params)
+    if params.get("id_token_hint") and claims is None:
+        raise HTTPException(status_code=400, detail="Invalid id_token_hint")
+    plr = params.get("post_logout_redirect_uri") or ""
+    if plr:
+        if not cfg or plr not in (cfg.get("post_logout_redirect_uris") or []):
+            raise HTTPException(status_code=400, detail="Invalid post_logout_redirect_uri")
+
+    sess = unsign_value(ws_session) if ws_session else None
+    sess_uid = (sess or {}).get("user_id")
+    confirmed = request.method == "POST" and params.get("confirm") == "1"
+    if sess_uid and not confirmed and not (claims and claims.get("sub") == sess_uid):
+        import html as _html
+        keep = {k: params[k] for k in ("id_token_hint", "client_id", "post_logout_redirect_uri", "state", "ui_locales") if params.get(k)}
+        fields = "".join(f'<input type="hidden" name="{k}" value="{_html.escape(v, quote=True)}">' for k, v in keep.items())
+        name = _html.escape((cfg or {}).get("client_name") or cid or "연결된 서비스")
+        return HTMLResponse(_LOGOUT_PAGE.replace("{client}", name).replace("{fields}", fields),
+                            headers={"Cache-Control": "no-store"})
+
+    if sess and sess.get("sid"):
+        await sess_mod.revoke_session(sess["sid"])
+        logger.info("[oauth] RP 로그아웃: user=%s client=%s", sess_uid, cid)
+    if plr:
+        q = {"state": params["state"]} if params.get("state") else {}
+        url = plr + (("&" if "?" in plr else "?") + urlencode(q) if q else "")
+    else:
+        url = "/login"
+    resp = RedirectResponse(url=url, status_code=302)
+    resp.delete_cookie(SESSION_COOKIE, path="/")
+    return resp

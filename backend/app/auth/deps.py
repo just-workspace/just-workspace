@@ -93,9 +93,11 @@ async def _user_from_first_party_oauth(db: AsyncSession, token: str) -> User | N
     except Exception:
         return None
 
-    if payload.get("type") != "workspace_oauth":
+    if not oauth.is_access_token(token, payload):
         return None
-    if payload.get("aud"):
+    # aud 가 없거나(기존 토큰) 워크스페이스 API 인 경우에만 허용한다. MCP resource 바인딩 토큰은 일반 API 용으로 승격하지 않는다.
+    aud = payload.get("aud")
+    if aud and aud != oauth.api_audience() and aud != [oauth.api_audience()]:
         return None
 
     client_id = payload.get("client_id")

@@ -18,7 +18,7 @@ from jwt import PyJWTError as JWTError   # 기존 python-jose 의 JWTError 대�
 from pydantic import BaseModel
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from urllib.parse import urlencode, quote, urlparse
+from urllib.parse import parse_qs, quote, unquote_plus, urlencode, urlparse
 
 from app.config import get_settings
 from app.rate_limit import limiter
@@ -77,6 +77,10 @@ def _mcp_resource(sub: str = "") -> str:
     return f"{base}/api/mcp/{sub}" if sub else f"{base}/api/mcp"
 
 
+# RFC 9068 — JWT 액세스 토큰 헤더 typ
+ACCESS_TOKEN_TYP = "at+jwt"
+
+
 def _authorization_server_metadata() -> dict:
     """Shared payload for all three discovery routes (root + legacy delegate)."""
     base = settings.app_url
@@ -110,7 +114,19 @@ def _authorization_server_metadata() -> dict:
         "token_endpoint_auth_methods_supported": [
             "client_secret_post",
             "client_secret_basic",
+            "none",   # 공개 클라이언트(데스크톱 앱) — PKCE 로 증명한다
         ],
+        "revocation_endpoint_auth_methods_supported": [
+            "client_secret_post",
+            "client_secret_basic",
+            "none",
+        ],
+        # OIDC Discovery §3 — 기본값(query·fragment)과 다르므로 명시한다. code 응답은 query 만 사용한다.
+        "response_modes_supported": ["query"],
+        # 기본값이 true 이므로 명시하지 않으면 request_uri 를 지원한다고 공표하는 것이 된다.
+        "request_uri_parameter_supported": False,
+        "request_parameter_supported": False,
+        "claims_parameter_supported": False,
     }
 
 
@@ -185,6 +201,8 @@ async def _lookup_client(db: AsyncSession, client_id: str) -> dict | None:
             # 공개 클라이언트 = 비밀키를 안전하게 보관할 수 없는 네이티브 앱(RFC 8252).
             # PKCE 로만 증명한다.
             "public": bool(cfg.get("public")),
+            # PKCE 를 전송하지 못하는 기존 RP 에만 명시적으로 지정한다(공개 클라이언트·MCP 스코프는 예외 불가)
+            "pkce_optional": bool(cfg.get("pkce_optional")),
         }
 
     row = (
@@ -224,13 +242,17 @@ async def _touch_dynamic_client(db: AsyncSession, client_id: str) -> None:
     await db.commit()
 
 
-async def _sign(db: AsyncSession, payload: dict) -> str:
-    """활성 RSA 키로 서명한다. ``kid`` 헤더가 있어야 RP 가 JWKS 에서 키를 선택할 수 있다."""
+async def _sign(db: AsyncSession, payload: dict, typ: str | None = None) -> str:
+    """활성 RSA 키로 서명한다. ``kid`` 헤더가 있어야 RP 가 JWKS 에서 키를 선택할 수 있다.
+
+    ``typ`` 은 토큰 종류를 헤더로 구분한다(액세스 토큰 at+jwt, 로그아웃 토큰 logout+jwt 등).
+    동일 키로 서명한 다른 종류의 토큰이 다른 용도로 사용되는 것을 방지한다.
+    """
     key = await jwks_mod.get_active_key(db)
-    return jwt.encode(
-        payload, key.private_pem, algorithm=key.algorithm,
-        headers={"kid": key.kid},
-    )
+    headers = {"kid": key.kid}
+    if typ:
+        headers["typ"] = typ
+    return jwt.encode(payload, key.private_pem, algorithm=key.algorithm, headers=headers)
 
 
 async def _create_access_token(
@@ -238,17 +260,20 @@ async def _create_access_token(
     aud: str | None = None, client_id: str | None = None,
     tv: int | None = None,
 ) -> str:
+    now = int(time.time())
     payload = {
         "sub": user_id,
         "iss": settings.app_url,
-        "iat": int(time.time()),
-        "exp": int(time.time()) + ACCESS_TOKEN_TTL,
+        "iat": now,
+        "exp": now + ACCESS_TOKEN_TTL,
+        # RFC 9068 §2.2 — jti 필수. 개별 토큰 폐기·재사용 추적의 기준이 된다.
+        "jti": secrets.token_urlsafe(16),
+        # 전환 기간 호환용(기존 검증부가 이 값을 확인한다). 판정 기준은 헤더 typ=at+jwt 이다.
         "type": "workspace_oauth",
     }
-    # aud/scope are only added for resource-bound (MCP) tokens. Gitea SSO tokens
-    # stay aud-less for backward compat; MCP endpoints require aud.
-    if aud:
-        payload["aud"] = aud
+    # RFC 9068 §2.2 — aud 필수. resource 를 지정한 토큰(MCP)은 해당 resource, 그 외는 워크스페이스 API.
+    # API 대상 토큰은 MCP 엔드포인트(aud 가 MCP resource 와 일치해야 함)에서 계속 거부된다.
+    payload["aud"] = aud or api_audience()
     if scope:
         payload["scope"] = scope
     # RFC 9068 §2.2 — 발급 대상 클라이언트를 기록한다(감사/철회에 필요).
@@ -259,7 +284,26 @@ async def _create_access_token(
     # 기발급된 토큰(데스크톱 앱·MCP 커넥터)이 일괄 무효화되는 것을 방지하기 위함이다.
     if tv is not None:
         payload["tv"] = tv
-    return await _sign(db, payload)
+    return await _sign(db, payload, typ=ACCESS_TOKEN_TYP)
+
+
+def api_audience() -> str:
+    """resource 없이 발급한 액세스 토큰의 aud — 워크스페이스 API."""
+    return f"{settings.app_url}/api"
+
+
+def is_access_token(token: str, payload: dict) -> bool:
+    """본 서버가 발급한 액세스 토큰인지 판정한다 — 헤더 typ=at+jwt(RFC 9068). 전환 기간에는 기존 type 클레임도 인정한다.
+
+    ID 토큰·로그아웃 토큰 등은 동일 키로 서명되어 있어도 여기서 제외된다.
+    """
+    try:
+        typ = (jwt.get_unverified_header(token).get("typ") or "").lower()
+    except JWTError:
+        typ = ""   # 서명 검증은 호출자가 이미 수행했다 — 헤더를 읽을 수 없으면 클레임으로만 판정한다
+    if typ in (ACCESS_TOKEN_TYP, "application/at+jwt"):
+        return True
+    return payload.get("type") == "workspace_oauth" and not payload.get("nonce")
 
 
 async def verify_access_token(db: AsyncSession, token: str, **kw) -> dict:
@@ -280,7 +324,8 @@ def _parse_basic_auth(header: str) -> tuple[str, str] | None:
     try:
         decoded = base64.b64decode(header[6:]).decode()
         client_id, client_secret = decoded.split(":", 1)
-        return client_id, client_secret
+        # RFC 6749 §2.3.1 — Basic 의 id·secret 은 application/x-www-form-urlencoded 로 인코딩되어 전달된다.
+        return unquote_plus(client_id), unquote_plus(client_secret)
     except (binascii.Error, UnicodeDecodeError, ValueError):
         return None
 
@@ -650,18 +695,23 @@ async def authorize(
                 "invalid_scope", f"not allowed for client: {' '.join(excess)}"
             )
 
-    # PKCE: only S256 is accepted; MCP scope requests MUST use PKCE.
-    if code_challenge_method is not None and code_challenge_method != "S256":
-        return _redirect_error(
-            "invalid_request", "only S256 code_challenge_method is supported"
-        )
-    wants_mcp = any(s in MCP_SCOPES for s in requested_scopes)
-    if wants_mcp and not code_challenge:
-        return _redirect_error("invalid_request", "PKCE required for MCP scopes")
-    # 공개 클라이언트는 secret 이 없으므로 PKCE 가 유일한 증명 수단이다.
-    # 누락 시 인가 코드를 가로챈 측이 그대로 토큰으로 교환할 수 있다.
-    if client_cfg.get("public") and not code_challenge:
-        return _redirect_error("invalid_request", "PKCE required for public clients")
+    # PKCE — OAuth 2.1 은 모든 클라이언트에 요구한다. S256 만 허용한다.
+    # code_challenge_method 를 생략하면 RFC 7636 기본값이 plain 이므로 S256 을 명시해야 한다.
+    # 예외는 PKCE 를 전송하지 못하는 기존 정적 클라이언트에 "pkce_optional": true 를 명시한 경우뿐이다
+    # (공개 클라이언트·동적 등록 클라이언트·MCP 스코프는 예외 불가).
+    if code_challenge:
+        if code_challenge_method != "S256":
+            return _redirect_error(
+                "invalid_request", "code_challenge_method=S256 is required"
+            )
+    else:
+        wants_mcp = any(s in MCP_SCOPES for s in requested_scopes)
+        exempt = (bool(client_cfg.get("pkce_optional")) and not client_cfg.get("dynamic")
+                  and not client_cfg.get("public") and not wants_mcp)
+        if not exempt:
+            return _redirect_error("invalid_request", "PKCE (S256) required")
+        # 예외 적용 기록 — 이 로그가 더 이상 발생하지 않으면 pkce_optional 을 제거할 수 있다.
+        logger.info("[oauth] PKCE 없이 인가(pkce_optional): client=%s", client_id)
 
     # OIDC Core §3.1.2.1 prompt 파라미터.
     #   none    → UI 를 일절 표시하지 않는다. 로그인/동의가 필요하면 오류를 반환한다.
@@ -877,6 +927,11 @@ async def consent_decide(
         # RFC 6749 §4.1.2.1 — 거부 시 redirect_uri 로 access_denied 를 반환한다.
         params = {"error": "access_denied",
                   "error_description": "User denied the request"}
+        # RFC 6749 §4.1.2.1 — 요청에 state 가 있었으면 그대로 반환한다. RFC 9207 의 iss 도 함께 반환한다.
+        st = (parse_qs(data.get("q") or "").get("state") or [""])[0]
+        if st:
+            params["state"] = st
+        params["iss"] = settings.app_url
         return {"redirect": f"{data['redirect_uri']}?{urlencode(params)}"}
 
     scopes = [x for x in (data.get("scope") or "").split() if x]
@@ -936,10 +991,14 @@ async def _authenticate_client(
     """
     client_id = data.get("client_id", "")
     client_secret = data.get("client_secret", "")
-    if not client_id or not client_secret:
-        parsed = _parse_basic_auth(request.headers.get("authorization", ""))
-        if parsed:
-            client_id, client_secret = parsed
+    parsed = _parse_basic_auth(request.headers.get("authorization", ""))
+    if parsed and client_secret:
+        # RFC 6749 §2.3 — 한 요청에 두 가지 인증 방식을 동시에 사용할 수 없다.
+        return None
+    if parsed:
+        if client_id and client_id != parsed[0]:
+            return None
+        client_id, client_secret = parsed
 
     client_cfg = await _lookup_client(db, client_id)
     if not client_cfg:
@@ -1108,7 +1167,7 @@ async def _grant_refresh_token(
         return _oauth_error("invalid_grant", "Missing refresh_token")
 
     try:
-        old = await rotate_refresh_token(db, presented)
+        old = await rotate_refresh_token(db, presented, client_id=client_id)
     except RefreshReuseError:
         await db.commit()  # chain revocation must persist
         return _oauth_error("invalid_grant", "Refresh token reuse detected")
@@ -1208,11 +1267,19 @@ async def revoke(request: Request, db: AsyncSession = Depends(get_db)):
 # ── UserInfo Endpoint ────────────────────────────────────────
 
 
-@router.get("/userinfo")
+def _bearer_error(status: int, error: str | None, desc: str) -> HTTPException:
+    """RFC 6750 §3 — 401/403 응답에 WWW-Authenticate 를 포함한다."""
+    v = 'Bearer realm="workspace"'
+    if error:
+        v += f', error="{error}", error_description="{desc}"'
+    return HTTPException(status_code=status, detail=desc, headers={"WWW-Authenticate": v})
+
+
+@router.api_route("/userinfo", methods=["GET", "POST"])   # OIDC Core §5.3.1 — GET·POST 모두 허용
 async def userinfo(request: Request, db: AsyncSession = Depends(get_db)):
     auth_header = request.headers.get("authorization", "")
     if not auth_header.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing token")
+        raise _bearer_error(401, None, "Missing token")
 
     # aud 검증을 비활성화하여 수신한다. 기존에는 audience 를 전달하지 않아 JWT 라이브러리가
     # "aud 클레임은 있는데 기대값이 없다" 는 JWTClaimsError 를 발생시켰고, 그 결과
@@ -1222,16 +1289,22 @@ async def userinfo(request: Request, db: AsyncSession = Depends(get_db)):
             db, auth_header[7:], options={"verify_aud": False}
         )
     except (JWTError, KeyError, ValueError):
-        raise HTTPException(status_code=401, detail="Invalid token")
+        raise _bearer_error(401, "invalid_token", "Invalid token")
+    # ID 토큰 등 액세스 토큰이 아닌 토큰은 거부한다(RFC 9068 typ).
+    if not is_access_token(auth_header[7:], payload):
+        raise _bearer_error(401, "invalid_token", "Not an access token")
 
     # OIDC Core §5.3.1 — UserInfo 는 openid 스코프를 가진 토큰에만 응답한다.
     scopes = set((payload.get("scope") or "").split())
     if scopes and "openid" not in scopes:
-        raise HTTPException(status_code=403, detail="openid scope required")
+        raise _bearer_error(403, "insufficient_scope", "openid scope required")
 
     user = await db.get(User, payload["sub"])
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    if not user or not user.is_active:
+        raise _bearer_error(401, "invalid_token", "User inactive")
+    # 비밀번호 변경·강제 로그아웃 이전에 발급된 토큰을 거부한다 — 일반 API 와 동일한 규칙
+    if "tv" in payload and payload.get("tv") != (user.token_version or 0):
+        raise _bearer_error(401, "invalid_token", "Token revoked")
 
     return {
         "sub": user.id,

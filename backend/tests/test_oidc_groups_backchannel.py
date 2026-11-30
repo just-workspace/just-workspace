@@ -120,7 +120,7 @@ async def env(client, monkeypatch):
         },
         # 운영 .env 의 레거시 Gitea 항목과 동일한 형태(scopes 없음, trusted)
         "portal-gitea": {
-            "secret": "gitea-secret", "trusted": True,
+            "secret": "gitea-secret", "trusted": True, "pkce_optional": True,
             "redirect_uris": ["https://ws.example.test/git/user/oauth2/portal/callback"],
         },
         "claude-mcp": {
@@ -168,7 +168,7 @@ def _pkce():
 
 
 async def _flow(env, uid, client_id, scope, redirect_uri, *, cookie=None, secret=None,
-                pkce=False, resource=None, nonce="n-1"):
+                pkce=True, resource=None, nonce="n-1"):
     c = env["client"]
     if cookie is None:
         _, cookie = await _login(uid)
@@ -252,7 +252,7 @@ async def test_without_groups_scope_legacy_value_unchanged(env):
     cb = env["clients"]["portal-gitea"]["redirect_uris"][0]
     admin = await _user(is_admin=True, groups=["ops"])
     tok, _ = await _flow(env, admin, "portal-gitea", "openid email profile", cb,
-                         secret="gitea-secret")
+                         secret="gitea-secret", pkce=False)   # pkce_optional 기존 클라이언트
     c = await _verify(tok["id_token"], "portal-gitea")
     assert c["groups"] == ["admin"]
     assert c["nonce"] == "n-1" and c["preferred_username"].startswith("u")
@@ -520,3 +520,99 @@ async def test_old_authorization_code_without_session_id_still_works(env):
         "client_id": "netlab", "client_secret": "lab-secret"})
     assert t.status_code == 200
     assert "sid" not in await _verify(t.json()["id_token"], "netlab")
+
+
+# ── SSO 표준화 1단계 ─────────────────────────────────────────
+
+
+async def test_access_token_is_rfc9068(env):
+    uid = await _user()
+    tok, _ = await _flow(env, uid, "netlab", "openid", LAB_CB, secret="lab-secret")
+    at = tok["access_token"]
+    assert jwt.get_unverified_header(at)["typ"] == "at+jwt"
+    c = await _verify(at, f"{ISS}/api")
+    assert c["jti"] and c["client_id"] == "netlab" and c["aud"] == f"{ISS}/api"
+    # id_token 은 액세스 토큰이 아니다 — userinfo 가 거부한다
+    r = await env["client"].get("/oauth/userinfo", headers={"authorization": f"Bearer {tok['id_token']}"})
+    assert r.status_code == 401 and "Bearer" in r.headers.get("www-authenticate", "")
+    # POST 도 허용한다
+    r = await env["client"].post("/oauth/userinfo", headers={"authorization": f"Bearer {at}"})
+    assert r.status_code == 200 and r.json()["sub"] == uid
+
+
+async def test_pkce_required_and_method_explicit(env):
+    uid = await _user()
+    _, cookie = await _login(uid)
+    base = {"response_type": "code", "client_id": "netlab", "redirect_uri": LAB_CB,
+            "scope": "openid", "state": "st"}
+    r = await env["client"].get("/oauth/authorize", params=base, cookies={"ws_session": cookie})
+    q = parse_qs(urlparse(r.headers["location"]).query)
+    assert q["error"] == ["invalid_request"] and q["state"] == ["st"]
+    _, ch = _pkce()
+    r = await env["client"].get("/oauth/authorize", params={**base, "code_challenge": ch},
+                                cookies={"ws_session": cookie})
+    assert parse_qs(urlparse(r.headers["location"]).query)["error"] == ["invalid_request"]   # method 생략 = plain
+    # pkce_optional 이어도 MCP 스코프는 예외 불가
+    env["clients"]["portal-gitea"]["scopes"] = ["openid", "mcp:read"]
+    env["monkeypatch"].setattr(op.settings, "oauth_clients_json", json.dumps(env["clients"]))
+    cb = env["clients"]["portal-gitea"]["redirect_uris"][0]
+    r = await env["client"].get("/oauth/authorize", params={**base, "client_id": "portal-gitea",
+                                "redirect_uri": cb, "scope": "mcp:read"}, cookies={"ws_session": cookie})
+    assert parse_qs(urlparse(r.headers["location"]).query)["error"] == ["invalid_request"]
+
+
+async def test_discovery_standard_fields(env):
+    m = (await env["client"].get("/.well-known/openid-configuration")).json()
+    assert m["response_modes_supported"] == ["query"]
+    assert m["request_uri_parameter_supported"] is False
+    assert "none" in m["token_endpoint_auth_methods_supported"]
+    assert m["code_challenge_methods_supported"] == ["S256"]
+
+
+async def test_refresh_foreign_client_does_not_burn_token(env):
+    uid = await _user()
+    tok, _ = await _flow(env, uid, "netlab", "openid", LAB_CB, secret="lab-secret")
+    rt = tok["refresh_token"]
+    bad = await env["client"].post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": rt,
+                                                        "client_id": "portal-gitea", "client_secret": "gitea-secret"})
+    assert bad.status_code == 400
+    ok = await env["client"].post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": rt,
+                                                       "client_id": "netlab", "client_secret": "lab-secret"})
+    assert ok.status_code == 200, ok.text
+    # 사용한 토큰 재사용 → 체인 폐기
+    again = await env["client"].post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": rt,
+                                                          "client_id": "netlab", "client_secret": "lab-secret"})
+    assert again.status_code == 400 and "reuse" in again.text
+
+
+async def test_client_auth_basic_urlencoded_and_double_rejected(env):
+    uid = await _user()
+    env["clients"]["netlab"]["secret"] = "a:b+c"
+    env["monkeypatch"].setattr(op.settings, "oauth_clients_json", json.dumps(env["clients"]))
+    tok, _ = await _flow(env, uid, "netlab", "openid", LAB_CB, secret="a:b+c")
+    from urllib.parse import quote_plus
+    basic = base64.b64encode(f"netlab:{quote_plus('a:b+c')}".encode()).decode()
+    r = await env["client"].post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": tok["refresh_token"]},
+                                 headers={"authorization": f"Basic {basic}"})
+    assert r.status_code == 200, r.text
+    r2 = await env["client"].post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": r.json()["refresh_token"],
+                                                       "client_secret": "a:b+c"},
+                                  headers={"authorization": f"Basic {basic}"})
+    assert r2.status_code == 401
+
+
+async def test_consent_deny_returns_state_and_iss(env):
+    uid = await _user()
+    _, cookie = await _login(uid)
+    v, ch = _pkce()
+    r = await env["client"].get("/oauth/authorize", params={
+        "response_type": "code", "client_id": "claude-mcp", "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
+        "scope": "mcp:read", "state": "deny-st", "code_challenge": ch, "code_challenge_method": "S256",
+        "resource": op._mcp_resource("read")}, cookies={"ws_session": cookie})
+    assert r.status_code == 302
+    loc = r.headers["location"]
+    rq = parse_qs(urlparse(loc).query).get("rq", [None])[0]
+    assert rq, loc
+    d = await env["client"].post("/oauth/consent/decide", json={"rq": rq, "approve": False}, cookies={"ws_session": cookie})
+    q = parse_qs(urlparse(d.json()["redirect"]).query)
+    assert q["error"] == ["access_denied"] and q["state"] == ["deny-st"] and q["iss"] == [ISS]

@@ -334,7 +334,7 @@ def env_sections(answers: Answers, secrets: dict, facts: Facts, plan: Plan,
         ("GITEA_IMAGE", gitea_image if git_on else ""),
         ("GIT_SSH_PORT", "2222"),
         ("GIT_SSH_DOMAIN", plan.domain),
-        ("OAUTH_CLIENTS_JSON", s("OAUTH_CLIENTS_JSON") or "{}"),
+        ("OAUTH_CLIENTS_JSON", pkce_exempt_builtin(s("OAUTH_CLIENTS_JSON") or "{}")),
     ]))
 
     meetings_on = "meetings" in zones
@@ -665,6 +665,34 @@ def render(answers: Answers, secrets: dict, facts: Facts, bundle: Bundle,
 def summarize(files: dict[str, str]) -> list[dict]:
     """산출물 요약(경로·크기·권한) — 내용은 포함하지 않는다."""
     return [{"path": p, "bytes": len(c.encode("utf-8")), "mode": oct(file_mode(p))[2:]} for p, c in sorted(files.items())]
+
+
+# PKCE 를 전송하지 못하는 내장 OAuth 클라이언트(구역 훅이 등록하는 ID). 워크스페이스 OAuth 는 PKCE(S256)를 필수로
+# 요구하며, 정적 클라이언트에 "pkce_optional": true 가 명시된 경우에만 예외를 둔다.
+PKCE_OPTIONAL_CLIENTS = ("gitea",)
+
+
+def pkce_exempt_builtin(existing_json: str) -> str:
+    """내장 클라이언트에 `pkce_optional` 을 보충한다 — PKCE 필수화 이전에 등록된 항목이 업데이트 후에도 동작하도록 한다.
+
+    렌더링 시마다 적용되므로 업데이트의 스택 재작성(`app.update_restack`)에서도 반영된다. 해당 클라이언트가 없거나
+    값이 이미 지정되어 있으면 입력을 그대로 반환한다.
+    """
+    try:
+        clients = json.loads(existing_json or "{}")
+    except ValueError:
+        return existing_json
+    if not isinstance(clients, dict):
+        return existing_json
+    changed = False
+    for cid in PKCE_OPTIONAL_CLIENTS:
+        entry = clients.get(cid)
+        if isinstance(entry, dict) and "pkce_optional" not in entry:
+            entry["pkce_optional"] = True
+            changed = True
+    if not changed:
+        return existing_json
+    return json.dumps(clients, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
 def oauth_clients(existing_json: str, client_id: str, entry: dict | None) -> str:

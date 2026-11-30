@@ -129,6 +129,9 @@ def connect(ctx, zone_id: str) -> None:
         "trusted": True,
         "redirect_uris": [f"{external}user/oauth2/{AUTH_NAME}/callback"],
         "scopes": ["openid", "email", "profile"],
+        # Gitea 의 OpenID Connect 로그인 원본은 PKCE 를 전송하지 않는다 — 워크스페이스 OAuth 의 PKCE 필수 규칙에서
+        # 이 클라이언트만 예외로 지정한다(render.PKCE_OPTIONAL_CLIENTS 와 동일).
+        "pkce_optional": True,
     }
     if entry != wanted:
         ctx.set_env(OAUTH_CLIENTS_JSON=render.oauth_clients(s.get("OAUTH_CLIENTS_JSON", ""), CLIENT_ID, wanted))

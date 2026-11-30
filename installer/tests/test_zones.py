@@ -111,6 +111,7 @@ def test_gitea_hook_order_and_commands(tmp_path):
     client = json.loads(env["OAUTH_CLIENTS_JSON"])["gitea"]
     assert client["redirect_uris"] == ["https://ws.example.com/git/user/oauth2/workspace/callback"]
     assert client["scopes"] == ["openid", "email", "profile"] and client["trusted"] is True
+    assert client["pkce_optional"] is True          # Gitea 로그인 원본은 PKCE 를 전송하지 않는다
     assert client["secret"] == oauth[oauth.index("--secret") + 1] and len(client["secret"]) == 48
     assert env["JW_ZONES"] == "core,git" and env["COMPOSE_PROFILES"] == "gitea,certbot"
 

@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, asdict
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import OAuthRefreshToken
@@ -222,7 +222,7 @@ async def revoke_user_refresh_tokens(db: AsyncSession, user_id: str | None) -> i
 
 
 async def rotate_refresh_token(
-    db: AsyncSession, token: str
+    db: AsyncSession, token: str, client_id: str | None = None
 ) -> OAuthRefreshToken | None:
     """Validate + consume a refresh token, enforcing mandatory rotation.
 
@@ -245,6 +245,9 @@ async def rotate_refresh_token(
 
     if row is None:
         return None
+    # 다른 클라이언트가 제시한 토큰은 소비·체인 폐기 없이 거부한다(타 클라이언트의 토큰을 무효화하지 못하게 한다).
+    if client_id is not None and row.client_id != client_id:
+        return None
 
     now = datetime.now(timezone.utc)
 
@@ -261,7 +264,18 @@ async def rotate_refresh_token(
         await db.flush()
         return None
 
-    # Valid — consume (rotate).
+    # Valid — consume (rotate). 조건부 UPDATE 로 원자적으로 소비한다 — 두 요청이 동시에 같은 토큰을
+    # 제시하면 하나만 성공하고, 나머지는 재사용으로 간주하여 체인을 폐기한다(RFC 9700 §4.14.2).
+    res = await db.execute(
+        update(OAuthRefreshToken)
+        .where(OAuthRefreshToken.id == row.id, OAuthRefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if (res.rowcount or 0) != 1:
+        await db.refresh(row)
+        await _revoke_chain(db, row)
+        raise RefreshReuseError()
     row.revoked_at = now
     await db.flush()
     return row

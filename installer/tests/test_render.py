@@ -273,3 +273,15 @@ def test_rbi_protected_is_written_only_with_the_rbi_zone(bundle, secrets, facts)
     assert env["RBI_PROTECTED"] == "192.168.10.20,192.168.10.1"
     env = env_of(render.render(make_answers(**CASES["minimal"]), secrets, facts, bundle))
     assert "RBI_PROTECTED" not in env
+
+
+def test_pkce_exempt_builtin_fills_legacy_gitea_entry():
+    legacy = '{"gitea":{"secret":"g"},"other":{"secret":"s"}}'
+    out = json.loads(render.pkce_exempt_builtin(legacy))
+    assert out["gitea"] == {"secret": "g", "pkce_optional": True}
+    assert "pkce_optional" not in out["other"]                       # 사용자가 등록한 클라이언트는 변경하지 않는다
+    # 이미 지정된 값(거짓 포함)은 유지하고, 해당 클라이언트가 없거나 형식이 잘못된 값은 그대로 반환한다
+    explicit = '{"gitea":{"secret":"g","pkce_optional":false}}'
+    assert render.pkce_exempt_builtin(explicit) == explicit
+    assert render.pkce_exempt_builtin('{"other":{"secret":"s"}}') == '{"other":{"secret":"s"}}'
+    assert render.pkce_exempt_builtin("not json") == "not json"

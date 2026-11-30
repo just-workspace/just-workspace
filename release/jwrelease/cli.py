@@ -1,7 +1,7 @@
 """릴리스 도구 명령줄 — `python -m jwrelease <명령>` (또는 `release/tools/jwrelease.py`).
 
-명령: images, make-manifest, sign, publish, promote, verify, refresh, bundle(plan·index·pack·verify)
-어떤 명령도 git 커밋·푸시를 수행하지 않는다. 레지스트리에 접근하는 명령은 `promote --run` 과
+명령: images, make-manifest, sign, publish, promote, retag, verify, refresh, bundle(plan·index·pack·verify)
+어떤 명령도 git 커밋·푸시를 수행하지 않는다. 레지스트리에 접근하는 명령은 `promote --run`·`retag`(태그 부여)과
 `bundle plan --run`, `make-manifest --resolve-digests`·`--resolve-sizes`(조회만)뿐이다.
 """
 
@@ -290,13 +290,27 @@ def cmd_promote(args) -> int:
         print("주의: 오프라인 묶음은 싣지 않았다 — Stable manifest 로 다시 묶어 첨부한 뒤 새 버전으로 내거나 수동 배포한다.")
     cmds = builder.retag_commands(stable, stable.version)
     if args.run:
-        print("\n이미지에 Stable 태그를 붙인다(다시 빌드하지 않는다):")
-        _run_cmds(cmds)
+        # 출력하는 명령(`jwrelease retag`)과 같은 처리를 이 프로세스에서 수행한다 — 같은 다이제스트의 manifest 를 그대로 올린다
+        print("\n이미지에 Stable 태그를 붙인다(다시 빌드하지 않으며 다이제스트는 그대로다):")
+        from .registry import retag
+
+        for name in sorted(stable.images):
+            ref = stable.images[name]
+            print(f"+ {ref.split('@', 1)[0]}:{stable.version} → {retag(ref, stable.version)}", flush=True)
     else:
-        print("\n이미지에 Stable 태그 붙이기(다시 빌드하지 않는다) — 아래를 실행하거나 --run:")
+        print("\n이미지에 Stable 태그 붙이기(다시 빌드하지 않으며 다이제스트는 그대로다) — 아래를 실행하거나 --run:")
         _print_cmds(cmds)
     print()
     _after_repo_change(repo, result, settings, f"{stable.version} (stable, {beta.version} 승격)")
+    return 0
+
+
+def cmd_retag(args) -> int:
+    from .registry import retag
+
+    for ref in args.images:
+        digest = retag(ref, args.tag)
+        print(f"{compose.ImageRef.parse(ref).repository}:{args.tag} → {digest}")
     return 0
 
 
@@ -463,6 +477,11 @@ def build_parser() -> argparse.ArgumentParser:
     signing(sp)
     common_time(sp)
     sp.set_defaults(func=cmd_promote)
+
+    sp = sub.add_parser("retag", help="다이제스트로 고정된 이미지에 태그를 붙인다(manifest 를 그대로 올린다 — 다이제스트 불변)")
+    sp.add_argument("images", nargs="+", metavar="저장소@다이제스트")
+    sp.add_argument("--tag", required=True)
+    sp.set_defaults(func=cmd_retag)
 
     sp = sub.add_parser("verify", help="채널 디렉터리 또는 주소를 공개 키로 전부 검증")
     g = sp.add_mutually_exclusive_group()

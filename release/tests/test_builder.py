@@ -276,6 +276,5 @@ def test_retag_commands_point_at_same_digest(make_manifest):
     by_source = {c[-1]: c for c in cmds}
     for name, ref in beta.images.items():
         cmd = by_source[ref]                                  # 원본은 Beta 시점의 다이제스트와 동일
-        repo = ref.split("@")[0]
-        assert cmd == ["docker", "buildx", "imagetools", "create", "--tag", f"{repo}:1.2.0", ref]
-    assert not any("build" == c[1] and "imagetools" != c[2] for c in cmds)
+        assert cmd == ["python", "-m", "jwrelease", "retag", "--tag", "1.2.0", ref]
+    assert not any("docker" in c or "imagetools" in c or "build" in c for c in cmds)   # 재빌드·재포장 없음

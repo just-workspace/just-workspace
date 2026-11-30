@@ -155,7 +155,9 @@ python -m jwrelease verify --repo . --pubkey cosign.pub
      --changelog-file ../CHANGELOG.md --changelog-section
    ```
    `--changelog-file` 을 지정하지 않으면 Beta 의 변경 내용을 그대로 사용한다. `--changelog-section` 의 값을 생략하면 승격 후의 Stable 버전(`1.1.0`)의 절을 싣는다.
-   이미지를 재빌드하지 않는다. 버전 문자열만 상이한 manifest(`1.1.0`, `promoted_from` 기록)를 생성하여 `stable.json` 과 `beta.json` 에 추가하고, 동일 다이제스트에 Stable 태그를 부여하는 `docker buildx imagetools create` 명령을 **출력**한다(`--run` 을 지정하면 실행). 이후 검증·커밋·푸시를 수행한다.
+   이미지를 재빌드하지 않는다. 버전 문자열만 상이한 manifest(`1.1.0`, `promoted_from` 기록)를 생성하여 `stable.json` 과 `beta.json` 에 추가하고, 동일 다이제스트에 Stable 태그를 부여하는 `python -m jwrelease retag --tag 1.1.0 <저장소@다이제스트>` 명령을 이미지마다 **출력**한다(`--run` 을 지정하면 같은 처리를 즉시 수행한다). 이후 검증·커밋·푸시를 수행한다.
+   `retag` 은 레지스트리 API 로 고정 다이제스트의 manifest 를 바이트 그대로 받아(`GET /v2/<저장소>/manifests/<다이제스트>`) 같은 형식으로 `PUT /v2/<저장소>/manifests/<태그>` 한다. 받은 바이트의 sha256 이 다이제스트와 다르거나 레지스트리가 다른 다이제스트로 저장하면 중단한다. `docker buildx imagetools create` 는 새 색인으로 재포장하여 다이제스트가 달라지므로 사용하지 않는다.
+   쓰기 권한의 자격 증명은 환경변수 `JWRELEASE_REGISTRY_USER`·`JWRELEASE_REGISTRY_PASSWORD`(토큰 가능), 지정하지 않으면 docker 설정(`docker login` 결과 — `credHelpers`·`auths`·`credsStore`)에서 읽는다.
    승격한 버전의 git 태그(`v1.1.0`)를 푸시하더라도 CI 는 빌드를 수행하지 않는다(빌드 트리거는 Beta 태그와 수동 실행에 한정된다).
 
 Beta 를 거치지 않고 Stable 을 직접 게시하려면 6번에서 `--channel stable` 을 사용한다(해당 릴리스는 beta 채널에도 포함된다).
@@ -182,6 +184,7 @@ Beta 를 거치지 않고 Stable 을 직접 게시하려면 6번에서 `--channe
 | `sign` | 파일에 서명(`.sig`) |
 | `publish` | 채널 리포 작업 디렉터리에 릴리스를 추가하고 채널 파일 갱신·서명 |
 | `promote` | Beta 릴리스를 Stable 로 승격 |
+| `retag` | 다이제스트로 고정된 이미지에 태그를 부여(manifest 를 그대로 올리며 다이제스트는 변경되지 않는다) |
 | `verify` | 채널 디렉터리(`--repo`) 또는 주소(`--url`)의 채널·manifest 를 공개 키로 전부 검증 |
 | `refresh` | 릴리스 없이 채널 파일의 만료만 갱신(순번 +1) |
 | `bundle plan / index / pack / verify` | 오프라인 번들 |

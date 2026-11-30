@@ -131,6 +131,7 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 | `MCP_PUBLIC_URL` | (비움 = `APP_URL`) | MCP 리소스 서버의 공개 주소(전용 하위 도메인을 사용하는 경우) — [CONNECTOR.md](CONNECTOR.md) | 고정(비움) |
 | `MCP_INTERNAL_TOOLS_ENABLED` / `MCP_API_KEY` | `false` / (비움) | 사용자 없이 동작하는 내부 도구용 고정 키 방식. 두 값이 모두 설정되어야 활성화된다 | 수동 |
 | `MCP_RESPONSE_MAX_CHARS` | `40000` | MCP 도구 응답 1건의 상한(글자 수) | 수동 |
+| `JW_WIF_WORKLOADS` / `JW_WIF_TOKEN_DIR` | (비움) / `/run/wif-tokens` | 다른 워크로드용 Anthropic ID 페더레이션 토큰 파일을 기록할 워크로드 이름(쉼표 구분)과 디렉터리. 비우면 기록하지 않는다 — [ai.md](ai.md) 4절 | 수동 |
 | `DAV_ALLOW_ACCOUNT_PASSWORD` | `false` | CalDAV·CardDAV 에 계정 비밀번호도 허용한다(기본은 앱 비밀번호만 허용). 2단계 인증 사용자는 이 경우에도 제외된다 | 수동 |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | (비움) | 웹 푸시 키. 비우면 backend 가 생성해 DB 에 저장한다 | 수동 |
 

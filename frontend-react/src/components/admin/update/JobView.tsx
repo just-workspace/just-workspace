@@ -28,6 +28,16 @@ import { UiErrorTile } from '~/components/ui/ErrorTile'
 import { UiSkeleton } from '~/components/ui/Skeleton'
 import { UiTrans } from '~/components/ui/Trans'
 
+/**
+ * 작업 응답의 형태 확인 — 상태 문자열과 비어 있지 않은 단계 목록이 있어야 화면에 반영한다.
+ * 서버 교체 중 중간 단계(프록시·재기동 직후)의 응답이 작업이 아닌 값이면 조회 실패로 처리하여, 단계가 없는 빈 카드를 렌더링하지 않는다.
+ */
+export function isJobShape(j: unknown): j is UpdateJob {
+  const x = j as Partial<UpdateJob> | null
+  return !!x && typeof x === 'object' && typeof x.id === 'string' && typeof x.status === 'string'
+    && Array.isArray(x.steps) && x.steps.length > 0 && Array.isArray(x.choices)
+}
+
 /** 롤백·복원 작업의 문구 세트: 자동 롤백 / 관리자가 선택한 복원 / 시험판 이전 상태로 */
 function flavor(job: UpdateJob): 'auto' | 'manual' | 'beta' {
   if (job.kind === 'rollback') return 'auto'
@@ -51,6 +61,7 @@ export function JobView({ jobId, onFinished }: { jobId: string; onFinished?: () 
     const my = gen.current
     try {
       const j = await updateApi.job(jobId)
+      if (!isJobShape(j)) throw new Error('invalid_job_response')
       // 그사이 제어(다시·취소…) 응답이 도착했으면 해당 응답이 더 최신이다 — 먼저 출발한 조회의 응답은 폐기한다
       if (!alive.current || my !== gen.current) return
       seen.current = true
@@ -89,7 +100,7 @@ export function JobView({ jobId, onFinished }: { jobId: string; onFinished?: () 
     }
     return error
       ? <UiCallout tone="info" icon="loader" spin role="status" data-testid="update-reconnecting">{t('admin.update.job.reconnecting')}</UiCallout>
-      : <UiCard><UiSkeleton preset="list" rows={6} /></UiCard>
+      : <UiSkeleton framed preset="list" rows={6} />
   }
 
   const isUpdate = job.kind === 'update'
@@ -118,10 +129,11 @@ export function JobView({ jobId, onFinished }: { jobId: string; onFinished?: () 
     try {
       const next = await updateApi.jobAction(job!.id, action)
       if (!alive.current) return
-      if (action === 'rollback' && next.rollback_job) { navigate(`${UPDATE_BASE}/rollback/${next.rollback_job}`); return }
+      if (action === 'rollback' && next?.rollback_job) { navigate(`${UPDATE_BASE}/rollback/${next.rollback_job}`); return }
       gen.current += 1
-      setJob(next)
       finished.current = false
+      if (isJobShape(next)) setJob(next)
+      else void read()
     } catch (e: any) {
       addToast('error', errorCode(e) === 'action_not_allowed' ? t('admin.update.job.notAllowed') : e?.data?.detail || t('admin.update.job.actionFailed'))
       void read()

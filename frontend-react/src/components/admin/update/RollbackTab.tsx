@@ -53,7 +53,7 @@ export function RollbackTab({ status }: { status: UpdateStatus | null }) {
       {!points.data ? (
         points.error
           ? <UiErrorTile placement="card" title={t('admin.update.restore.loadError')} onRetry={() => { void points.reload() }} />
-          : <UiCard><UiSkeleton preset="list" rows={3} /></UiCard>
+          : <UiSkeleton framed preset="list" rows={3} />
       ) : (
         <UiCard className="overflow-hidden">
           <UiTable

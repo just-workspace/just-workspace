@@ -185,6 +185,29 @@ describe('적용 진행', () => {
     expect(screen.queryByTestId('update-reconnecting')).toBeNull()
   })
 
+  it('작업이 아닌 응답(단계 없음)은 반영하지 않는다 — 단계 목록이 빈 카드를 그리지 않고 "다시 연결 중"으로 견딘다', async () => {
+    on('GET', '/jobs/job1', seq(fx.jobs.pulling(), {}, { ...fx.jobs.done(), steps: [] }, fx.jobs.done()))
+    await renderUpdate('/admin/update/apply/job1')
+    expect(await title()).toBe('1.1.0 버전으로 업데이트하는 중입니다')
+    expect(await screen.findByTestId('update-reconnecting')).toBeTruthy()
+    expect(screen.getAllByTestId(/^step-/).length).toBe(6)                 // 마지막으로 확인된 단계 유지
+    await waitFor(async () => expect(await title()).toBe('업데이트가 완료되었습니다'))
+    expect(screen.getAllByTestId(/^step-/).length).toBe(6)
+  })
+
+  it('처음 읽기 전의 자리 표시는 카드 틀까지 함께 지연 표시한다(내용 없이 틀만 보이지 않는다)', async () => {
+    on('GET', '/jobs/job1', () => new Promise(() => {}))
+    const view = await renderUpdate('/admin/update/apply/job1')
+    const busy = await waitFor(() => {
+      const el = view.container.querySelector('[aria-busy="true"]')
+      if (!el) throw new Error('no skeleton')
+      return el as HTMLElement
+    })
+    expect(busy.className).toContain('skeleton-delay')
+    expect(busy.className).toContain('border')                              // 틀은 자리 표시 자신이 그린다
+    expect(busy.parentElement?.className ?? '').not.toContain('bg-card')    // 바깥 카드 틀 없음
+  })
+
   it('화면을 처음 열 때 서버가 내려가 있어도 계속 읽는다', async () => {
     const down = () => { throw fx.errors.down() }
     on('GET', '/jobs/job1', seq(down, down, fx.jobs.pulling()))

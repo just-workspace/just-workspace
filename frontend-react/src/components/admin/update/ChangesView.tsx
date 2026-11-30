@@ -25,7 +25,7 @@ export function ChangesView({ version }: { version: string }) {
   if (!data) {
     return error
       ? <UiErrorTile placement="card" title={t('admin.update.changes.loadError')} onRetry={() => { void reload() }} />
-      : <UiCard><UiSkeleton preset="list" rows={4} /></UiCard>
+      : <UiSkeleton framed preset="list" rows={4} />
   }
   const at = formatTime(data.applied_at)
   const down = duration(data.downtime_seconds)

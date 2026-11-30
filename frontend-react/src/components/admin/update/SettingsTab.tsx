@@ -50,7 +50,7 @@ export function SettingsTab({ status, onSaved }: { status: UpdateStatus | null; 
   if (!saved || !form) {
     return settings.error
       ? <UiErrorTile placement="card" title={t('admin.update.settings.loadError')} onRetry={() => { void settings.reload() }} />
-      : <UiCard><UiSkeleton preset="list" rows={5} /></UiCard>
+      : <UiSkeleton framed preset="list" rows={5} />
   }
 
   const set = (patch: Partial<Form>) => setForm(f => (f ? { ...f, ...patch } : f))

@@ -87,7 +87,7 @@ export function AdminStorageStatus({ className }: { className?: string }) {
   }
 
   if (error && !st) return <UiErrorTile placement="card" title={t('admin.storageStatus.loadError')} onRetry={() => { void load(false) }} className={className} />
-  if (!st) return <UiCard className={className}><UiSkeleton preset="list" rows={4} /></UiCard>
+  if (!st) return <UiSkeleton framed className={className} preset="list" rows={4} />
 
   const nfs = st.kind === 'nfs'
   const conn = down

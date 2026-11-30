@@ -27,7 +27,7 @@ export function AppsTab() {
   if (!data) {
     return error
       ? <UiErrorTile placement="card" title={t('admin.update.apps.loadError')} onRetry={() => { void reload() }} />
-      : <UiCard><UiSkeleton preset="list" rows={3} /></UiCard>
+      : <UiSkeleton framed preset="list" rows={3} />
   }
 
   const appName = (r: AppFile) => (KNOWN.includes(r.kind) ? t(`admin.update.apps.kind.${r.kind}.app`) : r.kind)

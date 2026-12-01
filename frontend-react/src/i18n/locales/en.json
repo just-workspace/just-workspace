@@ -6836,7 +6836,12 @@
       "personalEmpty": "Personal model",
       "personalSetup": "Add a key in Settings › AI",
       "tools": "Tools for this conversation",
-      "noTools": "No tools available"
+      "noTools": "No tools available",
+      "useDefault": "Default model",
+      "useDefaultDesc": "Follows your default model in Settings › AI",
+      "defaultTag": "Default",
+      "changed": "This chat now uses {name}",
+      "changeFailed": "Couldn't change the model: {msg}"
     },
     "prompt": {
       "label": "Instructions (for this conversation)",
@@ -7038,7 +7043,31 @@
       "loadFailed": "Couldn't load AI settings: {msg}",
       "saveFailed": "Couldn't save: {msg}",
       "noModels": "Couldn't fetch the model list — enter it manually",
-      "probeFailed": "Couldn't load models: {msg}"
+      "probeFailed": "Couldn't load models: {msg}",
+      "authMode": "Authentication",
+      "authApiKey": "API key",
+      "authWif": "Identity federation (OIDC)",
+      "wifHelp": "Instead of a static key, a token signed by the workspace OIDC issuer is exchanged for a short-lived Anthropic token. Create the issuer and rule in the Anthropic Console with the values below, then enter the IDs.",
+      "wifIssuer": "Issuer URL",
+      "wifMatch": "Rule match (sub · aud · type)",
+      "wifOrg": "Organization ID",
+      "wifRule": "Federation rule ID (fdrl_…)",
+      "wifWorkspace": "Workspace ID (wrkspc_…, only if the rule spans several workspaces)",
+      "wifAccount": "Service account ID (svac_…, optional)",
+      "wifTest": "Test token exchange",
+      "wifOk": "Token exchange succeeded",
+      "wifFail": "Token exchange failed: {msg}",
+      "wifSaveFirst": "Save first, then test",
+      "effort": "Reasoning effort",
+      "effortHint": "Higher is more accurate but slower and costlier.",
+      "effortDefault": "Model default",
+      "effortLow": "Low — quick answers, simple tasks",
+      "effortMedium": "Medium",
+      "effortHigh": "High — complex analysis",
+      "effortXhigh": "Extra high — coding, long tasks",
+      "effortMax": "Max — accuracy first",
+      "refusalFallback": "Switch to another model on refusal",
+      "refusalFallbackHint": "When Anthropic's safety policy declines a request, another Claude model continues it. Only on supported models (Opus 5/5.5, Sonnet 5.5, Fable 5.1/5.2)."
     },
     "steps": {
       "secUnit": "s",
@@ -9015,7 +9044,9 @@
       "slow": "Slow {s}s",
       "unreachable": "Unreachable",
       "notFound": "Model missing",
-      "unconfigured": "Needs setup"
+      "unconfigured": "Needs setup",
+      "disabled": "Off",
+      "localOnly": "Stopped (local only)"
     },
     "toolsTitle": "Allowed tools",
     "toolsDesc": "Tools users can turn on in chats",
@@ -9036,7 +9067,41 @@
     "advancedModal": "Workspace advanced model",
     "advancedHelp": "Pick another model from the same provider ({kind}). A model tuned for long documents and accuracy is recommended.",
     "advancedClear": "Clear",
-    "rowMenu": "{name} menu"
+    "rowMenu": "{name} menu",
+    "change": "Change",
+    "baseModal": "Workspace default model",
+    "baseHelp": "Used when users don't pick a model themselves. Choose from the models exposed by your connections.",
+    "advancedHelp2": "The \"Workspace advanced\" choice in users' default model. A model tuned for long documents and accuracy is recommended.",
+    "advancedNoneShort": "Not set",
+    "conn": {
+      "title": "Provider connections",
+      "desc": "Register several providers and choose which models each one shows to users",
+      "add": "Add connection",
+      "newTitle": "Add connection",
+      "editTitle": "Connection settings",
+      "empty": "No connections yet. Add one and choose the models to expose.",
+      "enabled": "Use {name}",
+      "test": "Test connection",
+      "deleteConfirm": "Delete connection \"{name}\"? Chats that picked its models will answer with the default model.",
+      "deleted": "Connection deleted",
+      "modelCount": "{n} models",
+      "name": "Name",
+      "keySaved": "Saved key {hint} · enter only to change it",
+      "models": "Models shown to users",
+      "modelsHelp": "Load the list from the provider and tick models, or type a model ID. An empty display name shows the model ID.",
+      "addModel": "Add model ID",
+      "addModelBtn": "Add",
+      "labelPlaceholder": "Display name (optional)",
+      "labelFor": "Display name for {id}",
+      "removeModel": "Remove {id}",
+      "noModels": "A connection without exposed models can't be picked"
+    },
+    "features": {
+      "title": "Models per feature",
+      "desc": "Choose a model for each AI feature. Unset features use the workspace default model",
+      "invalid": "The chosen model is unavailable, so the default model is used",
+      "useDefault": "Use default model"
+    }
   },
   "office": {
     "open": {

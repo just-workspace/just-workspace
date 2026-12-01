@@ -105,6 +105,34 @@ export interface AiStatus {
   vision?: boolean
   /** 첨부 한 개 최대 바이트(30MB) */
   attachment_max_bytes?: number
+  /** 대화별 모델 피커 — 관리자가 등록한 연결별 노출 모델(로컬 전용이면 외부 모델은 제외) */
+  model_groups?: AiModelGroup[]
+  /** 개인 API 키 선택지(관리자가 허용한 경우에만) */
+  personal_model?: { ref: string; configured: boolean; blocked: boolean; model: string; kind: string; external: boolean } | null
+  /** 대화에서 별도로 선택하지 않을 때 답변할 모델 참조(내 기본 → 관리 › AI 기능별 모델 "AI 채팅" → 워크스페이스 기본) */
+  default_ref?: string
+  /** conversation_id 로 조회한 경우 해당 대화에 저장된 모델 참조("" = 기본 모델) */
+  selected_ref?: string
+  /** 지금 답변할 모델의 참조("personal" = 개인 키) */
+  effective_ref?: string
+}
+
+export interface AiModelOption {
+  ref: string
+  id: string
+  label: string
+  external: boolean
+  vision: boolean
+  is_default?: boolean
+  is_advanced?: boolean
+}
+
+export interface AiModelGroup {
+  connection_id: string
+  name: string
+  kind: string
+  external: boolean
+  models: AiModelOption[]
 }
 
 export interface AiConv {
@@ -119,6 +147,8 @@ export interface AiConv {
   temporary?: boolean
   /** 연결된 프로젝트 */
   project_id?: string | null
+  /** 이 대화에서 선택한 모델("<연결 id>:<모델 id>" | "personal" | "" = 기본 모델) */
+  model_ref?: string
 }
 
 /** 도구 호출 칩: ok 가 undefined 면 진행 중 */

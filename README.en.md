@@ -100,7 +100,8 @@ All operational tasks are performed from the administration screen. Details are 
 | Architecture reviewers | [docs/architecture.md](docs/architecture.md) | Components and structure |
 | | [docs/installer.md](docs/installer.md) | Installer structure, API and scope of verification |
 | | [docs/update-api.md](docs/update-api.md) · [docs/releases.md](docs/releases.md) | Internal update API · releases, channels and image builds |
-| Feature notes | [docs/CONNECTOR.md](docs/CONNECTOR.md) | MCP connector |
+| Feature notes | [docs/ai.md](docs/ai.md) | AI provider connections, per-feature models, identity federation |
+| | [docs/CONNECTOR.md](docs/CONNECTOR.md) | MCP connector |
 | | [docs/chat-permissions.md](docs/chat-permissions.md) | Chat roles and permissions |
 | | [docs/rbi.md](docs/rbi.md) | Isolated browser |
 | | [docs/scim.md](docs/scim.md) | SCIM outbound provisioning |

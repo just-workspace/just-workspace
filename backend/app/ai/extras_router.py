@@ -81,7 +81,7 @@ async def model_choices(user: User = Depends(get_current_user), db: AsyncSession
     gcfg = await ai_config.get_ai_config(db)
     current_cfg, is_personal = await ai_config.resolve_provider_for_user(db, user)
     # 동일 세션이므로 순차 실행(동시 실행 금지)
-    ws = await ai_config.resolve_provider(db)
+    ws = await ai_config.resolve_provider(db, feature="chat")  # 대화 기본 — 기능별 모델 "AI 채팅" 우선
     adv = await ai_config.resolve_provider(db, advanced=True)
     personal = await ai_config.resolve_user_provider(db, user.id) if gcfg["governance"]["allow_user_keys"] else None
     has_adv = bool(gcfg.get("advanced_model"))

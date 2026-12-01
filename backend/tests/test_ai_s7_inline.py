@@ -37,6 +37,10 @@ async def _set(db, **kv):
         else:
             db.add(SystemSetting(key=key, value=v))
     await db.commit()
+    if any(k.startswith("ai__provider__") for k in kv):
+        # 기존 단일 설정 키를 직접 변경했다 — 연결 레지스트리("기존 설정" 연결)에 반영(기존 PUT /api/ai/config 와 동일한 경로)
+        from app.ai import config as _cfg
+        await _cfg.set_ai_config(db)
 
 
 @pytest.fixture()

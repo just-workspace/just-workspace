@@ -80,7 +80,7 @@ async def availability(db, user: User) -> dict:
     if not await _module_ok(db, user, "ai"):
         out["reason"] = "module_off"
         return out
-    cfg, _personal = await ai_config.resolve_provider_for_user(db, user)
+    cfg, _personal = await ai_config.resolve_provider_for_user(db, user, feature="inline")
     if cfg is None:
         out["reason"] = "not_configured"
         return out

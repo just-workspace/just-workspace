@@ -230,7 +230,7 @@ async def _continue_setup(env, monkeypatch, status="interrupted"):
     db.add(m)
     await db.commit()
 
-    async def resolve(db_, user):
+    async def resolve(db_, user, **_kw):
         return CFG, False
     monkeypatch.setattr(ai_config, "resolve_provider_for_user", resolve)
     return m

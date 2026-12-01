@@ -6836,7 +6836,12 @@
       "personalEmpty": "개인 모델",
       "personalSetup": "설정 › AI 에서 키를 등록하십시오",
       "tools": "이 대화에서 사용할 도구",
-      "noTools": "사용할 수 있는 도구가 없습니다"
+      "noTools": "사용할 수 있는 도구가 없습니다",
+      "useDefault": "기본 모델",
+      "useDefaultDesc": "설정 › AI 의 기본 모델을 따릅니다",
+      "defaultTag": "기본",
+      "changed": "이 대화의 모델을 {name}(으)로 변경했습니다",
+      "changeFailed": "모델을 변경하지 못했습니다: {msg}"
     },
     "prompt": {
       "label": "지침 (이 대화의 AI 지침)",
@@ -7038,7 +7043,31 @@
       "loadFailed": "AI 설정 로드 실패: {msg}",
       "saveFailed": "저장 실패: {msg}",
       "noModels": "모델 목록을 가져오지 못했습니다 — 직접 입력하십시오",
-      "probeFailed": "모델 조회 실패: {msg}"
+      "probeFailed": "모델 조회 실패: {msg}",
+      "authMode": "인증 방식",
+      "authApiKey": "API 키",
+      "authWif": "ID 페더레이션(OIDC)",
+      "wifHelp": "정적 키 대신 워크스페이스 OIDC 발급자가 서명한 토큰을 Anthropic 단기 토큰으로 교환합니다. Anthropic 콘솔에서 아래 값으로 발급자와 규칙을 생성한 뒤 ID 를 입력하십시오.",
+      "wifIssuer": "발급자 URL",
+      "wifMatch": "규칙 조건(sub·aud·type)",
+      "wifOrg": "조직 ID",
+      "wifRule": "페더레이션 규칙 ID (fdrl_…)",
+      "wifWorkspace": "워크스페이스 ID (wrkspc_…, 규칙이 여러 워크스페이스에 걸친 경우에만)",
+      "wifAccount": "서비스 계정 ID (svac_…, 선택)",
+      "wifTest": "토큰 교환 시험",
+      "wifOk": "토큰 교환 성공",
+      "wifFail": "토큰 교환 실패: {msg}",
+      "wifSaveFirst": "먼저 저장한 뒤 시험하십시오",
+      "effort": "추론 강도",
+      "effortHint": "높을수록 답변이 정확해지지만 느려지고 비용이 증가합니다.",
+      "effortDefault": "모델 기본값",
+      "effortLow": "낮음 — 빠른 답변·간단한 작업",
+      "effortMedium": "중간",
+      "effortHigh": "높음 — 복잡한 분석",
+      "effortXhigh": "매우 높음 — 코딩·긴 작업",
+      "effortMax": "최대 — 정확도 우선",
+      "refusalFallback": "거절 시 다른 모델로 자동 전환",
+      "refusalFallbackHint": "Anthropic 안전 정책이 요청을 거절하면 동일한 요청을 다른 Claude 모델이 이어서 처리합니다. 지원 모델(Opus 5·5.5, Sonnet 5.5, Fable 5.1·5.2)에서만 동작합니다."
     },
     "steps": {
       "secUnit": "초",
@@ -9015,7 +9044,9 @@
       "slow": "느림 {s}s",
       "unreachable": "연결 안 됨",
       "notFound": "모델 없음",
-      "unconfigured": "설정 필요"
+      "unconfigured": "설정 필요",
+      "disabled": "비활성",
+      "localOnly": "로컬 전용으로 중지"
     },
     "toolsTitle": "도구 허용",
     "toolsDesc": "대화에서 활성화할 수 있는 도구",
@@ -9036,7 +9067,41 @@
     "advancedModal": "워크스페이스 고급 모델",
     "advancedHelp": "기본과 같은 제공자({kind})의 다른 모델을 선택합니다. 긴 문서·정확도 우선 모델을 권장합니다.",
     "advancedClear": "지정 해제",
-    "rowMenu": "{name} 메뉴"
+    "rowMenu": "{name} 메뉴",
+    "change": "변경",
+    "baseModal": "워크스페이스 기본 모델",
+    "baseHelp": "사용자가 별도로 선택하지 않을 때 사용하는 모델입니다. 등록한 연결의 노출 모델 중에서 선택합니다.",
+    "advancedHelp2": "사용자 기본 모델의 \"워크스페이스 고급\" 선택지입니다. 긴 문서·정확도 우선 모델을 권장합니다.",
+    "advancedNoneShort": "지정 안 함",
+    "conn": {
+      "title": "제공자 연결",
+      "desc": "복수의 제공자를 등록하고, 사용자에게 표시할 모델을 연결마다 선택합니다",
+      "add": "연결 추가",
+      "newTitle": "연결 추가",
+      "editTitle": "연결 설정",
+      "empty": "등록한 연결이 없습니다. 연결을 추가하고 노출할 모델을 선택하십시오.",
+      "enabled": "{name} 사용",
+      "test": "연결 시험",
+      "deleteConfirm": "연결 \"{name}\"을(를) 삭제하시겠습니까? 이 연결의 모델을 선택한 대화는 기본 모델로 답변합니다.",
+      "deleted": "연결을 삭제했습니다",
+      "modelCount": "모델 {n}개",
+      "name": "이름",
+      "keySaved": "저장된 키 {hint} · 변경할 때만 입력",
+      "models": "사용자에게 표시할 모델",
+      "modelsHelp": "제공자에서 목록을 조회하여 선택하거나 모델 ID 를 직접 입력합니다. 표시 이름을 비우면 모델 ID 를 그대로 표시합니다.",
+      "addModel": "모델 ID 직접 추가",
+      "addModelBtn": "추가",
+      "labelPlaceholder": "표시 이름(선택)",
+      "labelFor": "{id} 표시 이름",
+      "removeModel": "{id} 제외",
+      "noModels": "노출 모델이 없으면 이 연결은 선택할 수 없습니다"
+    },
+    "features": {
+      "title": "기능별 모델",
+      "desc": "AI 를 사용하는 기능마다 모델을 지정합니다. 지정하지 않으면 워크스페이스 기본 모델을 사용합니다",
+      "invalid": "지정한 모델을 현재 사용할 수 없어 기본 모델로 대체합니다",
+      "useDefault": "기본 모델 사용"
+    }
   },
   "office": {
     "open": {

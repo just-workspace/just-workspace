@@ -9,13 +9,13 @@
 단계는 **반복 실행해도 결과가 동일해야 한다.** 신규 설치는 현재 모델로 테이블을 생성한 뒤(기준선) 모든 단계를
 순서대로 거치므로, 단계가 추가하려는 컬럼이 이미 존재할 수 있다. 아래 헬퍼는 전부 이 조건을 충족한다.
 
-    async def _0003_user_title(conn):
+    async def _0004_user_title(conn):
         await add_column(conn, "users", "title")            # 모델에 선언된 컬럼을 그대로 더한다
         await run_sql(conn, "CREATE INDEX IF NOT EXISTS ix_users_title ON users(title)")
 
     STEPS = (
         ...,
-        Step(3, "users.title 추가", _0003_user_title),
+        Step(4, "users.title 추가", _0004_user_title),
     )
 
 - 단계 하나는 한 트랜잭션이다(PostgreSQL 은 DDL 도 롤백한다). 실패하면 해당 단계는 전부 롤백되고
@@ -28,6 +28,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 
@@ -114,7 +115,60 @@ async def _0003_scim_push(conn: AsyncConnection) -> None:
     await create_tables(conn, "scim_targets", "scim_user_maps", "scim_group_maps")
 
 
+async def _0004_ai_connections(conn: AsyncConnection) -> None:
+    """AI 다중 제공자 — 연결 레지스트리(ai_connections)·대화별 모델(ai_conversations.model_ref).
+
+    기존 단일 제공자 설정(system_settings 의 ai.provider.* · ai.wif.*)을 연결 하나로 이전하고 그 모델을 워크스페이스
+    기본·고급 모델로 지정한다. 암호화된 API 키는 복호화하지 않고 그대로 복사하며, 기존 키는 삭제하지 않는다
+    (이전 버전으로 롤백하면 기존 설정 그대로 동작한다). 값 변환은 app.ai.connections.legacy_values 가 수행한다.
+    이미 연결이 있거나 이전 완료 표시가 있으면 데이터는 변경하지 않는다.
+    """
+    import uuid
+    from datetime import datetime, timezone
+
+    from app.ai import connections as ai_conn
+
+    await create_tables(conn, "ai_connections")
+    await add_column(conn, "ai_conversations", "model_ref")
+
+    rows = (await conn.execute(text(
+        "SELECT key, value FROM system_settings WHERE key LIKE 'ai.provider.%' OR key LIKE 'ai.wif.%' "
+        "OR key LIKE 'ai.connections.%' OR key LIKE 'ai.models.%'"
+    ))).all()
+    settings = {k: (v or "") for k, v in rows}
+    now = datetime.now(timezone.utc)
+
+    async def put(key: str, value: str) -> None:
+        if key in settings:
+            await conn.execute(text("UPDATE system_settings SET value = :v, updated_at = :t WHERE key = :k"),
+                               {"k": key, "v": value, "t": now})
+        else:
+            await conn.execute(text("INSERT INTO system_settings (key, value, updated_at) VALUES (:k, :v, :t)"),
+                               {"k": key, "v": value, "t": now})
+        settings[key] = value
+
+    if settings.get(ai_conn.MIGRATED_KEY) == "1":
+        return
+    has_conn = (await conn.execute(text("SELECT COUNT(*) FROM ai_connections"))).scalar() or 0
+    v = ai_conn.legacy_values(settings)
+    if v is not None and not has_conn:
+        cid = str(uuid.uuid4())
+        models = json.dumps([{"id": i, "label": ""} for i in v["model_ids"]], ensure_ascii=False)
+        await conn.execute(text(
+            "INSERT INTO ai_connections (id, name, kind, base_url, auth_mode, api_key_enc, wif, enabled, models, "
+            "options, sort, created_at, updated_at) VALUES (:id, :name, :kind, :base_url, :auth_mode, :api_key_enc, "
+            ":wif, :enabled, :models, :options, 0, :t, :t)"
+        ), {"id": cid, "name": ai_conn.KIND_LABELS.get(v["kind"], v["kind"]), "kind": v["kind"],
+            "base_url": v["base_url"], "auth_mode": v["auth_mode"], "api_key_enc": v["api_key_enc"], "wif": v["wif"],
+            "enabled": True, "models": models, "options": v["options"], "t": now})
+        await put(ai_conn.LEGACY_ID_KEY, cid)
+        await put(ai_conn.DEFAULT_KEY, ai_conn.make_ref(cid, v["model"]) if v["model"] else "")
+        await put(ai_conn.ADVANCED_KEY, ai_conn.make_ref(cid, v["advanced"]) if v["advanced"] else "")
+    await put(ai_conn.MIGRATED_KEY, "1")
+
+
 STEPS: tuple[Step, ...] = (
     Step(2, "개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 DB 로", _0002_state_out_of_redis),
     Step(3, "SCIM 내보내기 대상·대응표", _0003_scim_push),
+    Step(4, "AI 연결 레지스트리·대화별 모델, 기존 단일 제공자 설정을 연결로 이전", _0004_ai_connections),
 )

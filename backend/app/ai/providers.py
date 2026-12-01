@@ -1,4 +1,6 @@
-"""AI 제공자 추상화 — 로컬(Ollama) + 상용(OpenAI/Anthropic) + OpenAI 호환 generic.
+"""AI 제공자 추상화 — 로컬(Ollama) + 상용(OpenAI/Anthropic/Gemini) + OpenAI 호환 generic.
+
+Gemini 는 Google 의 OpenAI 호환 엔드포인트(``/v1beta/openai``)를 통해 OpenAI 와 동일한 경로로 처리한다.
 
 공통 메시지 포맷: [{"role": "system|user|assistant|tool", "content": str}]
 공통 툴 포맷: OpenAI function-calling 스키마(있으면). 제공자별로 변환.
@@ -15,9 +17,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from dataclasses import dataclass, field
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 # 제공자별 기본 base URL
 DEFAULT_BASE = {
@@ -39,6 +44,8 @@ class ProviderConfig:
     base_url: str = ""              # 미지정 시 DEFAULT_BASE[kind] 사용
     max_tokens: int = 0             # 0 = 모델 기준 자동 산정(app.ai.context.output_tokens)
     extra: dict = field(default_factory=dict)
+    # 관리자 등록 연결의 모델 참조("<연결 id>:<모델 id>"). 개인 키·직접 구성한 설정은 빈 값. 비교 대상에서 제외한다.
+    ref: str = field(default="", compare=False)
 
     @property
     def base(self) -> str:
@@ -71,6 +78,8 @@ def supports_vision(cfg: "ProviderConfig | None") -> bool:
         return name.startswith(_OPENAI_VISION)
     if kind in ("ollama", "compatible"):
         return any(h in name for h in _VISION_HINTS)
+    if kind == "gemini":
+        return name.startswith("gemini") or name.startswith("models/gemini")
     return False
 
 
@@ -91,14 +100,21 @@ def _with_images(kind: str, messages: list[dict]) -> list[dict]:
                      for i in imgs]
             parts.append({"type": "text", "text": text or "(이미지)"})
             out.append({"role": m["role"], "content": parts})
-        else:  # openai · compatible
+        else:  # openai · compatible · gemini
             parts = [{"type": "text", "text": text or "(이미지)"}]
             parts += [{"type": "image_url", "image_url": {"url": f"data:{i['mime']};base64,{i['data']}"}} for i in imgs]
             out.append({"role": m["role"], "content": parts})
     return out
 
 
-# ─── OpenAI / 호환 ───
+# ─── OpenAI / 호환 / Gemini ───
+def _openai_url(cfg: ProviderConfig, path: str) -> str:
+    """OpenAI 형식 API 주소 — Gemini 는 OpenAI 호환 경로(/v1beta/openai/…), 그 외는 /v1/…"""
+    if cfg.kind == "gemini":
+        return f"{cfg.base}/v1beta/openai/{path}"
+    return f"{cfg.base}/v1/{path}"
+
+
 def _openai_headers(cfg: ProviderConfig) -> dict:
     h = {"Content-Type": "application/json"}
     if cfg.api_key:
@@ -110,7 +126,7 @@ async def _openai_stream(cfg: ProviderConfig, messages, tools):
     payload = {"model": cfg.model, "messages": messages, "stream": True}
     if tools:
         payload["tools"] = tools
-    url = f"{cfg.base}/v1/chat/completions"
+    url = _openai_url(cfg, "chat/completions")
     # OpenAI 스트리밍은 tool_call 의 arguments 를 여러 delta 로 분할하여 전송한다.
     # name 은 통상 첫 delta 에만 포함되고, arguments 는 후속 delta 에 분할되어 수신된다.
     # → index 별로 누적한 뒤 스트림 종료 후 일괄 방출한다.
@@ -203,6 +219,13 @@ async def _ollama_stream(cfg: ProviderConfig, messages, tools):
 
 
 # ─── Anthropic ───
+def anthropic_auth(key: str) -> dict:
+    """Anthropic 인증 헤더 — ID 페더레이션 단기 토큰(sk-ant-oat…)은 Bearer, 정적 키는 x-api-key."""
+    if key.startswith("sk-ant-oat"):
+        return {"Authorization": f"Bearer {key}"}
+    return {"x-api-key": key}
+
+
 def _openai_tools_to_anthropic(tools) -> list[dict]:
     """OpenAI function 스키마 → Anthropic tools 스키마."""
     out = []
@@ -233,6 +256,20 @@ def _cache_last_message(conv: list[dict]) -> None:
         c[-1] = {**c[-1], "cache_control": {"type": "ephemeral"}}
 
 
+# 서버측 폴백(거절 시 모델 전환) — Anthropic 이 안전 분류기로 요청을 거절하면 동일 호출 내에서
+# 거절 범주에 맞는 다른 모델로 재처리한다("default" 모드: 모델 목록을 본 서비스가 관리하지 않는다).
+# 지원 모델에만 적용한다(그 외 모델에 전송하면 400).
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+_FALLBACK_MODELS = ("claude-fable-5-2", "claude-fable-5-1", "claude-mythos-5-2", "claude-mythos-5-1",
+                    "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5")
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+
+
+def _supports_fallback(model: str) -> bool:
+    m = (model or "").lower()
+    return any(m == x or m.startswith(x + "-") for x in _FALLBACK_MODELS)
+
+
 async def _anthropic_stream(cfg: ProviderConfig, messages, system, tools=None):
     # system은 별도 파라미터, messages는 user/assistant만(content=str)
     sys_parts = [m["content"] for m in messages if m.get("role") == "system" and m.get("content")]
@@ -253,11 +290,20 @@ async def _anthropic_stream(cfg: ProviderConfig, messages, system, tools=None):
             payload["tools"][-1]["cache_control"] = {"type": "ephemeral"}
     if cache:
         _cache_last_message(conv)
+    extra = cfg.extra or {}
+    # 추론 강도(output_config.effort) — 비우면 모델 기본값
+    effort = (extra.get("effort") or "").strip()
+    if effort in EFFORT_LEVELS:
+        payload["output_config"] = {"effort": effort}
     headers = {
         "Content-Type": "application/json",
-        "x-api-key": cfg.api_key,
+        **anthropic_auth(cfg.api_key),
         "anthropic-version": "2023-06-01",
     }
+    # 거절 시 모델 전환 — 기본 활성화. Anthropic 직결(기본 주소)인 경우에만 적용한다(프록시·호환 서버는 해당 필드를 처리하지 못한다).
+    if extra.get("refusal_fallback", True) and _supports_fallback(cfg.model) and not cfg.base_url:
+        headers["anthropic-beta"] = FALLBACK_BETA
+        payload["fallbacks"] = "default"
     url = f"{cfg.base}/v1/messages"
     cur_tool = None  # 진행 중 tool_use 블록: {"name", "args"(partial json 누적)}
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
@@ -278,6 +324,17 @@ async def _anthropic_stream(cfg: ProviderConfig, messages, system, tools=None):
                     cb = obj.get("content_block", {})
                     if cb.get("type") == "tool_use":
                         cur_tool = {"name": cb.get("name", ""), "args": ""}
+                    elif cb.get("type") == "fallback":
+                        # 앞 모델이 거절하여 다른 모델이 이어받았다(서버측 폴백)
+                        frm = (cb.get("from") or {}).get("model")
+                        to = (cb.get("to") or {}).get("model")
+                        logger.info("[ai] 거절로 모델 전환: %s → %s", frm, to)
+                        yield {"type": "model_switch", "from": frm, "to": to}
+                elif typ == "message_delta":
+                    if (obj.get("delta") or {}).get("stop_reason") == "refusal":
+                        cat = ((obj.get("delta") or {}).get("stop_details") or {}).get("category")
+                        yield {"type": "error", "code": "refusal",
+                               "message": "요청이 Anthropic 안전 정책으로 거절되었습니다" + (f"({cat})" if cat else "")}
                 elif typ == "content_block_delta":
                     d = obj.get("delta", {})
                     dt = d.get("type")
@@ -298,7 +355,7 @@ async def chat_stream(cfg: ProviderConfig, messages: list[dict], system: str | N
                       tools: list[dict] | None = None):
     """제공자별 스트리밍 채팅. 이벤트 dict를 async yield."""
     messages = _with_images(cfg.kind, messages)
-    if cfg.kind in ("openai", "compatible"):
+    if cfg.kind in ("openai", "compatible", "gemini"):
         msgs = list(messages)
         if system:
             msgs = [{"role": "system", "content": system}] + msgs
@@ -336,14 +393,18 @@ async def list_models(cfg: ProviderConfig) -> list[str]:
                 r = await client.get(f"{cfg.base}/api/tags")
                 return [m["name"] for m in r.json().get("models", [])]
             if cfg.kind in ("openai", "compatible"):
-                r = await client.get(f"{cfg.base}/v1/models", headers=_openai_headers(cfg))
+                r = await client.get(_openai_url(cfg, "models"), headers=_openai_headers(cfg))
                 return [m["id"] for m in r.json().get("data", [])]
+            if cfg.kind == "gemini":
+                r = await client.get(_openai_url(cfg, "models"), headers=_openai_headers(cfg))
+                # 호환 엔드포인트는 "models/gemini-…" 형식으로 반환한다 — 채팅 요청에는 접두 없이 사용한다
+                return [str(m["id"]).removeprefix("models/") for m in r.json().get("data", [])]
             if cfg.kind == "anthropic":
                 r = await client.get(
                     f"{cfg.base}/v1/models",
-                    headers={"x-api-key": cfg.api_key, "anthropic-version": "2023-06-01"},
+                    headers={**anthropic_auth(cfg.api_key), "anthropic-version": "2023-06-01"},
                 )
                 return [m["id"] for m in r.json().get("data", [])]
     except Exception:
         return []
-    return []  # gemini: 고정 목록은 상위에서 제공
+    return []

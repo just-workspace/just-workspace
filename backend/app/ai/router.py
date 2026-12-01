@@ -21,6 +21,8 @@ from app.ai import artifacts as ai_artifacts
 from app.ai import attachments as ai_att
 from app.ai import branches
 from app.ai import config as ai_config
+from app.ai import connections as ai_conn
+from app.ai import features as ai_features
 from app.ai import context as ai_ctx
 from app.ai import interact as ai_interact
 from app.ai import memory as ai_memory
@@ -106,7 +108,7 @@ async def _finish_message(conv_id, user_id, msg_id, *, content, status, meta, mo
 
 
 async def _chat_event_stream(conv_id, user, cfg, external, system, tools, use_tools, base_msgs, cont=None,
-                             parent_id=None, memory_tool=False, msg_id=None, run_ctl=None):
+                             parent_id=None, memory_tool=False, msg_id=None, run_ctl=None, model_notice=None):
     """provider 스트리밍 + MCP 거버넌스 관문 도구 루프. chat/regenerate/continue 공용.
 
     진행 단계(step)·출처(citation)·답변 메타(meta: message_id·model·ai_generated)를 송신하고,
@@ -287,6 +289,9 @@ async def _chat_event_stream(conv_id, user, cfg, external, system, tools, use_to
                     yield _sse("token", {"text": ev["text"]})
                 elif et == "tool_call":
                     pending.append(ev)
+                elif et == "model_switch":
+                    # 거절로 다른 모델이 이어서 답변했다(서버측 폴백) — 화면에 알린다
+                    yield _sse("model_switch", {"from": ev.get("from"), "to": ev.get("to")})
                 elif et == "error":
                     st["error"] = ev.get("message") or "error"
                     return
@@ -431,7 +436,9 @@ async def _chat_event_stream(conv_id, user, cfg, external, system, tools, use_to
         yield _sse("meta", {"message_id": msg_id, "model": model_name, "ai_generated": True,
                             "mode": "continue" if cont else "new",
                             # 답변이 연결된 사용자 메시지(화면이 방금 송신한 질문에 id 를 부여하여 수정·버전 버튼을 활성화한다)
-                            "parent_id": parent_id})
+                            "parent_id": parent_id,
+                            # 대화에서 선택한 모델을 사용할 수 없어 기본 모델로 대체한 경우의 안내(화면이 알림으로 표시한다)
+                            **({"model_notice": model_notice} if model_notice else {})})
         if cont:
             yield _sse("partial", {"text": st["prefix"]})
             c_msgs = list(base_msgs) + [{"role": "assistant", "content": st["prefix"]},
@@ -485,7 +492,7 @@ def _sse_response(gen):
 
 
 async def _start_chat(conv_id, user, cfg, external, system, tools, use_tools, base_msgs, cont=None,
-                      parent_id=None, memory_tool=False):
+                      parent_id=None, memory_tool=False, model_notice=None):
     """답변 생성을 분리된 작업으로 기동하고, 응답은 해당 Redis Stream 의 구독자로 반환한다(app.ai.runs).
 
     연결이 종료되어도(페이지 이동·탭 닫기) 작업은 완료 시까지 실행된다. Redis 사용 불가 시 이전과 같이 연결에 종속된 스트림으로 동작한다.
@@ -495,7 +502,8 @@ async def _start_chat(conv_id, user, cfg, external, system, tools, use_tools, ba
     msg_id = cont["id"] if cont else str(uuid.uuid4())
     ctl: dict = {}
     gen = _chat_event_stream(conv_id, user, cfg, external, system, tools, use_tools, base_msgs, cont=cont,
-                             parent_id=parent_id, memory_tool=memory_tool, msg_id=msg_id, run_ctl=ctl)
+                             parent_id=parent_id, memory_tool=memory_tool, msg_id=msg_id, run_ctl=ctl,
+                             **({"model_notice": model_notice} if model_notice else {}))
     if not await ai_runs.start(msg_id, conv_id=conv_id, user_id=user.id, gen=gen, ctl=ctl):
         return _sse_response(gen)
     return _sse_response(ai_runs.subscribe(msg_id, "0", fallback=lambda: _db_final(msg_id)))
@@ -526,6 +534,37 @@ class AIConfigUpdate(BaseModel):
     api_key: str | None = None       # 빈 문자열이면 키 제거
     max_tokens: int | None = None
     advanced_model: str | None = None  # "워크스페이스 고급" 모델(같은 제공자). 빈 문자열이면 해제
+    auth_mode: str | None = None       # api_key | wif(Anthropic ID 페더레이션)
+    wif: dict[str, str] | None = None  # {org, rule, workspace, account} — 비밀 아님
+    effort: str | None = None          # Anthropic 추론 강도(빈 값 = 모델 기본)
+    refusal_fallback: bool | None = None  # 거절 시 다른 모델로 자동 전환(서버측 폴백)
+    features: dict[str, str] | None = None  # 기능별 모델 {기능 키: 모델 참조 | ""(기본 모델 사용)}
+
+
+class ConnectionBody(BaseModel):
+    """관리자 등록 연결. 누락 값(None)은 유지한다. api_key: None = 유지, "" = 삭제."""
+    name: str | None = None
+    kind: str | None = None            # anthropic | openai | gemini | ollama | compatible
+    base_url: str | None = None
+    api_key: str | None = None
+    auth_mode: str | None = None       # api_key | wif(Anthropic 전용)
+    wif: dict[str, str] | None = None  # {org, rule, workspace, account} — 비밀 아님
+    enabled: bool | None = None
+    models: list[dict] | None = None   # [{id, label?, vision?}] — 사용자에게 표시할 모델
+    options: dict | None = None        # {max_tokens, effort, refusal_fallback}
+
+
+class ModelDefaultsBody(BaseModel):
+    default_ref: str | None = None     # "<연결 id>:<모델 id>" — 비울 수 없다
+    advanced_ref: str | None = None    # "" = 고급 모델 해제
+    features: dict[str, str] | None = None
+
+
+class ConnectionProbe(BaseModel):
+    """저장 전 입력값으로 모델 목록 조회 — 비운 값은 저장된 연결의 값을 사용한다."""
+    kind: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
 
 
 class GovernanceUpdate(BaseModel):
@@ -567,6 +606,7 @@ class ConversationCreate(BaseModel):
     tools_enabled: bool | None = None  # None 이면 사용자 도구 기본값(설정 › AI) 적용
     temporary: bool = False            # 임시 대화(기록·메모리·프로젝트 지식 미사용)
     project_id: str | None = None      # 프로젝트에 연결(소유자·공유 구성원)
+    model_ref: str | None = None       # 해당 대화의 모델("<연결 id>:<모델 id>" | "personal"). 없으면 기본 모델
 
 
 class MyAISettingsUpdate(BaseModel):
@@ -587,22 +627,66 @@ class ConversationPatch(BaseModel):
     system_prompt: str | None = None
     tools_enabled: bool | None = None
     project_id: str | None = None      # 프로젝트로 이동("" = 제외)
+    model_ref: str | None = None       # 해당 대화의 모델 변경("" = 기본 모델로)
 
 
 class ChatRequest(BaseModel):
     content: str
     tools_enabled: bool | None = None  # None이면 대화 설정값 사용
     attachment_ids: list[str] = []     # POST /api/ai/attachments 로 업로드한 첨부
+    # 해당 대화의 모델("<연결 id>:<모델 id>" | "personal" | "" = 기본 모델로). 지정하면 대화에 저장하고 이번 답변부터 사용한다
+    model_ref: str | None = None
 
 
 # ─── 상태(모듈 게이트 없음) — 프론트 진입점: 위저드 vs 채팅 분기 결정 ───
+async def _model_choices(db, user, gov: dict, eff, is_personal: bool, conv) -> dict:
+    """모델 피커 선택지 — 등록 연결의 노출 모델(연결별 묶음)·개인 키·현재 선택.
+
+    selected_ref: 대화에 저장된 모델(없으면 ""). effective_ref: 지금 답변할 모델(개인 키면 "personal").
+    default_ref: 대화에서 별도로 선택하지 않을 때 해당 사용자에게 답변할 모델(내 기본 개인 키·고급 → 기능별 모델 "AI 채팅"
+    → 워크스페이스 기본). 개인 키면 "personal".
+    """
+    groups = await ai_conn.catalog(db)
+    personal = None
+    if gov["allow_user_keys"]:
+        pc = await ai_config.get_user_provider_config(db, user.id)
+        blocked = bool(pc["configured"] and pc["external"] and await ai_config.local_only(db))
+        personal = {"ref": ai_conn.PERSONAL_REF, "configured": bool(pc["configured"]), "blocked": blocked,
+                    "model": pc["model"] or "", "kind": pc["kind"] or "", "external": bool(pc["external"])}
+    # 대화에서 별도로 선택하지 않을 때 해당 사용자에게 답변할 모델 — 설정 › AI 의 내 기본(개인 키·고급)이 관리자 기본보다 우선
+    chat_default = await ai_config.chat_default_ref(db)
+    try:
+        ucfg, upersonal = await ai_config.resolve_provider_for_user(db, user)
+    except HTTPException:
+        ucfg, upersonal = None, False
+    if upersonal:
+        chat_default = ai_conn.PERSONAL_REF
+    elif ucfg is not None and getattr(ucfg, "ref", ""):
+        chat_default = ucfg.ref
+    return {
+        "model_groups": groups,
+        "personal_model": personal,
+        "default_ref": chat_default,
+        "selected_ref": (getattr(conv, "model_ref", None) or "") if conv is not None else "",
+        "effective_ref": ai_conn.PERSONAL_REF if is_personal else (getattr(eff, "ref", "") if eff is not None else ""),
+    }
+
+
 @router.get("/status")
-async def ai_status(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def ai_status(conversation_id: str | None = None, user: User = Depends(get_current_user),
+                    db: AsyncSession = Depends(get_db)):
     gcfg = await ai_config.get_ai_config(db)
     gov = gcfg["governance"]
     is_admin = bool(getattr(user, "is_admin", False))
-    # 유효 제공자(개인키 우선)로 표시값 결정
-    eff, is_personal = await ai_config.resolve_provider_for_user(db, user)
+    conv = None
+    if conversation_id:
+        c = await db.get(AIConversation, conversation_id)
+        conv = c if c is not None and c.user_id == user.id else None
+    # 유효 제공자(대화 선택 → 개인키 → 기능 "chat" → 기본)로 표시값 결정
+    if conv is not None:
+        eff, is_personal, _notice = await ai_config.resolve_for_conversation(db, user, conv)
+    else:
+        eff, is_personal = await ai_config.resolve_provider_for_user(db, user)
     kind = eff.kind if eff else gcfg["kind"]
     model = eff.model if eff else gcfg["model"]
     base_url = (eff.base_url if eff else gcfg["base_url"]) or ""
@@ -631,27 +715,214 @@ async def ai_status(user: User = Depends(get_current_user), db: AsyncSession = D
         "workspace_advanced_model": gcfg.get("advanced_model") or "",
         # 도구 피커·"도구 N": 해당 사용자의 AI 가 사용 가능한 도구 이름
         "tools": ai_config.tools_for_user(gov, external),
+        # 대화별 모델 피커 — 연결별 묶음·개인 키·현재 선택(conversation_id 를 지정하면 해당 대화 기준)
+        **(await _model_choices(db, user, gov, eff, is_personal, conv)),
     }
 
 
 # ─── 관리자: 제공자/거버넌스 (모듈 게이트 없음 — 활성화 전 구성 허용) ───
+LOCAL_ONLY_PROBE_MSG = "로컬 모델만 쓰기가 활성화되어 있어 외부 제공자에 연결하지 않습니다"
+
+
+async def _features_view(db) -> list[dict]:
+    refs = await ai_features.get_feature_refs(db)
+    out = []
+    for f in ai_features.visible_features():
+        ref = refs.get(f["key"], "")
+        t = await ai_conn.ref_target(db, ref) if ref else None
+        # 지정했으나 현재 사용할 수 없는 모델(삭제·비활성) — 화면이 "기본 모델로 대체"를 표시한다
+        out.append({**f, "ref": ref, "valid": bool(ref) and t is not None})
+    return out
+
+
+async def _admin_config(db) -> dict:
+    return {**await ai_config.get_ai_config(db), "features": await _features_view(db)}
+
+
 @router.get("/config")
 async def get_config(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     _require_admin(user)
-    return await ai_config.get_ai_config(db)
+    return await _admin_config(db)
 
 
 @router.put("/config")
 async def put_config(body: AIConfigUpdate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """기존 단일 제공자 설정 + 기능별 모델. 제공자 필드는 "기존 설정" 연결로 동기화된다(신규 화면은 /connections)."""
     _require_admin(user)
+    legacy = body.model_dump(exclude={"features"}, exclude_none=True)
     try:
-        await ai_config.set_ai_config(
-            db, kind=body.kind, model=body.model, base_url=body.base_url,
-            api_key=body.api_key, max_tokens=body.max_tokens, advanced_model=body.advanced_model,
-        )
+        if legacy:
+            await ai_config.set_ai_config(
+                db, kind=body.kind, model=body.model, base_url=body.base_url,
+                api_key=body.api_key, max_tokens=body.max_tokens, advanced_model=body.advanced_model,
+                auth_mode=body.auth_mode, wif=body.wif, effort=body.effort,
+                refusal_fallback=body.refusal_fallback,
+            )
+        if body.features is not None:
+            await ai_features.set_feature_refs(db, body.features)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return await ai_config.get_ai_config(db)
+    return await _admin_config(db)
+
+
+# ─── 관리자: 제공자 연결(복수) · 기본/고급/기능별 모델 ───
+async def _connections_payload(db) -> dict:
+    await ai_conn.ensure_migrated(db)
+    dref = await ai_conn.default_ref(db)
+    aref = await ai_conn.default_ref(db, advanced=True)
+    conns = await ai_conn.list_connections(db)
+    return {
+        "connections": [ai_conn.admin_view(c, dref=dref, aref=aref) for c in conns],
+        "default_ref": dref if await ai_conn.ref_target(db, dref) is not None else "",
+        "advanced_ref": aref if await ai_conn.ref_target(db, aref) is not None else "",
+        "features": await _features_view(db),
+        "local_only": await ai_config.local_only(db),
+        "kinds": [{"kind": k, "label": ai_conn.KIND_LABELS.get(k, k)} for k in SUPPORTED],
+    }
+
+
+async def _admin_connection(db, cid: str):
+    c = await ai_conn.get_connection(db, cid)
+    if c is None:
+        raise HTTPException(status_code=404, detail="연결을 찾을 수 없습니다")
+    return c
+
+
+def _body_dict(body: ConnectionBody) -> dict:
+    return body.model_dump(exclude_none=True)
+
+
+@router.get("/connections")
+async def list_connections_admin(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    _require_admin(user)
+    return await _connections_payload(db)
+
+
+@router.post("/connections", status_code=201)
+async def create_connection_admin(body: ConnectionBody, user: User = Depends(get_current_user),
+                                  db: AsyncSession = Depends(get_db)):
+    _require_admin(user)
+    await ai_conn.ensure_migrated(db)
+    try:
+        c = await ai_conn.create_connection(db, _body_dict(body))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {**await _connections_payload(db), "id": c.id}
+
+
+@router.put("/connections/{cid}")
+async def update_connection_admin(cid: str, body: ConnectionBody, user: User = Depends(get_current_user),
+                                  db: AsyncSession = Depends(get_db)):
+    _require_admin(user)
+    c = await _admin_connection(db, cid)
+    try:
+        await ai_conn.update_connection(db, c, _body_dict(body))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return await _connections_payload(db)
+
+
+@router.delete("/connections/{cid}")
+async def delete_connection_admin(cid: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    _require_admin(user)
+    c = await _admin_connection(db, cid)
+    try:
+        await ai_conn.delete_connection(db, c)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return await _connections_payload(db)
+
+
+@router.put("/model-defaults")
+async def put_model_defaults(body: ModelDefaultsBody, user: User = Depends(get_current_user),
+                             db: AsyncSession = Depends(get_db)):
+    """워크스페이스 기본·고급 모델과 기능별 모델 지정."""
+    _require_admin(user)
+    try:
+        if body.default_ref is not None or body.advanced_ref is not None:
+            await ai_conn.set_default_models(db, default=body.default_ref, advanced=body.advanced_ref)
+        if body.features is not None:
+            await ai_features.set_feature_refs(db, body.features)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return await _connections_payload(db)
+
+
+async def _probe_cfg(db, c, body: ConnectionProbe | None) -> ProviderConfig:
+    """연결(저장값) + 입력값(있으면)으로 모델 목록 조회용 설정. 종류·주소가 변경되면 저장된 키는 사용하지 않는다."""
+    kind = (body.kind if body and body.kind else c.kind)
+    base = body.base_url if body and body.base_url is not None else (c.base_url or "")
+    if kind not in SUPPORTED:
+        raise HTTPException(status_code=400, detail=f"unsupported provider: {kind}")
+    if body and body.api_key:
+        key = body.api_key
+    elif kind == c.kind and base == (c.base_url or ""):
+        key = await ai_conn.connection_secret(db, c)
+    else:
+        key = ""
+    return ProviderConfig(kind=kind, model="", base_url=base, api_key=key)
+
+
+@router.post("/connections/{cid}/models")
+async def connection_models(cid: str, body: ConnectionProbe | None = None, user: User = Depends(get_current_user),
+                            db: AsyncSession = Depends(get_db)):
+    """연결의 제공자에서 모델 목록을 조회한다(관리자가 노출할 모델을 선택하는 데 사용). 키를 재입력하지 않아도 된다."""
+    _require_admin(user)
+    c = await _admin_connection(db, cid)
+    cfg = await _probe_cfg(db, c, body)
+    if ai_config._is_external(cfg.kind, cfg.base_url) and await ai_config.local_only(db):
+        raise HTTPException(status_code=400, detail=LOCAL_ONLY_PROBE_MSG)
+    return {"models": await list_models(cfg)}
+
+
+@router.post("/connections/{cid}/test")
+async def connection_test(cid: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """연결 상태 — 저장된 설정으로 모델 목록을 조회하여 소요 시간을 측정하고, 노출 모델이 목록에 있는지 확인한다.
+
+    status: ok | not_found(응답은 수신했으나 노출 모델 일부가 목록에 없음) | unreachable | local_only | disabled
+    """
+    import time as _time
+
+    _require_admin(user)
+    c = await _admin_connection(db, cid)
+    exposed = [m["id"] for m in ai_conn.conn_models(c)]
+    if not c.enabled:
+        return {"ok": False, "status": "disabled", "ms": None, "missing": []}
+    if ai_conn.is_external(c) and await ai_config.local_only(db):
+        return {"ok": False, "status": "local_only", "ms": None, "missing": []}
+    cfg = await ai_conn.build_config(db, c, exposed[0] if exposed else "")
+    t0 = _time.monotonic()
+    models = await list_models(cfg)
+    ms = int((_time.monotonic() - t0) * 1000)
+    if not models:
+        return {"ok": False, "status": "unreachable", "ms": ms, "missing": exposed}
+
+    def _found(m: str) -> bool:
+        return m in models or any(x.split(":")[0] == m.split(":")[0] for x in models)
+    missing = [m for m in exposed if not _found(m)]
+    return {"ok": not missing, "status": "not_found" if missing else "ok", "ms": ms, "missing": missing}
+
+
+@router.post("/connections/{cid}/wif-test")
+async def connection_wif_test(cid: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """연결의 ID 페더레이션 토큰 교환을 즉시 1회 시도한다(캐시 무시). 실패 원인 문구를 그대로 반환한다.
+
+    Anthropic 은 거절 사유를 응답에 포함하지 않으므로(항상 Authentication failed) 상세 사유는 콘솔의
+    인증 이력(Workload identity federation › History)에서 확인한다.
+    """
+    from app.ai import wif
+
+    _require_admin(user)
+    c = await _admin_connection(db, cid)
+    if not ai_conn.uses_wif(c):
+        return {"ok": False, "error": "이 연결은 ID 페더레이션을 사용하지 않습니다"}
+    if await ai_config.local_only(db):
+        return {"ok": False, "error": LOCAL_ONLY_PROBE_MSG}
+    try:
+        await wif.access_token(db, {"mode": "wif", **ai_conn.conn_wif(c)}, force=True)
+    except wif.WifError as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True}
 
 
 @router.put("/governance")
@@ -669,16 +940,20 @@ async def put_governance(body: GovernanceUpdate, user: User = Depends(get_curren
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return await ai_config.get_ai_config(db)
+    return await _admin_config(db)
 
 
 @router.post("/probe-models")
-async def probe_models(body: ProbeModelsRequest, user: User = Depends(get_current_user)):
+async def probe_models(body: ProbeModelsRequest, user: User = Depends(get_current_user),
+                       db: AsyncSession = Depends(get_db)):
     """저장 전 제공자 설정으로 모델 목록 조회(관리자 드롭다운용)."""
     _require_admin(user)
     if body.kind not in SUPPORTED:
         raise HTTPException(status_code=400, detail=f"unsupported provider: {body.kind}")
-    cfg = ProviderConfig(kind=body.kind, model="", base_url=body.base_url, api_key=body.api_key)
+    key = body.api_key
+    if not key and body.kind == "anthropic":
+        key = await ai_config.provider_secret(db, "anthropic")   # ID 페더레이션이면 단기 토큰
+    cfg = ProviderConfig(kind=body.kind, model="", base_url=body.base_url, api_key=key)
     return {"models": await list_models(cfg)}
 
 
@@ -799,7 +1074,8 @@ async def test_my_provider(body: MyProviderTest, user: User = Depends(get_curren
 @require_module("ai")
 async def get_my_settings(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     prefs = await ai_config.get_user_ai_prefs(db, user.id)
-    gcfg = await ai_config.get_ai_config(db)
+    # "워크스페이스 기본"은 대화가 실제로 사용하는 모델 — 기능별 모델 "AI 채팅"이 지정되어 있으면 해당 모델
+    gcfg = await ai_config.get_ai_config(db, feature="chat")
     allow_keys = gcfg["governance"]["allow_user_keys"]
     personal = (await ai_config.get_user_provider_config(db, user.id)) if allow_keys else None
     personal_ready = bool(personal and personal["configured"])
@@ -989,6 +1265,7 @@ def _conv_dict(c: AIConversation) -> dict:
         "id": c.id, "title": c.title, "system_prompt": c.system_prompt,
         "tools_enabled": c.tools_enabled,
         "temporary": bool(c.temporary), "project_id": c.project_id,
+        "model_ref": getattr(c, "model_ref", None) or "",
         "created_at": c.created_at.isoformat() if c.created_at else None,
         "updated_at": c.updated_at.isoformat() if c.updated_at else None,
     }
@@ -1045,10 +1322,13 @@ async def create_conversation(body: ConversationCreate, user: User = Depends(get
         raise HTTPException(status_code=400, detail="임시 대화는 프로젝트에 넣을 수 없습니다")
     if body.project_id:
         await ai_projects.get_readable(db, user, body.project_id)  # 소유자·공유 구성원만 허용(없으면 404)
+    if body.model_ref:
+        await _check_model_ref(db, user, body.model_ref)
     c = AIConversation(
         user_id=user.id, title=(body.title or "새 대화")[:200],
         system_prompt=body.system_prompt or "", tools_enabled=bool(tools_enabled),
         temporary=True if body.temporary else None, project_id=body.project_id or None,
+        model_ref=body.model_ref or None,
     )
     db.add(c)
     await db.commit()
@@ -1067,6 +1347,10 @@ async def patch_conversation(conv_id: str, body: ConversationPatch, user: User =
         c.system_prompt = body.system_prompt
     if body.tools_enabled is not None:
         c.tools_enabled = body.tools_enabled
+    if body.model_ref is not None:
+        if body.model_ref:
+            await _check_model_ref(db, user, body.model_ref)
+        c.model_ref = body.model_ref or None
     if body.project_id is not None:
         if body.project_id and c.temporary:
             raise HTTPException(status_code=400, detail="임시 대화는 프로젝트에 넣을 수 없습니다")
@@ -1130,8 +1414,13 @@ async def chat_send(
     if not content and not body.attachment_ids:
         raise HTTPException(status_code=400, detail="메시지가 비어 있습니다")
     await _enforce_daily_limit(db, user)
+    if body.model_ref is not None:
+        # 입력창 모델 피커 — 대화에 저장하고 이번 답변부터 사용한다(새 대화의 첫 질문과 함께 수신된다)
+        if body.model_ref:
+            await _check_model_ref(db, user, body.model_ref)
+        conv.model_ref = body.model_ref or None
 
-    cfg, _personal = await ai_config.resolve_provider_for_user(db, user)
+    cfg, _personal, notice = await ai_config.resolve_for_conversation(db, user, conv)
     if cfg is None:
         raise HTTPException(status_code=400, detail="AI 제공자가 설정되지 않았습니다(관리자에게 문의)")
     external = ai_config._is_external(cfg.kind, cfg.base)
@@ -1156,7 +1445,15 @@ async def chat_send(
     system, tools, use_tools, memory_tool = await _turn_context(db, user, conv, content, want_tools, cfg=cfg)
     await ai_quota.chat_count(user)
     return await _start_chat(conv_id, user, cfg, external, system, tools, use_tools, base_msgs,
-                             parent_id=umsg.id, memory_tool=memory_tool)
+                             parent_id=umsg.id, memory_tool=memory_tool,
+                             **({"model_notice": notice} if notice else {}))
+
+
+async def _check_model_ref(db: AsyncSession, user: User, ref: str) -> None:
+    """대화에 저장할 모델 참조 검사 — 사용할 수 없으면 400(사유 문구)."""
+    why = await ai_config.validate_model_ref(db, user, ref)
+    if why:
+        raise HTTPException(status_code=400, detail=why)
 
 
 async def _refuse_while_generating(path: list) -> None:
@@ -1290,7 +1587,8 @@ async def confirm_tool(body: ToolConfirmBody, user: User = Depends(get_current_u
     conv = await db.get(AIConversation, info["conv_id"]) if info.get("conv_id") else None
     if not conv or conv.user_id != user.id:
         raise HTTPException(status_code=404, detail="대화를 찾을 수 없습니다")
-    cfg, _personal = await ai_config.resolve_provider_for_user(db, user)
+    # 외부 여부는 해당 대화가 사용하는 모델 기준(대화별 모델 선택)
+    cfg, _personal, _notice = await ai_config.resolve_for_conversation(db, user, conv)
     external = ai_config._is_external(cfg.kind, cfg.base) if cfg is not None else False
     res = await ai_config.ai_execute_tool(db, info["name"], info["args"], user,
                                           provider_external=external, confirmed=True,
@@ -1311,7 +1609,7 @@ async def chat_regenerate(
         raise HTTPException(status_code=404, detail="대화를 찾을 수 없습니다")
     # 다시 만들기도 생성 1회로 집계한다 — 이전에는 한도 검사가 없어 한도 소진 후에도 계속 생성할 수 있었다
     await _enforce_daily_limit(db, user)
-    cfg, _personal = await ai_config.resolve_provider_for_user(db, user)
+    cfg, _personal, notice = await ai_config.resolve_for_conversation(db, user, conv)
     if cfg is None:
         raise HTTPException(status_code=400, detail="AI 제공자가 설정되지 않았습니다(관리자에게 문의)")
     external = ai_config._is_external(cfg.kind, cfg.base)
@@ -1341,7 +1639,8 @@ async def chat_regenerate(
                                                                 conv.tools_enabled, cfg=cfg)
     await ai_quota.chat_count(user)
     return await _start_chat(conv_id, user, cfg, external, system, tools, use_tools, base_msgs,
-                             parent_id=keep[-1].id, memory_tool=memory_tool)
+                             parent_id=keep[-1].id, memory_tool=memory_tool,
+                             **({"model_notice": notice} if notice else {}))
 
 
 # ─── 이어서 받기 · 멈춤 표시 · 피드백 ───
@@ -1363,7 +1662,7 @@ async def chat_continue(
         raise HTTPException(status_code=404, detail="대화를 찾을 수 없습니다")
     # 한도 소진 후에는 이어 받기도 차단한다(집계하지는 않는다 — 중단된 답변의 잔여분 수신이므로)
     await _enforce_daily_limit(db, user)
-    cfg, _personal = await ai_config.resolve_provider_for_user(db, user)
+    cfg, _personal, notice = await ai_config.resolve_for_conversation(db, user, conv)
     if cfg is None:
         raise HTTPException(status_code=400, detail="AI 제공자가 설정되지 않았습니다(관리자에게 문의)")
     external = ai_config._is_external(cfg.kind, cfg.base)
@@ -1383,7 +1682,8 @@ async def chat_continue(
     system, tools, use_tools, memory_tool = await _turn_context(
         db, user, conv, (last_user.content if last_user else "") or "", conv.tools_enabled, cfg=cfg)
     return await _start_chat(conv_id, user, cfg, external, system, tools, use_tools, base_msgs,
-                             cont=cont, parent_id=last.parent_id, memory_tool=memory_tool)
+                             cont=cont, parent_id=last.parent_id, memory_tool=memory_tool,
+                             **({"model_notice": notice} if notice else {}))
 
 
 async def _owned_assistant_message(db: AsyncSession, user: User, msg_id: str) -> AIMessage:
@@ -1515,7 +1815,7 @@ async def edit_message(msg_id: str, body: EditRequest, user: User = Depends(get_
     if not content:
         raise HTTPException(status_code=400, detail="메시지가 비어 있습니다")
     await _enforce_daily_limit(db, user)
-    cfg, _personal = await ai_config.resolve_provider_for_user(db, user)
+    cfg, _personal, notice = await ai_config.resolve_for_conversation(db, user, conv)
     if cfg is None:
         raise HTTPException(status_code=400, detail="AI 제공자가 설정되지 않았습니다(관리자에게 문의)")
     external = ai_config._is_external(cfg.kind, cfg.base)
@@ -1550,7 +1850,8 @@ async def edit_message(msg_id: str, body: EditRequest, user: User = Depends(get_
     system, tools, use_tools, memory_tool = await _turn_context(db, user, conv, content, conv.tools_enabled, cfg=cfg)
     await ai_quota.chat_count(user)
     return await _start_chat(conv.id, user, cfg, external, system, tools, use_tools, base_msgs,
-                             parent_id=umsg.id, memory_tool=memory_tool)
+                             parent_id=umsg.id, memory_tool=memory_tool,
+                             **({"model_notice": notice} if notice else {}))
 
 
 @router.get("/messages/{msg_id}/versions")
@@ -1666,7 +1967,11 @@ async def upload_attachment(
         await db.rollback()
         return {"id": None, "name": name, "size": len(data), "status": "failed", "error_code": e.code,
                 "error": e.message}
-    cfg, _p = await ai_config.resolve_provider_for_user(db, user)
+    conv = await db.get(AIConversation, conversation_id) if conversation_id else None
+    if conv is not None:
+        cfg, _p, _n = await ai_config.resolve_for_conversation(db, user, conv)
+    else:
+        cfg, _p = await ai_config.resolve_provider_for_user(db, user)
     return {**ai_att.to_dict(att), "vision": supports_vision(cfg)}
 
 

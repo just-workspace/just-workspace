@@ -37,13 +37,15 @@ DB 의 버전은 `schema_migrations` 의 최대 `version` 값이다.
 2. `backend/app/db/migrations.py` 의 `STEPS` 끝에 다음 번호의 단계를 추가한다.
 
    ```python
-   async def _0003_user_title(conn):
+   async def _0004_user_title(conn):
        await add_column(conn, "users", "title")     # 모델에 선언된 컬럼을 그대로 더한다
        await run_sql(conn, "CREATE INDEX IF NOT EXISTS ix_users_title ON users(title)")
 
    STEPS = (
        Step(2, "…", _0002_state_out_of_redis),      # 이미 있는 단계는 그대로 둔다
-       Step(3, "users.title 추가", _0003_user_title),
+       Step(3, "…", _0003_scim_push),
+       Step(4, "…", _0004_ai_connections),
+       Step(4, "users.title 추가", _0004_user_title),
    )
    ```
 
@@ -63,6 +65,13 @@ DB 의 버전은 `schema_migrations` 의 최대 `version` 값이다.
 테스트(`backend/tests/test_schema_migrate.py`)의 검증 항목: 단계 번호가 1 씩 증가하고 마지막 번호가 `SCHEMA_VERSION` 과 일치하는지, 모델 지문이 기록과 일치하는지(모델을 수정하고 단계를 누락하면 여기서 검출된다), 모든 모델 파일이 `MODEL_MODULES` 에 등록되어 있는지.
 
 플러그인은 자체 테이블을 직접 생성한다(코어의 스키마 버전에 포함되지 않는다).
+
+### 단계 목록
+
+| 버전 | 내용 |
+|---|---|
+| 2 | 개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 Redis 에서 DB 로(아래 "Redis 에서 DB 로 옮긴 값") |
+| 3 | AI 연결 레지스트리(`ai_connections`)·대화별 모델(`ai_conversations.model_ref`). 기존 단일 제공자 설정(`ai.provider.*`)을 연결 하나로 이전한다. 기존 설정 키는 유지하므로 이전 버전으로 롤백해도 기존 설정 그대로 동작한다 — [ai.md](ai.md) 5절 |
 
 ### 명령
 

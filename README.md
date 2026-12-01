@@ -98,7 +98,8 @@ docker logs jw-installer
 | 구조 검토자 | [docs/architecture.md](docs/architecture.md) | 구성 요소와 구조 |
 | | [docs/installer.md](docs/installer.md) | 설치 관리자의 구조·API·검증 범위 |
 | | [docs/update-api.md](docs/update-api.md) · [docs/releases.md](docs/releases.md) | 업데이트 내부 API · 릴리스와 채널, 이미지 빌드 |
-| 기능별 | [docs/CONNECTOR.md](docs/CONNECTOR.md) | MCP 커넥터 |
+| 기능별 | [docs/ai.md](docs/ai.md) | AI 제공자 연결·기능별 모델·ID 페더레이션 |
+| | [docs/CONNECTOR.md](docs/CONNECTOR.md) | MCP 커넥터 |
 | | [docs/chat-permissions.md](docs/chat-permissions.md) | 채팅 역할·권한 |
 | | [docs/rbi.md](docs/rbi.md) | 격리 브라우저 |
 | | [docs/scim.md](docs/scim.md) | SCIM 내보내기 프로비저닝 |

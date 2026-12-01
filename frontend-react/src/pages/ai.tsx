@@ -44,13 +44,14 @@ import { AiComposer, type AiComposerHandle } from '~/components/ai/AiComposer'
 import { AiEmptyChat } from '~/components/ai/AiEmptyChat'
 import { AiMessageItem } from '~/components/ai/AiMessageItem'
 import { AiMobileList } from '~/components/ai/AiMobileList'
-import { AiModelPicker } from '~/components/ai/AiModelPicker'
+import { AiModelPicker, aiModelExternal, aiModelLabel } from '~/components/ai/AiModelPicker'
 import { AiSidebar } from '~/components/ai/AiSidebar'
 import { AiKnowledgeSkipped, AiProjectCard, AiProjectFormModal, AiProjectGone, AiProjectShareModal, type AiProjectFormValue } from '~/components/ai/AiProject'
 import type { AiAttachment, AiConv, AiFeedback, AiMemorySaved, AiModelChoice, AiMsg, AiProject, AiProjectFile, AiQuestion, AiStatus } from '~/utils/aiAssist'
 import { AI_ATTACH_MAX } from '~/utils/aiAssist'
 import { aiUploadAttachment } from '~/utils/aiUpload'
 import { apiRawFetch } from '~/lib/api'
+import { retryOnNoResponse } from '~/utils/netRetry'
 import { aiExportFileName, aiExportMarkdown } from '~/utils/aiAssist'
 import { writeClipboard } from '~/lib/clipboard'
 import type { ApprovalRequest } from '~/utils/approvals'
@@ -77,6 +78,7 @@ const PROVIDERS = [
   { kind: 'local', label: '', desc: '', needsKey: false, needsBase: false },
   { kind: 'openai', label: 'OpenAI', desc: 'GPT 계열 (api.openai.com)', needsKey: true, needsBase: false },
   { kind: 'anthropic', label: 'Anthropic', desc: 'Claude 계열', needsKey: true, needsBase: false },
+  { kind: 'gemini', label: 'Google Gemini', desc: 'Gemini 계열 (generativelanguage.googleapis.com)', needsKey: true, needsBase: false },
   { kind: 'compatible', label: 'OpenAI 호환', desc: 'vLLM·LM Studio·Together 등 /v1 호환 엔드포인트', needsKey: true, needsBase: true },
 ]
 function providerLabel(kind: string) { return PROVIDERS.find(p => p.kind === kind)?.label || kind }
@@ -114,10 +116,16 @@ export default function Page() {
   const [status, setStatus, statusRef] = useLive<AiStatus | null>(null)
   const [loading, setLoading] = useState(true)
 
+  /** 상태 요청 옵션 — 열린 대화가 있으면 해당 대화 기준(대화별 모델 선택) */
+  function statusOpts(id: string | null = activeIdRef.current) {
+    return { credentials: 'include' as const, ...(id ? { query: { conversation_id: id } } : {}) }
+  }
+
   async function loadStatus() {
     setLoading(true)
     try {
-      setStatus(await $fetch<AiStatus>('/api/ai/status', { credentials: 'include' }))
+      // 응답 없는 실패(모바일 브라우저의 백그라운드 중단 등)는 짧은 대기 후 재조회하고, 그래도 실패한 경우에만 알린다
+      setStatus(await retryOnNoResponse(() => $fetch<AiStatus>('/api/ai/status', statusOpts())))
     } catch (e: any) {
       addToast('error', tRef.current('ai.errors.status', { msg: errMsg(e) }))
     } finally {
@@ -127,7 +135,12 @@ export default function Page() {
 
   /** 화면을 로딩 상태로 전환하지 않고 상태만 재조회한다(모델 변경 후) */
   async function refreshStatus() {
-    try { setStatus(await $fetch<AiStatus>('/api/ai/status', { credentials: 'include' })) } catch { /* 기존 상태 유지 */ }
+    // 재조회 중 다른 대화로 이동했으면 해당 응답은 폐기한다(이동한 대화의 조회가 별도로 실행된다)
+    const id = activeIdRef.current
+    try {
+      const st = await retryOnNoResponse(() => $fetch<AiStatus>('/api/ai/status', statusOpts(id)))
+      if (activeIdRef.current === id) setStatus(st)
+    } catch { /* 기존 상태 유지 */ }
   }
 
   // 선택 가능한 모델 중 이미지 입력 지원 모델(설정 › AI 기본 모델과 동일한 선택지)
@@ -138,6 +151,7 @@ export default function Page() {
       setModelChoices(r?.choices || [])
     } catch { setModelChoices([]) }
   }
+  // 이전 서버(model_groups 없음)용 — 대화별 모델이 있으면 아래 visionModel 을 사용한다
   const visionChoice = modelChoices.find(c => c.available && c.vision && !c.current) || null
 
   const view = (() => {
@@ -257,6 +271,8 @@ export default function Page() {
   // 이번 답변에서 길이 제한으로 제외한 앞부분(대화 id 별)
   const [trimmed, setTrimmed] = useState<{ convId: string; dropped: number; window: number } | null>(null)
   const [activeId, setActiveId, activeIdRef] = useLive<string | null>(null)
+  // 새 대화(서버 대화 미생성)에서 선택한 모델 — 첫 질문으로 대화를 생성할 때 함께 전송한다. "" = 기본 모델
+  const [pendingModel, setPendingModel, pendingModelRef] = useLive<string>('')
   const [messages, setMessages, messagesRef] = useLive<Msg[]>([])
   const [input, setInput] = useState('')
   const inputRef = useRef(input)
@@ -385,6 +401,7 @@ export default function Page() {
     setTempMode(!!opts.temporary)
     if (!opts.keepProject || opts.temporary) setProject(null)
     setActiveId(null)
+    setPendingModel('')
     setMessages([])
     focusComposerSoon()
   }
@@ -395,8 +412,12 @@ export default function Page() {
       const projectId = temporary ? null : (projectRef.current?.id ?? null)
       const c = await $fetch<AiConv>('/api/ai/conversations', {
         method: 'POST', credentials: 'include',
-        body: { title: tRef.current('ai.untitled'), temporary, project_id: projectId },
+        body: {
+          title: tRef.current('ai.untitled'), temporary, project_id: projectId,
+          ...(pendingModelRef.current ? { model_ref: pendingModelRef.current } : {}),
+        },
       })
+      setPendingModel('')
       if (c.temporary) setTempConvs(list => [c, ...list])
       else setConversations(list => [c, ...list])
       if (projectId) setProjects(list => list.map(p => (p.id === projectId ? { ...p, conversation_count: p.conversation_count + 1 } : p)))
@@ -444,6 +465,23 @@ export default function Page() {
       setTempConvs(list => list.map(x => (x.id === c.id ? { ...x, tools_enabled: next } : x)))
       if (next && statusRef.current?.needs_consent) addToast('info', t('ai.toast.consentNeeded'))
     } catch (e: any) { addToast('error', t('ai.errors.setting', { msg: errMsg(e) })) }
+  }
+
+  /** 모델 피커에서 선택 — 열린 대화면 해당 대화의 모델을 변경하고, 새 대화면 첫 질문에 사용한다 */
+  async function selectModel(ref: string) {
+    setPickerOpen(false)
+    const id = activeIdRef.current
+    if (!id) { setPendingModel(ref); return }
+    const c = convsRef.current.find(x => x.id === id) || tempConvsRef.current.find(x => x.id === id)
+    if (c && (c.model_ref || '') === ref) return
+    try {
+      const r = await $fetch<AiConv>(`/api/ai/conversations/${id}`, { method: 'PATCH', credentials: 'include', body: { model_ref: ref } })
+      const next = r?.model_ref ?? ref
+      setConversations(list => list.map(x => (x.id === id ? { ...x, model_ref: next } : x)))
+      setTempConvs(list => list.map(x => (x.id === id ? { ...x, model_ref: next } : x)))
+      await refreshStatus()
+      addToast('success', t('ai.picker.changed', { name: statusRef.current?.model || aiModelLabel(statusRef.current, ref) || ref }))
+    } catch (e: any) { addToast('error', t('ai.picker.changeFailed', { msg: errMsg(e) })) }
   }
 
   async function saveSystemPrompt() {
@@ -504,6 +542,23 @@ export default function Page() {
   const pickerEl = useRef<HTMLDivElement | null>(null)
   const pickerTriggers = useRef<HTMLDivElement | null>(null)
   const toolCount = activeConv?.tools_enabled ? labelledGroups(status?.tools ?? []).length : 0
+  // 피커 버튼의 모델 이름 — 새 대화에서 선택한 모델이 있으면 해당 이름, 없으면 서버가 결정한 현재 모델
+  const shownModel = (!activeId && pendingModel ? aiModelLabel(status, pendingModel) : null) || status?.model || ''
+  const shownExternal = (!activeId && pendingModel ? aiModelExternal(status, pendingModel) : null) ?? !!status?.external
+  const pickerRef = activeId ? (activeConv?.model_ref || '') : pendingModel
+  const pendingOpt = !activeId && pendingModel ? (status?.model_groups ?? []).flatMap(g => g.models).find(m => m.ref === pendingModel) : undefined
+  const shownVision = pendingOpt ? pendingOpt.vision : status?.vision !== false
+  // 이미지를 읽는 다른 등록 모델(대화별 모델). 기본 모델 선택(설정 › AI)을 변경해도 이 대화에서 선택한 모델이
+  // 우선하여 바뀌지 않으므로, 이 대화(새 대화면 첫 질문)의 모델을 변경한다
+  const curModelRef = !activeId && pendingModel ? pendingModel : (status?.effective_ref || '')
+  const visionModel = status?.model_groups
+    ? (status.model_groups.flatMap(g => g.models).find(m => m.vision && m.ref !== curModelRef) || null)
+    : null
+  // 빈 대화 안내의 모델 성격(로컬/외부/내 키) — 새 대화에서 선택한 모델이 있으면 해당 모델 기준
+  const emptyStatus = status && !activeId && pendingModel
+    ? { ...status, using_personal: pendingModel === 'personal', external: shownExternal }
+    : status
+  const canSwitchVision = status?.model_groups ? !!visionModel : !!visionChoice
   useEffect(() => {
     function onDocPointer(e: PointerEvent) {
       if (!pickerOpenRef.current || isMobileRef.current) return
@@ -568,6 +623,18 @@ export default function Page() {
   }, [messages])
   // 표시 중인 대화(완료 토스트는 다른 화면에 있을 때만 표시) · [대화로 가기]
   useEffect(() => { setAiView(true, activeId) }, [activeId])
+  // 대화를 이동하면 해당 대화의 모델로 상태를 재조회한다(첫 조회는 loadStatus 가 수행한다)
+  const firstStatus = useRef(true)
+  useEffect(() => {
+    if (firstStatus.current) { firstStatus.current = false; return }
+    void refreshStatus()
+  }, [activeId]) // eslint-disable-line react-hooks/exhaustive-deps
+  // 대화 모델을 사용할 수 없어 기본 모델로 답변했다는 안내(useAiStreams) — 피커 표시를 갱신한다
+  useEffect(() => {
+    const on = () => { void refreshStatus(); void loadConversations(false) }
+    window.addEventListener('ai-model-notice', on)
+    return () => window.removeEventListener('ai-model-notice', on)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => setAiView(false, null), [])
   useEffect(() => aiStreamStore.subscribe((st, prev) => {
     if (st.pendingOpen && st.pendingOpen !== prev.pendingOpen && convsRef.current.length) {
@@ -609,6 +676,14 @@ export default function Page() {
     }
   }
 
+  /** 이번 질문을 받을 모델의 이미지 입력 지원 여부 — 새 대화에서 선택한 모델이 있으면 해당 모델 기준(입력창 표시와 동일한 규칙) */
+  function targetVision(): boolean {
+    const st = statusRef.current
+    const pm = activeIdRef.current ? '' : pendingModelRef.current
+    const opt = pm ? (st?.model_groups ?? []).flatMap(g => g.models).find(m => m.ref === pm) : undefined
+    return opt ? opt.vision : st?.vision !== false
+  }
+
   async function send(preset?: string) {
     // onClick={send} 형태로 사용하면 이벤트가 첫 인자로 전달된다 — 문자열일 때만 프리셋으로 간주한다.
     const raw = typeof preset === 'string' ? preset : inputRef.current
@@ -617,7 +692,7 @@ export default function Page() {
     if (atts.some(a => a.status === 'uploading' || a.status === 'converting')) { addToast('info', tRef.current('ai.attach.waiting')); return }
     const ready = atts.filter(a => a.status === 'ready' && a.id)
     if ((!text && !ready.length) || busyRef.current) return
-    if (ready.some(a => a.kind === 'image') && statusRef.current?.vision === false) { addToast('warning', tRef.current('ai.attach.noVision')); return }
+    if (ready.some(a => a.kind === 'image') && !targetVision()) { addToast('warning', tRef.current('ai.attach.noVision')); return }
     if (!activeIdRef.current) { await newConversation(); if (!activeIdRef.current) return }
     const convId = activeIdRef.current
     setInput('')
@@ -686,8 +761,17 @@ export default function Page() {
     for (const a of attachmentsRef.current.filter(x => x.kind === 'image')) removeAttachment(a)
   }
 
-  /** [이미지 읽는 모델로 변경] — 설정 › AI 기본 모델을 vision 지원 선택지로 변경 */
+  /** [이미지 읽는 모델로 변경] — 이 대화의 모델을 이미지 입력 지원 등록 모델로 변경(이전 서버는 설정 › AI 기본 모델을 vision 지원 선택지로 변경) */
   async function switchToVisionModel() {
+    if (visionModel) {
+      if (!activeIdRef.current) {
+        setPendingModel(visionModel.ref)
+        addToast('success', tRef.current('ai.attach.switched', { model: visionModel.label || visionModel.id }))
+      } else {
+        await selectModel(visionModel.ref)
+      }
+      return
+    }
     const c = visionChoice
     if (!c) return
     try {
@@ -1150,7 +1234,7 @@ export default function Page() {
                       <>
                         <h1 className="truncate text-base font-semibold text-foreground">{activeConv?.title || (!activeId && project ? project.name : t('ai.untitled'))}</h1>
                         <button type="button" className="flex max-w-full items-center gap-1 truncate text-xs text-muted-foreground" aria-haspopup="dialog" aria-label={t('ai.picker.label')} onClick={() => setPickerOpen(true)}>
-                          <span className="truncate">{status?.model}</span><UiIcon name="chevron-down" className="h-3 w-3 shrink-0" /><span aria-hidden="true">·</span><span className="shrink-0">{t('ai.header.tools')} {toolCount}</span>
+                          <span className="truncate">{shownModel}</span><UiIcon name="chevron-down" className="h-3 w-3 shrink-0" /><span aria-hidden="true">·</span><span className="shrink-0">{t('ai.header.tools')} {toolCount}</span>
                         </button>
                       </>
                     )}
@@ -1174,8 +1258,8 @@ export default function Page() {
                         className="inline-flex h-8 max-w-[240px] items-center gap-1.5 rounded-[10px] border border-border px-2.5 text-xs font-semibold text-foreground hover:bg-accent/40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                         onClick={() => setPickerOpen(!pickerOpenRef.current)}
                       >
-                        <span aria-hidden="true" className={cn('h-2 w-2 shrink-0 rounded-full', status?.external ? 'bg-warning' : 'bg-success')} />
-                        <span className="truncate">{status?.model}</span>
+                        <span aria-hidden="true" className={cn('h-2 w-2 shrink-0 rounded-full', shownExternal ? 'bg-warning' : 'bg-success')} />
+                        <span className="truncate">{shownModel}</span>
                         <UiIcon name="chevron-down" className="h-3 w-3 shrink-0" />
                       </button>
                       <button
@@ -1202,7 +1286,7 @@ export default function Page() {
                         ref={pickerEl}
                         className="absolute right-[120px] top-11 z-30 w-80 overflow-hidden rounded-xl border border-border bg-card shadow-lg"
                       >
-                        <AiModelPicker status={status} toolsEnabled={!!activeConv?.tools_enabled} onToggleTools={v => { void setTools(v) }} onClose={() => setPickerOpen(false)} />
+                        <AiModelPicker status={status} toolsEnabled={!!activeConv?.tools_enabled} selectedRef={pickerRef} onSelectModel={ref => { void selectModel(ref) }} onToggleTools={v => { void setTools(v) }} onClose={() => setPickerOpen(false)} />
                       </div>
                     )}
                   </div>
@@ -1268,7 +1352,7 @@ export default function Page() {
                         <p className="m-0 text-center text-xl font-semibold text-foreground">{t('ai.temp.greeting')}</p>
                       </div>
                     ) : !messages.length ? (
-                      <AiEmptyChat status={status} toolsEnabled={!!activeConv?.tools_enabled} onPick={pickSuggestion} />
+                      <AiEmptyChat status={emptyStatus} toolsEnabled={!!activeConv?.tools_enabled} onPick={pickSuggestion} />
                     ) : (
                       <div className="mx-auto flex max-w-[680px] flex-col gap-[18px] p-4 md:gap-[22px] md:px-6 md:pb-6 md:pt-6">
                         {trimInfo && (
@@ -1334,9 +1418,9 @@ export default function Page() {
                   attachments={attachments}
                   onFiles={addFiles}
                   onRemoveAttachment={removeAttachment}
-                  vision={status?.vision !== false}
-                  modelName={status?.model}
-                  onSwitchVisionModel={visionChoice ? () => { void switchToVisionModel() } : undefined}
+                  vision={shownVision}
+                  modelName={shownModel}
+                  onSwitchVisionModel={canSwitchVision ? () => { void switchToVisionModel() } : undefined}
                   onRemoveImages={removeImages}
                   maxBytes={status?.attachment_max_bytes || AI_ATTACH_MAX}
                   temporary={isTemp}
@@ -1366,7 +1450,7 @@ export default function Page() {
           {/* 모바일 모델 피커: 바닥 시트 */}
           {pickerOpen && isMobile && status && (
             <UiModal title={t('ai.picker.label')} flush onClose={() => setPickerOpen(false)}>
-              <AiModelPicker status={status} toolsEnabled={!!activeConv?.tools_enabled} className="pb-3" onToggleTools={v => { void setTools(v) }} onClose={() => setPickerOpen(false)} />
+              <AiModelPicker status={status} toolsEnabled={!!activeConv?.tools_enabled} selectedRef={pickerRef} className="pb-3" onSelectModel={ref => { void selectModel(ref) }} onToggleTools={v => { void setTools(v) }} onClose={() => setPickerOpen(false)} />
             </UiModal>
           )}
         </div>

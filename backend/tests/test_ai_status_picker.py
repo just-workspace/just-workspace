@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.ai import config as ai_config
+from app.ai.models import AIConnection
 from app.ai.router import ai_status
 from app.db.models import Base, SystemSetting, User
 
@@ -14,7 +15,8 @@ TOOLS = {"mail_search": object(), "files_read": object(), "web_search": object()
 async def db():
     engine = create_async_engine("sqlite+aiosqlite:///", echo=False)
     async with engine.begin() as conn:
-        await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=[User.__table__, SystemSetting.__table__]))
+        await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=[User.__table__, SystemSetting.__table__,
+                                                                     AIConnection.__table__]))
     async with async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)() as s:
         s.add(User(id="alice", username="alice", email="alice@x", password_hash="x"))
         await s.commit()

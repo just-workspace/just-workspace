@@ -107,13 +107,13 @@ async def _old_settings(engine, **kv):
         await s.commit()
 
 
-async def _run_step3(engine):
-    step = next(s for s in steps_mod.STEPS if s.version == 3)
+async def _run_step4(engine):
+    step = next(s for s in steps_mod.STEPS if s.version == 4)
     async with engine.begin() as c:
         await step.apply(c)
 
 
-async def test_step3_upgrade_keeps_existing_ai_settings_working(old_db):
+async def test_step4_upgrade_keeps_existing_ai_settings_working(old_db):
     """1.0.0 의 단일 제공자 설정(설치 관리자·관리 화면이 기록한 값)이 업데이트 후에도 동일하게 해석된다."""
     enc = encrypt_password("sk-proj-legacy-123456789")
     await _old_settings(old_db, **{
@@ -121,8 +121,8 @@ async def test_step3_upgrade_keeps_existing_ai_settings_working(old_db):
         "ai.provider.base_url": "", "ai.provider.api_key": enc, "ai.provider.max_tokens": "4096",
         "ai.gov.allow_user_keys": "true",
     })
-    await _run_step3(old_db)
-    await _run_step3(old_db)   # 반복 실행해도 결과 동일(멱등)
+    await _run_step4(old_db)
+    await _run_step4(old_db)   # 반복 실행해도 결과 동일(멱등)
 
     factory = async_sessionmaker(old_db, class_=AsyncSession, expire_on_commit=False)
     async with factory() as s:
@@ -159,10 +159,10 @@ async def test_step3_upgrade_keeps_existing_ai_settings_working(old_db):
         assert (await ai_config.resolve_provider(s)).model == "gpt-next"
 
 
-async def test_step3_local_provider_and_unset(old_db):
+async def test_step4_local_provider_and_unset(old_db):
     await _old_settings(old_db, **{"ai.provider.kind": "ollama", "ai.provider.model": "llama3:8b",
                                    "ai.provider.base_url": "http://host.docker.internal:11434"})
-    await _run_step3(old_db)
+    await _run_step4(old_db)
     factory = async_sessionmaker(old_db, class_=AsyncSession, expire_on_commit=False)
     async with factory() as s:
         cfg = await ai_config.resolve_provider(s)
@@ -171,9 +171,9 @@ async def test_step3_local_provider_and_unset(old_db):
         assert (await ai_config.get_ai_config(s))["external"] is False
 
 
-async def test_step3_without_ai_settings_creates_nothing(old_db):
+async def test_step4_without_ai_settings_creates_nothing(old_db):
     """AI 를 설정하지 않은 설치본 — 연결을 생성하지 않고, 이후 설치 관리자 설정 입력으로 연결이 생성된다."""
-    await _run_step3(old_db)
+    await _run_step4(old_db)
     factory = async_sessionmaker(old_db, class_=AsyncSession, expire_on_commit=False)
     async with factory() as s:
         assert (await s.execute(select(AIConnection))).scalars().all() == []

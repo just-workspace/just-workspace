@@ -7,7 +7,8 @@
 소스 내려받기:
   deb       같은 배포판의 데비안 컨테이너에서 deb-src 를 활성화하고 `apt-get source --download-only 소스=버전`.
             저장소에 해당 버전이 없으면 snapshot.debian.org 의 해시 주소에서 받는다(sha1 확인).
-  apk       같은 배포판의 알파인 컨테이너에서 aports 의 APKBUILD(패키지의 커밋, 없으면 배포판 태그)를 받고 source= 의 파일을
+  apk       같은 배포판의 알파인 컨테이너에서 aports 의 APKBUILD(패키지의 커밋, 없으면 배포판 태그. gitlab.alpinelinux.org →
+            공식 GitHub 미러 순)를 받고 source= 의 파일을
             받는다(원 주소 → distfiles.alpinelinux.org 순, APKBUILD 의 sha512sums 로 확인).
   pypi      바이너리 휠은 PyPI 의 sdist(휠의 소스가 다른 배포물이면 extras 의 pypi_sdist_map).
   npm       레지스트리의 패키지 묶음 + extras 의 npm_extra_sources.
@@ -267,6 +268,8 @@ TAB="$(printf '\t')"
 . /etc/os-release
 MAJMIN="$(echo "$VERSION_ID" | cut -d. -f1,2)"
 AP=https://gitlab.alpinelinux.org/alpine/aports/-/raw
+# 공식 GitHub 미러 — 일부 실행 환경(공용 CI 러너 등)에서는 gitlab.alpinelinux.org 의 접근이 차단된다
+APM=https://raw.githubusercontent.com/alpinelinux/aports
 cd /out
 while IFS="$TAB" read -r dir origin ver commit; do
   [ -n "$dir" ] || continue
@@ -275,7 +278,7 @@ while IFS="$TAB" read -r dir origin ver commit; do
   found=""
   for ref in $commit "v$VERSION_ID" "$MAJMIN-stable"; do
     for repo in main community; do
-      if wget -q -O APKBUILD "$AP/$ref/$repo/$origin/APKBUILD" 2>/dev/null; then found="$ref $repo"; break 2; fi
+      if wget -q -O APKBUILD "$AP/$ref/$repo/$origin/APKBUILD" 2>/dev/null          || wget -q -O APKBUILD "$APM/$ref/$repo/$origin/APKBUILD" 2>/dev/null; then found="$ref $repo"; break 2; fi
     done
   done
   if [ -z "$found" ]; then rm -f APKBUILD; echo "aports 에서 APKBUILD 를 찾지 못함" > .reason; : > .fail; cd /out; continue; fi

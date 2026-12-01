@@ -1,8 +1,10 @@
 """릴리스 도구 명령줄 — `python -m jwrelease <명령>` (또는 `release/tools/jwrelease.py`).
 
-명령: images, make-manifest, sign, publish, promote, retag, verify, refresh, bundle(plan·index·pack·verify)
+명령: images, make-manifest, sign, publish, promote, retag, verify, refresh, bundle(plan·index·pack·verify),
+      sources(images·collect·index)
 어떤 명령도 git 커밋·푸시를 수행하지 않는다. 레지스트리에 접근하는 명령은 `promote --run`·`retag`(태그 부여)과
-`bundle plan --run`, `make-manifest --resolve-digests`·`--resolve-sizes`(조회만)뿐이다.
+`bundle plan --run`, `make-manifest --resolve-digests`·`--resolve-sizes`(조회만), `sources collect`(이미지 pull·임시 컨테이너,
+소스 내려받기)뿐이다.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from . import builder, bundle, channelrepo, compose, semver, verify
+from . import builder, bundle, channelrepo, compose, semver, sources, verify
 from .config import Settings, load_settings
 from .model import CHANNELS, FormatError, Manifest, manifest_rel_path, parse_time, utcnow
 from .sign import SIG_SUFFIX, SigningError, load_private_key, public_key_pem, sig_path, sign_file
@@ -403,6 +405,92 @@ def cmd_bundle_verify(args) -> int:
     return 0
 
 
+def _source_jobs(args) -> tuple[str, list]:
+    """(버전, 처리할 이미지 목록). digests.json 또는 --image 이름=저장소@다이제스트."""
+    from .sourcefetch import Job
+
+    refs: dict[str, str] = {}
+    version = args.version
+    if args.digests:
+        digests = builder.Digests.from_bytes(Path(args.digests).read_bytes())
+        refs.update({n: f"{repo}@{digest}" for n, (repo, digest) in digests.images.items()})
+        version = version or digests.version
+        if args.version and args.version != digests.version:
+            print(f"참고: 묶음 이름의 버전({args.version})이 digests.json 의 버전({digests.version})과 다르다(승격 등)", file=sys.stderr)
+    for item in args.image or []:
+        name, sep, ref = item.partition("=")
+        if not sep or not compose.ImageRef.parse(ref).pinned:
+            raise CliError(f"--image 는 이름=저장소@sha256:… 꼴이어야 한다: {item}")
+        refs[name] = ref
+    if not refs:
+        raise CliError("--digests 또는 --image 가 필요하다")
+    if not version:
+        raise CliError("--version 이 필요하다(digests.json 이 없을 때)")
+    semver.parse(version)
+    names = sorted(refs)
+    if args.only:
+        unknown = sorted(set(args.only) - set(refs))
+        if unknown:
+            raise CliError(f"모르는 이미지: {unknown}")
+        names = [n for n in names if n in args.only]
+    root = Path(args.repo_root) if args.repo_root else REPO_ROOT
+    workflow = root / ".github" / "workflows" / "build-images.yml"
+    if not workflow.is_file():
+        raise CliError(f"{workflow} 가 없다 — --repo-root 는 이미지를 빌드한 리비전의 리포 루트")
+    dockerfiles = sources.matrix_dockerfiles(workflow.read_text(encoding="utf-8"))
+    jobs = [Job(n, refs[n], (root / dockerfiles[n]) if n in dockerfiles else None) for n in names]
+    return version, jobs
+
+
+def cmd_sources_images(args) -> int:
+    digests = builder.Digests.from_bytes(Path(args.digests).read_bytes())
+    print(json.dumps(sorted(digests.images), ensure_ascii=False))
+    return 0
+
+
+def cmd_sources_collect(args) -> int:
+    from . import sourcefetch
+
+    version, jobs = _source_jobs(args)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    work = Path(args.work) if args.work else out / ".work"
+    extras = sources.Extras.from_bytes(Path(args.extras).read_bytes())
+    docker, http = sourcefetch.Docker(args.docker), sourcefetch.Http()
+    fragments = []
+    for job in jobs:
+        fragments.append(sourcefetch.collect_image(
+            job, version, out, work / "cache", extras, docker=docker, http=http,
+            download=not args.no_download, keep_image=args.keep_images, limit=args.part_limit,
+        ))
+    if args.index:
+        for p in sourcefetch.write_index(version, fragments, out, _now(args)):
+            print(p)
+    for frag in fragments:
+        for a in frag["assets"]:
+            print(out / a["name"])
+        missing = [s for s in frag["sources"] if s["status"] == sources.MISSING]
+        for s in missing:
+            print(f"  확보 못 함: {frag['image']} {s['ecosystem']} {s['name']} {s['version']} — {s['reason']}", file=sys.stderr)
+    return 0
+
+
+def cmd_sources_index(args) -> int:
+    from . import sourcefetch
+
+    paths = [Path(p) for p in args.fragments]
+    if args.fragments_dir:
+        paths += sorted(Path(args.fragments_dir).glob("inventory-*.json"))
+    if not paths:
+        raise CliError("목록 조각(inventory-<이미지>.json)이 없다")
+    fragments = [json.loads(p.read_text(encoding="utf-8")) for p in paths]
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    for p in sourcefetch.write_index(args.version, fragments, out, _now(args)):
+        print(p)
+    return 0
+
+
 # ── 인자 ─────────────────────────────────────────────────────
 
 
@@ -520,6 +608,35 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("file")
     sp.add_argument("--pubkey", action="append", required=True)
     sp.set_defaults(func=cmd_bundle_verify)
+
+    sb = sub.add_parser("sources", help="소스 묶음(이미지에 포함된 제3자 카피레프트 구성 요소의 대응 소스)").add_subparsers(
+        dest="sources_command", required=True)
+    sp = sb.add_parser("images", help="digests.json 의 이미지 이름 목록(JSON 배열 — 워크플로 매트릭스용)")
+    sp.add_argument("--digests", required=True)
+    sp.set_defaults(func=cmd_sources_images)
+    sp = sb.add_parser("collect", help="이미지별 패키지 목록·소스 묶음(sources-<버전>-<이미지>.tar.zst)을 만든다 — docker 필요")
+    sp.add_argument("--digests", help="빌드 워크플로의 digests.json")
+    sp.add_argument("--image", action="append", metavar="이름=저장소@sha256:…", help="digests.json 대신(또는 추가로) 이미지 지정")
+    sp.add_argument("--only", action="append", metavar="이름", help="이 이미지만 처리(여러 번 지정 가능)")
+    sp.add_argument("--version", help="묶음 이름의 버전(없으면 digests.json 의 버전)")
+    sp.add_argument("--out", required=True, help="결과 디렉터리")
+    sp.add_argument("--work", help="내려받은 소스의 캐시 디렉터리(없으면 <out>/.work)")
+    sp.add_argument("--extras", default=str(REPO_ROOT / "release" / "sources-extras.json"))
+    sp.add_argument("--repo-root", help="이미지를 빌드한 리비전의 리포 루트(Dockerfile·build-images.yml 을 읽는다). 기본은 이 도구의 리포")
+    sp.add_argument("--docker", default="docker", help="docker 실행 파일")
+    sp.add_argument("--no-download", action="store_true", help="목록만 만들고 소스는 받지 않는다(시험용)")
+    sp.add_argument("--keep-images", action="store_true", help="처리한 이미지를 지우지 않는다")
+    sp.add_argument("--part-limit", type=int, default=sources.ASSET_LIMIT, help=argparse.SUPPRESS)
+    sp.add_argument("--index", action="store_true", help="처리한 이미지로 색인·SHA256SUMS 도 만든다(전 이미지를 한 번에 처리할 때)")
+    common_time(sp)
+    sp.set_defaults(func=cmd_sources_collect)
+    sp = sb.add_parser("index", help="목록 조각들 → sources-<버전>-index.json·index.md·SHA256SUMS")
+    sp.add_argument("--version", required=True)
+    sp.add_argument("--out", required=True)
+    sp.add_argument("--fragments-dir", help="inventory-<이미지>.json 이 있는 디렉터리")
+    sp.add_argument("fragments", nargs="*")
+    common_time(sp)
+    sp.set_defaults(func=cmd_sources_index)
     return p
 
 
@@ -533,6 +650,7 @@ def main(argv: list[str] | None = None) -> int:
     except (
         CliError, builder.BuildError, compose.ComposeError, channelrepo.RepoError, bundle.BundleError,
         verify.VerifyError, SigningError, FormatError, semver.VersionError, FileNotFoundError, ValueError,
+        sources.SourcesError,
     ) as e:
         print(f"오류: {e}", file=sys.stderr)
         return 2

@@ -1,0 +1,60 @@
+{
+  "format": 1,
+  "_comment": "소스 묶음(jwrelease sources)의 보조 규칙. downloads: 패키지 관리자 밖에서 이미지 빌드 시 내려받아 넣는 구성 요소(Dockerfile 의 curl·wget 주소와 1:1). ignore_urls: 구성 요소가 아닌 다운로드(서명 키 등). pypi_sdist_map: 바이너리 휠 → 소스 배포물. npm_extra_sources: 네이티브 바이너리를 동봉한 npm 패키지의 원 소스 주소 틀({version}, {versions[키]}, {majmin[키]} — 패키지의 versions.json). os_overrides: copyright 파일이 없는 외부 저장소 패키지의 라이선스(키는 <구분>:<소스 패키지>), 카피레프트이면 source_urls({version}, {upstream} — 에포크·개정을 뺀 원 버전)로 원 소스를 받는다. release/tests/test_sources.py 가 Dockerfile 과 대조한다.",
+  "downloads": [
+    {
+      "image": "docconv",
+      "dockerfile": "docconv/Dockerfile",
+      "name": "H2Orestart",
+      "version_arg": "H2ORESTART_VERSION",
+      "url": "https://github.com/ebandal/H2Orestart/releases/download/${H2ORESTART_VERSION}/H2Orestart.oxt",
+      "license": "GPL-3.0",
+      "location": "https://github.com/ebandal/H2Orestart",
+      "source_urls": ["https://github.com/ebandal/H2Orestart/archive/refs/tags/{version}.tar.gz"],
+      "note": "LibreOffice 확장(.oxt) — 해당 태그의 소스 묶음"
+    }
+  ],
+  "ignore_urls": [
+    {
+      "url": "https://download.docker.com/linux/debian/gpg",
+      "reason": "Docker apt 저장소의 서명 키(구성 요소가 아님). 그 저장소에서 설치한 패키지는 dpkg 목록에 포함된다"
+    }
+  ],
+  "pypi_sdist_map": {
+    "psycopg-binary": "psycopg-c"
+  },
+  "npm_extra_sources": {
+    "@img/sharp-libvips-linux-x64": [
+      "https://github.com/lovell/sharp-libvips/archive/refs/tags/v{version}.tar.gz",
+      "https://github.com/libvips/libvips/releases/download/v{versions[vips]}/vips-{versions[vips]}.tar.xz",
+      "https://download.gnome.org/sources/glib/{majmin[glib]}/glib-{versions[glib]}.tar.xz",
+      "https://download.gnome.org/sources/pango/{majmin[pango]}/pango-{versions[pango]}.tar.xz",
+      "https://download.gnome.org/sources/librsvg/{majmin[rsvg]}/librsvg-{versions[rsvg]}.tar.xz",
+      "https://cairographics.org/releases/cairo-{versions[cairo]}.tar.xz",
+      "https://github.com/fribidi/fribidi/releases/download/v{versions[fribidi]}/fribidi-{versions[fribidi]}.tar.xz",
+      "https://github.com/libexif/libexif/releases/download/v{versions[exif]}/libexif-{versions[exif]}.tar.xz",
+      "https://github.com/strukturag/libheif/releases/download/v{versions[heif]}/libheif-{versions[heif]}.tar.gz",
+      "https://github.com/frida/proxy-libintl/archive/{versions[proxy-libintl]}.tar.gz"
+    ],
+    "@img/sharp-wasm32": [
+      "https://github.com/lovell/sharp/archive/refs/tags/v{version}.tar.gz",
+      "https://github.com/libvips/libvips/releases/download/v{versions[vips]}/vips-{versions[vips]}.tar.xz",
+      "https://download.gnome.org/sources/glib/{majmin[glib]}/glib-{versions[glib]}.tar.xz",
+      "https://github.com/libexif/libexif/releases/download/v{versions[exif]}/libexif-{versions[exif]}.tar.xz",
+      "https://github.com/strukturag/libheif/releases/download/v{versions[heif]}/libheif-{versions[heif]}.tar.gz"
+    ]
+  },
+  "os_overrides": {
+    "deb:docker-ce-cli": {"license": "Apache-2.0", "note": "Docker apt 저장소 패키지(copyright 파일 없음), https://github.com/docker/cli"},
+    "deb:docker-compose-plugin": {"license": "Apache-2.0", "note": "Docker apt 저장소 패키지(copyright 파일 없음), https://github.com/docker/compose"},
+    "deb:docker-buildx-plugin": {"license": "Apache-2.0", "note": "Docker apt 저장소 패키지(copyright 파일 없음), https://github.com/docker/buildx"},
+    "deb:rspamd": {"license": "Apache-2.0", "note": "rspamd 공식 apt 저장소 패키지(mailserver 원 이미지가 설치, copyright 파일 없음), https://github.com/rspamd/rspamd"},
+    "deb:step-cli": {"license": "Apache-2.0", "note": "smallstep 배포 .deb(mailserver 원 이미지가 설치, copyright 파일 없음), https://github.com/smallstep/cli"},
+    "deb:fail2ban": {
+      "license": "GPL-2.0-or-later",
+      "note": "fail2ban 원 프로젝트의 GitHub 릴리스 .deb(mailserver 원 이미지가 설치, copyright 파일 없음)",
+      "location": "https://github.com/fail2ban/fail2ban",
+      "source_urls": ["https://github.com/fail2ban/fail2ban/archive/refs/tags/{upstream}.tar.gz"]
+    }
+  }
+}

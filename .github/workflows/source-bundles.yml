@@ -1,0 +1,251 @@
+name: source-bundles
+
+# 소스 묶음 — 자체 빌드 이미지에 포함된 제3자 카피레프트 구성 요소의 대응 소스를 이미지별로 묶어 해당 태그(v<버전>)의
+# GitHub 릴리스에 자산으로 첨부한다(docs/releases.md "소스 묶음").
+#
+#   sources-<버전>-<이미지>.tar.zst[.partNN]   이미지별 소스 묶음(2 GiB 초과 시 분할)
+#   sources-<버전>-index.json · index.md        전체 목록
+#   sources-<버전>-SHA256SUMS                   위 파일 전부의 sha256
+#
+# 트리거: build-images 의 성공 완료(같은 실행의 digests 산출물 사용)와 수동 실행(버전 입력).
+# 릴리스가 없으면 초안(draft)으로 만든다 — 게시(초안 해제)는 릴리스 담당자가 수행한다. 서명·채널 갱신은 하지 않는다.
+#
+# 도구(release/)와 sources-extras.json 은 이 워크플로를 실행하는 리비전의 것을 쓰고, Dockerfile 은 digests.json 의
+# commit(이미지를 빌드한 리비전)의 것을 읽는다 — 이 기능 이전의 릴리스에도 수동 실행으로 첨부할 수 있다.
+#
+# 액션은 커밋 SHA 로 고정한다(옆 주석이 해당 SHA 의 태그). build-images.yml 과 같은 판을 쓴다.
+
+on:
+  workflow_run:
+    workflows: [build-images]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "소스 묶음을 첨부할 릴리스 버전 (X.Y.Z 또는 X.Y.Z-beta.N)"
+        required: true
+      build_run_id:
+        description: "digests 산출물을 가져올 build-images 실행 ID (비우면 digests 의 버전이 일치하는 최근 성공 실행)"
+        required: false
+        default: ""
+      digests_version:
+        description: "digests.json 의 버전이 첨부 버전과 다를 때 그 버전 (승격한 Stable 에 Beta 이미지의 묶음을 첨부하는 경우)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: source-bundles-${{ inputs.version || github.event.workflow_run.head_branch || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      version: ${{ steps.digests.outputs.version }}
+      commit: ${{ steps.digests.outputs.commit }}
+      images: ${{ steps.images.outputs.images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch digests.json
+        id: digests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          EVENT_RUN_ID: ${{ github.event.workflow_run.id }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_RUN_ID: ${{ inputs.build_run_id }}
+          INPUT_DIGESTS_VERSION: ${{ inputs.digests_version }}
+        run: |
+          set -euo pipefail
+          read_version() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$1"; }
+          if [[ "$EVENT" == "workflow_run" ]]; then
+            gh run download "$EVENT_RUN_ID" -R "$REPO" -n digests -D dl
+            version="$(read_version dl/digests.json)"; want="$version"
+          else
+            version="${INPUT_VERSION#v}"; want="${INPUT_DIGESTS_VERSION#v}"; want="${want:-$version}"
+            if [[ -n "$INPUT_RUN_ID" ]]; then
+              [[ "$INPUT_RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::build_run_id 는 숫자다"; exit 1; }
+              gh run download "$INPUT_RUN_ID" -R "$REPO" -n digests -D dl
+            else
+              found=""
+              for id in $(gh run list -R "$REPO" --workflow build-images.yml --status success -L 50 --json databaseId -q '.[].databaseId'); do
+                rm -rf "probe/$id"
+                gh run download "$id" -R "$REPO" -n digests -D "probe/$id" 2>/dev/null || continue
+                if [[ "$(read_version "probe/$id/digests.json")" == "$want" ]]; then
+                  mkdir -p dl && cp "probe/$id/digests.json" dl/digests.json; found="$id"; break
+                fi
+              done
+              [[ -n "$found" ]] || { echo "::error::digests 버전이 $want 인 build-images 성공 실행을 찾지 못했다(보존 90일)"; exit 1; }
+              echo "build-images 실행 $found 의 digests 사용"
+            fi
+          fi
+          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$ ]]; then
+            echo "::error::버전 꼴이 아니다: $version"; exit 1
+          fi
+          got="$(read_version dl/digests.json)"
+          [[ "$got" == "$want" ]] || { echo "::error::digests.json 의 버전($got)이 $want 가 아니다"; exit 1; }
+          commit="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("commit",""))' dl/digests.json)"
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::digests.json 의 commit 이 없다"; exit 1; }
+          cp dl/digests.json digests.json
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Image list
+        id: images
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "images=$(python3 release/tools/jwrelease.py sources images --digests digests.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ steps.digests.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          if gh release view "$tag" -R "$REPO" >/dev/null 2>&1; then
+            echo "릴리스 $tag 가 있다 — 자산만 첨부한다"
+          else
+            pre=(); [[ "$VERSION" == *-beta.* ]] && pre=(--prerelease)
+            gh release create "$tag" -R "$REPO" --draft --verify-tag "${pre[@]}" --title "$tag" \
+              --notes "소스 묶음(sources-$VERSION-*)을 첨부한 초안이다. 게시 절차는 docs/releases.md 를 따른다."
+            echo "::notice::릴리스 $tag 를 초안으로 만들었다 — 게시는 gh release edit $tag --draft=false"
+          fi
+
+      - name: Upload digests.json
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sources-digests
+          path: digests.json
+          if-no-files-found: error
+          retention-days: 7
+
+  collect:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: write
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.prepare.outputs.images) }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 이미지를 빌드한 리비전의 Dockerfile(ARG 기본값·다운로드 주소)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          path: build-src
+          persist-credentials: false
+
+      # 소스(LibreOffice·OpenJDK·Chromium 등)와 이미지가 수 GB 에 이르므로 기본 도구를 지우고, 결과는 임시 디스크(/mnt)에 둔다
+      - name: Free disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h / /mnt || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium
+          docker system prune -af >/dev/null
+          sudo mkdir -p /mnt/sources && sudo chown "$(id -u):$(id -g)" /mnt/sources
+          df -h / /mnt || true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sources-digests
+          path: .
+
+      - name: Registry login
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ vars.JW_REGISTRY || 'ghcr.io' }}
+          username: ${{ secrets.REGISTRY_USER || github.actor }}
+          password: ${{ secrets.REGISTRY_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Collect sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v zstd >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq zstd; }
+          python3 release/tools/jwrelease.py sources collect --digests digests.json --version "$VERSION" --only "$IMAGE" \
+            --repo-root build-src --out /mnt/sources/out --work /mnt/sources/work
+          ls -l /mnt/sources/out
+          df -h / /mnt || true
+
+      - name: Upload bundle to release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(/mnt/sources/out/sources-"$VERSION"-"$IMAGE".tar.zst*)
+          [[ ${#files[@]} -gt 0 ]] || { echo "::error::묶음 파일이 없다"; exit 1; }
+          gh release upload "v$VERSION" -R "$REPO" --clobber "${files[@]}"
+
+      - name: Upload inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sources-inventory-${{ matrix.image }}
+          path: /mnt/sources/out/inventory-${{ matrix.image }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  index:
+    needs: [prepare, collect]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sources-inventory-*
+          path: inventory
+          merge-multiple: true
+
+      - name: Build index and SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 release/tools/jwrelease.py sources index --version "$VERSION" --out out --fragments-dir inventory
+          cat "out/sources-$VERSION-SHA256SUMS" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload index to release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release upload "v$VERSION" -R "$REPO" --clobber \
+            "out/sources-$VERSION-index.json" "out/sources-$VERSION-index.md" "out/sources-$VERSION-SHA256SUMS"

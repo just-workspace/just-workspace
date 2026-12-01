@@ -174,3 +174,91 @@ def test_backend_release_image_has_no_test_tools(matrix, compose_text):
     assert "-r requirements.txt" in (backend / "requirements-dev.txt").read_text(encoding="utf-8")
     dockerfile = (backend / "Dockerfile").read_text(encoding="utf-8")
     assert dockerfile.index("requirements-dev.txt .") > dockerfile.index("AS test")
+
+
+# ── 소스 묶음 워크플로 ────────────────────────────────────────
+
+SOURCES_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "source-bundles.yml"
+
+
+@pytest.fixture(scope="module")
+def sources_workflow():
+    return yaml.safe_load(SOURCES_WORKFLOW.read_text(encoding="utf-8"))
+
+
+def test_source_bundles_triggers(sources_workflow):
+    on = sources_workflow.get("on", sources_workflow.get(True))
+    assert on["workflow_run"] == {"workflows": ["build-images"], "types": ["completed"]}
+    inputs = on["workflow_dispatch"]["inputs"]
+    assert inputs["version"]["required"] is True
+    assert set(inputs) == {"version", "build_run_id", "digests_version"}
+    assert "push" not in on and "pull_request" not in on
+    prepare = sources_workflow["jobs"]["prepare"]
+    assert "workflow_run.conclusion == 'success'" in prepare["if"]              # 빌드가 실패한 실행은 무시한다
+
+
+def test_source_bundles_permissions_and_secrets(sources_workflow):
+    assert sources_workflow["permissions"] == {"contents": "read"}
+    jobs = sources_workflow["jobs"]
+    assert jobs["prepare"]["permissions"] == {"contents": "write", "actions": "read"}
+    assert jobs["collect"]["permissions"] == {"contents": "write", "packages": "read"}
+    assert jobs["index"]["permissions"] == {"contents": "write"}
+    text = SOURCES_WORKFLOW.read_text(encoding="utf-8")
+    code = "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+    assert set(re.findall(r"secrets\.([A-Z_]+)", code)) <= {"GITHUB_TOKEN", "REGISTRY_USER", "REGISTRY_TOKEN"}
+    assert not re.search(r"cosign|sign-blob|PRIVATE[ _]KEY|--key\b", code, re.IGNORECASE)   # 서명하지 않는다
+
+
+def test_source_bundles_actions_pinned_and_no_interpolation(sources_workflow):
+    for job in sources_workflow["jobs"].values():
+        for step in job["steps"]:
+            if "uses" in step:
+                assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", step["uses"]), step["uses"]
+            assert "${{" not in step.get("run", ""), step.get("name")
+
+
+def test_source_bundles_actions_match_build_workflow(workflow, sources_workflow):
+    """같은 액션은 빌드 워크플로와 같은 SHA 로 고정한다."""
+    pinned = {s["uses"].split("@")[0]: s["uses"] for job in workflow["jobs"].values() for s in job["steps"] if "uses" in s}
+    for job in sources_workflow["jobs"].values():
+        for step in job["steps"]:
+            if "uses" in step:
+                assert pinned.get(step["uses"].split("@")[0]) == step["uses"], step["uses"]
+
+
+def test_source_bundles_release_is_created_as_draft_only_if_missing(sources_workflow):
+    step = next(s for s in sources_workflow["jobs"]["prepare"]["steps"] if s.get("name") == "Ensure release")
+    run = step["run"]
+    assert "gh release view" in run and "gh release create" in run
+    assert "--draft" in run and "--verify-tag" in run                           # 게시는 담당자가 한다. 태그가 없으면 만들지 않는다
+    assert run.index("gh release view") < run.index("gh release create")
+
+
+def test_source_bundles_collect_job(sources_workflow):
+    job = sources_workflow["jobs"]["collect"]
+    assert job["needs"] == "prepare"
+    assert job["strategy"]["matrix"]["image"] == "${{ fromJSON(needs.prepare.outputs.images) }}"
+    assert job["strategy"]["fail-fast"] is False
+    steps = job["steps"]
+    checkouts = [s for s in steps if "actions/checkout" in s.get("uses", "")]
+    assert any(s.get("with", {}).get("ref") == "${{ needs.prepare.outputs.commit }}" and s["with"]["path"] == "build-src"
+               for s in checkouts)
+    names = [s.get("name") for s in steps]
+    free = next(s for s in steps if s.get("name") == "Free disk space")["run"]
+    assert "docker system prune" in free and "/usr/share/dotnet" in free and "/mnt/sources" in free
+    collect = next(s for s in steps if s.get("name") == "Collect sources")["run"]
+    assert names.index("Free disk space") < names.index("Collect sources")
+    assert "sources collect" in collect and '--only "$IMAGE"' in collect and "--repo-root build-src" in collect
+    upload = next(s for s in steps if s.get("name") == "Upload bundle to release")["run"]
+    assert "gh release upload" in upload and "--clobber" in upload
+    assert 'sources-"$VERSION"-"$IMAGE".tar.zst*' in upload                       # 자산 이름 규칙(분할본 포함)
+
+
+def test_source_bundles_index_job(sources_workflow):
+    job = sources_workflow["jobs"]["index"]
+    assert job["needs"] == ["prepare", "collect"]                               # 모든 이미지가 성공해야 색인을 올린다
+    build = next(s for s in job["steps"] if s.get("name") == "Build index and SHA256SUMS")["run"]
+    assert "sources index" in build
+    upload = next(s for s in job["steps"] if s.get("name") == "Upload index to release")["run"]
+    for name in ('sources-$VERSION-index.json', 'sources-$VERSION-index.md', 'sources-$VERSION-SHA256SUMS'):
+        assert name in upload

@@ -7,6 +7,7 @@
 - 라이선스 근거: 파이썬은 PyPI 배포 메타데이터(`License-Expression`·`License`·분류자), npm 은 패키지의 `license` 필드(`package-lock.json`·`node_modules`), 컨테이너 이미지와 데비안 패키지는 원 프로젝트의 공개 라이선스.
 - 직접 의존성은 전부 기재하고, 전이 의존성은 허용적(permissive: MIT·BSD·Apache-2.0·ISC 등) 라이선스가 아닌 것만 기재한다.
 - 의존성 버전을 변경하거나 Dockerfile 에 패키지를 추가하는 경우 본 문서를 함께 수정한다.
+- 게시한 이미지에 실제로 포함된 패키지의 전수 목록과 카피레프트 구성 요소의 소스는 각 GitHub 릴리스의 소스 묶음(`sources-<버전>-*`)으로 제공한다([docs/licensing.md](docs/licensing.md) 5.8). 본 문서는 리포 기준의 요약이며, 버전이 고정되지 않은 베이스 OS 패키지의 정확한 버전은 소스 묶음의 목록을 기준으로 한다.
 
 ## 1. 개요 — 비허용적(non-permissive) 라이선스 구성 요소
 

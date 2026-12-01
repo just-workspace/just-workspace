@@ -22,3 +22,9 @@ is used with it, or that is included in the container images built from it,
 remains under its own license: see THIRD_PARTY_LICENSES.md and
 docs/licensing.md. Vendored third-party code keeps the license file that
 accompanies it.
+
+For the container images published by this project, the corresponding
+source of the third-party copyleft components they contain is attached to
+each GitHub release (v<version>) as sources-<version>-<image>.tar.zst,
+with a package index (sources-<version>-index.json) and checksums
+(sources-<version>-SHA256SUMS). See docs/licensing.md, section 5.8.

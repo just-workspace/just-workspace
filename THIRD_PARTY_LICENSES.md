@@ -18,7 +18,7 @@
 | aioimaplib | 2.0.3 | **GPL-3.0-only** | backend | 메일 IMAP 클라이언트 — backend 코드가 `import` |
 | ldap3 | 2.9.1 | LGPL-3.0 | backend | 외부 LDAP/AD 로그인 — `import` |
 | pywebpush · py-vapid | 2.5.0 · 1.9.6 | MPL-2.0 | backend | 웹 푸시 |
-| certifi | 2026.10.23 | MPL-2.0 | backend · sso · installer | 루트 인증서 번들(전이 의존성) |
+| certifi | 전이 의존성(설치 버전은 소스 묶음 목록 기준) | MPL-2.0 | backend · sso · installer | 루트 인증서 번들 |
 | pandoc (데비안 패키지) | 베이스 배포판 제공 버전 | GPL-2.0-or-later | backend | 문서 변환 — 별도 프로세스로 실행 |
 | psycopg · psycopg-binary | 3.3.9 | LGPL-3.0-only | ldap | PostgreSQL 드라이버(libpq 를 포함한 바이너리 휠) |
 | zope.interface | 8.7 | ZPL-2.1 (permissive, 참고) | ldap | Twisted 전이 의존성 |
@@ -28,7 +28,7 @@
 | iptables · iproute2 · procps | 베이스 배포판 제공 버전 | GPL-2.0-or-later · GPL-2.0 · GPL-2.0+/LGPL-2.1+ | rbi-netfilter | 격리 브라우저 네트워크 규칙 |
 | libvips (`@img/sharp-libvips-linux-x64`) | 1.3.4 | LGPL-3.0-or-later | rbi-mirror | 이미지 재인코딩 — sharp 가 동적 링크 |
 | iproute2 | 6.1.0-3 | GPL-2.0 | rbi-mirror | 준비 상태 확인(`ss`) |
-| docker-mailserver 에 포함된 프로그램 | 16.0.1 | 아래 3.2 | mailserver | 원 이미지에 데비안 보안 업데이트를 적용한 **파생 이미지** |
+| docker-mailserver 에 포함된 프로그램 | 17.0.0-r2 | 아래 3.2 | mailserver | 원 이미지에 데비안 보안 업데이트를 적용한 **파생 이미지** |
 | 베이스 이미지의 OS 구성 요소 | — | GPL·LGPL 다수 | 전 이미지 | 아래 3.3 |
 | dompurify | 3.4.17 | MPL-2.0 OR Apache-2.0 | frontend-react(번들) | HTML 정화 — Apache-2.0 선택 가능 |
 
@@ -210,6 +210,7 @@ apt: `docker-ce-cli` · `docker-compose-plugin`(Apache-2.0), `ca-certificates`. 
 | playwright-core | 1.65.1 | Apache-2.0 | |
 | sharp · @img/sharp-linux-x64 | 0.35.5 | Apache-2.0 | |
 | @img/sharp-libvips-linux-x64 | 1.3.4 | **LGPL-3.0-or-later** | libvips 및 이에 포함된 libwebp(BSD-3-Clause)·librsvg(LGPL-2.1+) 등. 별도 공유 라이브러리 |
+| @img/sharp-wasm32 | 0.35.5 | Apache-2.0 AND **LGPL-3.0-or-later** | WebAssembly 판 sharp — libvips 를 포함한다 |
 | ws | 8.23.0 | MIT | |
 | chromium · chromium-common (데비안) | 156.0.8078.114-1~deb12u1 | BSD-3-Clause 외 Chromium 고지(내장 FFmpeg 는 LGPL-2.1+) | |
 | fonts-liberation2 · fonts-noto-cjk | 2.1.5-1 · 1:20220127+repack1-1 | OFL-1.1 | WOFF2 로 변환·서브셋하여 포함한다 |
@@ -246,7 +247,7 @@ apt: `docker-ce-cli` · `docker-compose-plugin`(Apache-2.0), `ca-certificates`. 
 
 ### 3.2 mailserver — 외부 이미지의 파생 이미지(재배포)
 
-`mailserver/image/Dockerfile` 은 `mailserver/docker-mailserver` 16.0.1(다이제스트 고정) 에 데비안 보안 업데이트와 Rspamd 업데이트만 적용한다. 결과물은 **본 프로젝트의 레지스트리에 `just-workspace-mailserver` 로 게시되는 파생 이미지**이다.
+`mailserver/image/Dockerfile` 은 `mailserver/docker-mailserver` 17.0.0-r2(다이제스트 고정) 에 데비안 보안 업데이트와 Rspamd 업데이트만 적용한다. 결과물은 **본 프로젝트의 레지스트리에 `just-workspace-mailserver` 로 게시되는 파생 이미지**이다.
 
 | 포함 구성 요소 | 라이선스 |
 |---|---|
@@ -254,12 +255,12 @@ apt: `docker-ce-cli` · `docker-compose-plugin`(Apache-2.0), `ca-certificates`. 
 | Postfix | IBM Public License 1.0 / EPL-2.0 |
 | Dovecot | MIT · LGPL-2.1 |
 | Rspamd | Apache-2.0 |
-| ClamAV · Amavis · Fail2ban · Postgrey · Fetchmail · getmail | GPL-2.0 계열 |
+| ClamAV · Amavis · Fail2ban · Postgrey · Fetchmail · getmail | GPL-2.0 계열. Fail2ban 은 데비안 패키지가 아닌 원 프로젝트의 릴리스 패키지로 설치되어 있다 |
 | SpamAssassin | Apache-2.0 |
 | OpenDKIM · OpenDMARC | BSD 계열 |
 | Debian 13 OS 구성 요소 | 각 라이선스(3.3) |
 
-원 이미지의 구성 목록은 원 프로젝트 문서에 근거하며, 이미지 내부를 패키지 단위로 대조하지는 않았다.
+원 이미지의 구성 목록은 원 프로젝트 문서에 근거한다. 패키지 단위의 전수 목록은 각 릴리스의 소스 묶음 목록(`sources-<버전>-index.json`)에 있다.
 
 ### 3.3 베이스 이미지
 

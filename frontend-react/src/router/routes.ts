@@ -36,6 +36,7 @@ export const ROUTES: AppRouteDef[] = [
   { path: '/admin/modules', file: 'admin/modules.tsx', layout: 'admin' },
   { path: '/admin/plugins', file: 'admin/plugins.tsx', layout: 'admin', redirect: '/admin/modules' },
   { path: '/admin/rbi', file: 'admin/rbi.tsx', layout: 'admin', reactOnly: true },
+  { path: '/admin/scim', file: 'admin/scim.tsx', layout: 'admin', reactOnly: true },
   { path: '/admin/security', file: 'admin/security.tsx', layout: 'admin' },
   { path: '/admin/settings', file: 'admin/settings.tsx', layout: 'admin' },
   { path: '/admin/storage', file: 'admin/storage.tsx', layout: 'admin' },

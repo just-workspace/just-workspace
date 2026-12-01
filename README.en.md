@@ -103,6 +103,7 @@ All operational tasks are performed from the administration screen. Details are 
 | Feature notes | [docs/CONNECTOR.md](docs/CONNECTOR.md) | MCP connector |
 | | [docs/chat-permissions.md](docs/chat-permissions.md) | Chat roles and permissions |
 | | [docs/rbi.md](docs/rbi.md) | Isolated browser |
+| | [docs/scim.md](docs/scim.md) | SCIM outbound provisioning |
 | | [docs/voice-lossless.md](docs/voice-lossless.md) | Lossless audio |
 | | [apps/README.md](apps/README.md) · [apps/desktop/README.md](apps/desktop/README.md) | Mobile and desktop applications |
 | Developers | [CONTRIBUTING.md](CONTRIBUTING.md) | Development environment, tests, commits and pull requests |

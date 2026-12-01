@@ -46,6 +46,7 @@
   },
   "os_overrides": {
     "deb:docker-ce-cli": {"license": "Apache-2.0", "note": "Docker apt 저장소 패키지(copyright 파일 없음), https://github.com/docker/cli"},
+    "deb:docker-ce": {"license": "Apache-2.0", "note": "Docker apt 저장소 패키지(이전 판에서 docker-ce-cli 의 소스 패키지 이름, copyright 파일 없음), https://github.com/docker/cli"},
     "deb:docker-compose-plugin": {"license": "Apache-2.0", "note": "Docker apt 저장소 패키지(copyright 파일 없음), https://github.com/docker/compose"},
     "deb:docker-buildx-plugin": {"license": "Apache-2.0", "note": "Docker apt 저장소 패키지(copyright 파일 없음), https://github.com/docker/buildx"},
     "deb:rspamd": {"license": "Apache-2.0", "note": "rspamd 공식 apt 저장소 패키지(mailserver 원 이미지가 설치, copyright 파일 없음), https://github.com/rspamd/rspamd"},

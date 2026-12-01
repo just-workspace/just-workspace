@@ -301,7 +301,9 @@ while IFS="$TAB" read -r dir origin ver commit; do
       *://*) name="${e##*/}"; url="$e" ;;
       *) name="$e"; url="$AP/$ref/$repo/$origin/$e" ;;
     esac
-    wget -q -O "$name" "$url" 2>/dev/null || wget -q -O "$name" "https://distfiles.alpinelinux.org/distfiles/v$MAJMIN/$name" 2>/dev/null \
+    alt=""; case "$url" in "$AP/"*) alt="$APM/${url#"$AP/"}" ;; esac
+    wget -q -O "$name" "$url" 2>/dev/null || { [ -n "$alt" ] && wget -q -O "$name" "$alt" 2>/dev/null; } \
+      || wget -q -O "$name" "https://distfiles.alpinelinux.org/distfiles/v$MAJMIN/$name" 2>/dev/null \
       || { rm -f "$name"; echo "받지 못함: $name ($url)" >> .reason; bad=1; }
   done < .sources
   if [ -s .sha512 ] && [ -z "$bad" ]; then sha512sum -c -s .sha512 || { echo "sha512 불일치" >> .reason; bad=1; }; fi

@@ -212,28 +212,44 @@ def _scan_scope(root: Path, scope: str, known: dict[str, str]) -> tuple[list[dic
     if not root.is_dir():
         return rows, alive
 
-    for dirpath, dirnames, filenames in os.walk(root):
-        # 숨김 판정은 service.is_hidden_name 으로 단일화 — 과거에는 "." 만 확인하여 NAS 휴지통(@Recycle) 내부까지 색인되었다
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not is_hidden_name(d)]
-        base = Path(dirpath)
-        rel_dir = base.relative_to(root).as_posix()
-        rel_dir = "" if rel_dir == "." else rel_dir
-
-        for name, is_dir in [(d, True) for d in dirnames] + [(f, False) for f in filenames]:
+    # os.walk 후 항목마다 Path.stat() 을 별도로 호출하던 방식을 os.scandir 의 DirEntry 로 대체한다.
+    # 디렉터리 판정은 d_type 으로 수행하여 추가 호출이 없고, 속성은 entry.stat() 1회로 얻는다 — NFS 에서는
+    # READDIRPLUS 로 수신한 속성 캐시를 그대로 사용한다. 판정 규칙과 stamp 형식은 변경하지 않는다
+    # (stamp 가 변경되면 전체 재색인이 발생한다).
+    stack: list[tuple[str, str]] = [(str(root), "")]
+    while stack:
+        dirpath, rel_dir = stack.pop()
+        try:
+            it = os.scandir(dirpath)
+        except OSError:
+            continue
+        with it:
+            entries = list(it)
+        for entry in entries:
+            name = entry.name
+            try:
+                is_dir = entry.is_dir()
+            except OSError:
+                continue
+            if is_dir and name in SKIP_DIRS:
+                continue
+            # 숨김 판정은 service.is_hidden_name 으로 단일화 — 과거에는 "." 만 확인하여 NAS 휴지통(@Recycle) 내부까지 색인되었다
             if is_hidden_name(name):
                 continue
             rel = f"{rel_dir}/{name}" if rel_dir else name
             alive.add(rel)
-
-            p = base / name
+            # os.walk(followlinks=False) 와 동일하게, 링크된 디렉터리는 목록에만 포함하고 하위로 내려가지 않는다
+            if is_dir and not entry.is_symlink():
+                stack.append((entry.path, rel))
             try:
-                st = p.stat()
+                st = entry.stat()
             except OSError:
                 continue
             stamp = _stamp(0 if is_dir else st.st_size, st.st_mtime)
             if known.get(rel) == stamp:
                 continue                      # 변경 없음 — 처리 생략
 
+            p = Path(entry.path)
             ext = p.suffix.lower()
             rows.append({
                 "scope": scope,

@@ -162,7 +162,7 @@ export default function AdminZonesPage() {
       <AdminPageShell title={title} width="wide">
         {loadError
           ? <UiErrorTile placement="card" title={t('admin.zones.loadError')} onRetry={() => { void load() }} />
-          : <UiCard><UiSkeleton preset="list" rows={6} /></UiCard>}
+          : <UiSkeleton framed preset="list" rows={6} />}
       </AdminPageShell>
     )
   }

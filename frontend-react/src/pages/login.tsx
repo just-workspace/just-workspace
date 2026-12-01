@@ -310,7 +310,7 @@ export default function Page() {
           <AuthDivider label={t('authScreens.login.or')} />
 
           <div className="flex flex-col gap-2">
-            {/* 비회원용 코드 저장소(Gitea) 바로가기 — 시그니처 초록(운영 결정으로 유지) */}
+            {/* 비회원용 Git(Gitea) 바로가기 — 시그니처 초록(운영 결정으로 유지) */}
             <a
               href={giteaUrl || '/git/'}
               className="flex h-11 w-full items-center justify-center gap-2 rounded-md bg-success px-4 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-success/90 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-success/50"

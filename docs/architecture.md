@@ -18,7 +18,7 @@
                          │   메일      mailserver                                   │
                          │   문서 편집  onlyoffice                                   │
                          │   회의      livekit · egress · audiorelay                │
-                         │   코드 저장소 gitea                                       │
+                         │   Git       gitea                                        │
                          │   AI 도우미  searxng · docconv · sandbox                  │
                          │   애드온     sso · ldap / rbi-netfilter                   │
                          │   (인증서 자동 발급) certbot                              │
@@ -111,7 +111,7 @@ DB 구조에는 버전 번호가 부여된다(`schema_migrations` 표, 코드가
 ## 인증
 
 - **자체 로그인.** Argon2id 비밀번호 해시, TOTP 2단계 인증과 복구 코드, 서명된 세션 쿠키 + Redis 의 세션 목록(기기별 조회·원격 로그아웃).
-- **OAuth 2.0 / OpenID Connect 제공자**(`backend/app/auth/oauth_provider.py`): 인가 코드 + PKCE(필수), RFC 9068 액세스 토큰, 리프레시 토큰 교체, 동의 화면, RS256 ID 토큰과 JWKS(서명 키 정기 교체), introspection·revocation, RP-Initiated Logout·백채널 로그아웃, client_credentials·private_key_jwt, 동적 클라이언트 등록(RFC 7591). 코드 저장소의 로그인 연동, MCP 커넥터, 데스크톱 앱이 이를 사용한다. 사전 등록 클라이언트는 `OAUTH_CLIENTS_JSON` 으로 지정한다([CONFIG.md](CONFIG.md) 4절).
+- **OAuth 2.0 / OpenID Connect 제공자**(`backend/app/auth/oauth_provider.py`): 인가 코드 + PKCE(필수), RFC 9068 액세스 토큰, 리프레시 토큰 교체, 동의 화면, RS256 ID 토큰과 JWKS(서명 키 정기 교체), introspection·revocation, RP-Initiated Logout·백채널 로그아웃, client_credentials·private_key_jwt, 동적 클라이언트 등록(RFC 7591). Git 로그인 연동, MCP 커넥터, 데스크톱 앱이 이를 사용한다. 사전 등록 클라이언트는 `OAUTH_CLIENTS_JSON` 으로 지정한다([CONFIG.md](CONFIG.md) 4절).
 - **외부 LDAP/AD 로그인**(`ldap_client.py`): 외부 디렉터리로 인증하는 기능이다.
 - **SSO·LDAP 제공 애드온**: `sso` 컨테이너(SAML IdP · SCIM — backend 의 세션을 확인해 재발행한다)와 `ldap` 컨테이너(이 워크스페이스가 LDAP 서버로 동작한다. 비밀번호 검증은 backend 의 내부 API 에 위임한다).
 - **SCIM 내보내기 프로비저닝**(`backend/app/scim_push`, 기본 구역): 워크스페이스가 SCIM 2.0 클라이언트로서 외부 서비스 제공자에 사용자·그룹을 생성·수정·비활성화한다. 15분 대조와 변경 감지(SQLAlchemy 세션 이벤트)로 실행하며, 대상 주소는 SSRF 검사 후 검사한 IP 로 고정하여 접속한다 — [scim.md](scim.md).
@@ -142,7 +142,7 @@ DB 구조에는 버전 번호가 부여된다(`schema_migrations` 표, 코드가
 - TURN/TLS 는 클라이언트에 항상 443 으로 광고한다. 이 서버의 nginx 가 443 을 사용하는 구성에서는 호스트의 5349 에 게시된다([installer.md](installer.md) 8절).
 - 녹화는 LiveKit Egress, 무손실 오디오는 `audiorelay` 가 담당한다.
 
-### 코드 저장소
+### Git
 
 - Gitea 는 `/git/` 경로에서 제공되며 SSH 는 호스트의 2222 를 사용한다. DB 는 워크스페이스 PostgreSQL 내의 별도 데이터베이스(`gitea`)다.
 - 로그인은 워크스페이스의 OpenID Connect 로 수행한다. backend 는 관리 토큰으로 Gitea API 를 호출한다.
@@ -185,7 +185,7 @@ backend 가 세션마다 일회용 브라우저 컨테이너를 기동하며, `r
 | 80 | nginx | 항상 |
 | 443 | nginx(TLS) | 이 서버가 TLS 를 직접 종단하는 경우. 프런트 프록시 하단 구성에서는 회의의 TURN/TLS 가 사용한다 |
 | 25, 465, 587, 993 | 메일 서버(IMAP 은 TLS 인 993 만 게시한다) | 메일 구역(내장 메일 서버) |
-| 2222 (`GIT_SSH_PORT`) | Git SSH | 코드 저장소 구역 |
+| 2222 (`GIT_SSH_PORT`) | Git SSH | Git 구역 |
 | 7882-7892/udp, 7881, 3478/udp | 회의 미디어 · TCP 대체 경로 · TURN | 회의 구역 |
 | 5349 | 회의의 TURN/TLS | 회의 구역 + 이 서버가 TLS 를 직접 종단하는 경우 |
 | 4433/udp | 무손실 오디오(WebTransport) | 회의 구역 + 무손실 오디오 |

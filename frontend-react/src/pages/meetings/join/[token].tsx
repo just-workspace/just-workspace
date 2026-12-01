@@ -36,7 +36,7 @@ import { UiTrans } from '~/components/ui/Trans'
 import {
   MeetingsDeviceSetup, type MeetingDeviceSelection, type MeetingsDeviceSetupHandle,
 } from '~/components/meetings/MeetingsDeviceSetup'
-import { guestJoinLock } from '~/components/meetings/prejoin'
+import { guestJoinLock, memberRoomPath } from '~/components/meetings/prejoin'
 import { MeetingsVideoGrid } from '~/components/meetings/MeetingsVideoGrid'
 import { MeetingsSidebar } from '~/components/meetings/MeetingsSidebar'
 import { MeetingsDeviceMenu } from '~/components/meetings/MeetingsDeviceMenu'
@@ -49,6 +49,7 @@ type Step = 'loading' | 'setup' | 'waiting' | 'room' | 'denied' | 'invalid' | 'e
 interface RoomInfo {
   name: string; host_name: string; num_participants: number; max_participants: number; requires_password: boolean
   scheduled_at?: string | null; duration_minutes?: number | null; channel_name?: string | null
+  member_access?: 'host' | 'invited' | null
 }
 
 // 표시 이름은 이 브라우저에 저장(문서 공유 /s/ 손님 화면과 동일)
@@ -139,6 +140,9 @@ function MeetingJoin() {
     setStep('loading')
     try {
       const data = await $fetch<RoomInfo>(`/api/meetings/join/${token}`)
+      // 호스트·초대 대상(로그인 사용자) — 게스트 참가 신청 없이 목록의 [참여]와 동일한 회의 화면으로 입장한다
+      const memberPath = memberRoomPath(data)
+      if (memberPath) { void navigateTo(memberPath, { replace: true }); return }
       setRoomInfo(data)
       setStep('setup')
     } catch (e: any) {
@@ -222,10 +226,17 @@ function MeetingJoin() {
     setPasswordError('')
     rememberNickname()
     try {
-      const data = await $fetch<{ request_id: string; status: string; token?: string; livekit_url?: string }>(
+      const data = await $fetch<{ request_id: string; status: string; token?: string; livekit_url?: string; room?: string | null }>(
         `/api/meetings/join/${token}/request`,
         { method: 'POST', body: { nickname: nickname.trim(), password: password || null } },
       )
+      // 화면을 연 뒤 로그인했거나 초대 대상에 추가된 경우 — 서버가 신청을 만들지 않고 회의 화면 전환을 지시한다
+      const memberPath = memberRoomPath(data)
+      if (memberPath) {
+        setupRef.current?.stopPreview()
+        void navigateTo(memberPath, { replace: true })
+        return
+      }
       requestId.current = data.request_id
       // 비밀번호가 일치하면 이 시점에 이미 승인 — 대기를 생략한다
       if (data.status === 'approved' && data.token && data.livekit_url) {

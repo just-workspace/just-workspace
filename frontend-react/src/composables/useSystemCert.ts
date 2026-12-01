@@ -17,7 +17,7 @@ export interface CertState {
   days_left: number | null
   issuer: string | null
   self_signed: boolean
-  /** 이 서버의 컨테이너(코드 저장소 등)가 신뢰하도록 등록한 발급 CA 가 존재한다 — 인증서 파일에 체인이 포함되었거나 CA 인증서를 별도로 업로드한 경우 */
+  /** 이 서버의 컨테이너(Git 등)가 신뢰하도록 등록한 발급 CA 가 존재한다 — 인증서 파일에 체인이 포함되었거나 CA 인증서를 별도로 업로드한 경우 */
   site_ca?: boolean
   /** 발급 CA 인증서를 별도로 업로드할 수 있는 설치(업로드한 인증서를 사용하며 자체 서명이 아님) */
   ca_uploadable?: boolean

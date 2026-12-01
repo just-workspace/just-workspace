@@ -64,6 +64,17 @@ export function meetingJoinPath(room: { name: string; is_host?: boolean; my_resp
   return room.share_token ? `/meetings/join/${encodeURIComponent(room.share_token)}` : null
 }
 
+/**
+ * 초대 링크 입장 화면에서 회의 화면으로 전환할 경로. 로그인 사용자가 해당 회의의 호스트·초대 대상이면
+ * 서버가 member_access(방 정보) 또는 status "member"(참가 신청 응답)를 반환한다 — 이 경우 게스트 참가 신청 절차
+ * (대기실·비밀번호) 대신 목록의 [참여]와 동일한 회의 화면으로 입장한다. 해당 없으면 null.
+ */
+export function memberRoomPath(res: { name?: string | null; room?: string | null; member_access?: string | null; status?: string | null } | null | undefined): string | null {
+  if (!res) return null
+  const name = res.member_access ? res.name : res.status === 'member' ? res.room : null
+  return name ? `/meetings/room/${encodeURIComponent(name)}` : null
+}
+
 export async function acquireInitial(gum: GetUserMedia): Promise<AcquireResult> {
   try {
     const stream = await gum({ video: true, audio: true })

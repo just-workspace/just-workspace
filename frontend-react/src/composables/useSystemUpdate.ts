@@ -290,6 +290,95 @@ export function changelogLines(text: string | null | undefined): string[] {
   return (text ?? '').split(/\r?\n/).map(l => l.replace(/^\s*(?:[-*+]|#{1,6}|\d+\.)\s+/, '').trim()).filter(Boolean)
 }
 
+/** 변경 내용의 글자 단위 — 일반 글자 · 굵게(**) · 코드(`). 링크([글자](주소))는 글자만 남긴다 */
+export interface ChangelogInline { t: 'text' | 'strong' | 'code'; v: string }
+/** 변경 내용의 문단 단위 — 제목 · 목록 · 문단 · 코드 블록 */
+export type ChangelogBlock =
+  | { kind: 'heading'; level: number; inline: ChangelogInline[] }
+  | { kind: 'list'; ordered: boolean; items: { depth: number; inline: ChangelogInline[] }[] }
+  | { kind: 'para'; inline: ChangelogInline[] }
+  | { kind: 'code'; text: string }
+
+const INLINE_RE = /(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)|\*\*(?=\S)([\s\S]*?\S)\*\*|\[([^\]\n]+)\]\([^)\s]*\)/g
+
+/** 한 줄 → 글자 단위. 마크업 이외의 내용은 전부 글자(text)로 남는다 — HTML 은 해석하지 않는다 */
+export function parseChangelogInline(src: string): ChangelogInline[] {
+  const out: ChangelogInline[] = []
+  const push = (t: ChangelogInline['t'], v: string) => {
+    if (!v) return
+    const last = out[out.length - 1]
+    if (t === 'text' && last?.t === 'text') last.v += v
+    else out.push({ t, v })
+  }
+  let at = 0
+  for (const m of src.matchAll(INLINE_RE)) {
+    const idx = m.index ?? 0
+    push('text', src.slice(at, idx))
+    if (m[1]) push('code', m[2].replace(/^ (.*) $/, '$1'))
+    else if (m[3] !== undefined) push('strong', m[3])
+    else push('text', m[4])
+    at = idx + m[0].length
+  }
+  push('text', src.slice(at))
+  return out
+}
+
+/** 이어지는 줄을 붙일 때 재해석하기 위한 원문 복원 */
+function inlineSource(inline: ChangelogInline[]): string {
+  return inline.map(x => (x.t === 'strong' ? `**${x.v}**` : x.t === 'code' ? `\`${x.v}\`` : x.v)).join('')
+}
+
+/**
+ * 변경 내용(마크다운의 일부) → 문단 단위. 업데이트 화면은 이 결과를 React 요소로 렌더링한다(HTML 문자열을 삽입하지 않는다).
+ * 지원 범위: 제목(#), 글머리·번호 목록(들여쓰기 = 하위 단계), 목록 항목의 이어지는 줄, 문단, 코드 블록(```), 굵게, 코드.
+ * 그 밖의 표기(표·인용·HTML 태그 등)는 해석하지 않고 글자 그대로 표시한다.
+ */
+export function parseChangelog(text: string | null | undefined): ChangelogBlock[] {
+  const blocks: ChangelogBlock[] = []
+  let cur: ChangelogBlock | null = null
+  let fence: string[] | null = null
+  for (const raw of (text ?? '').split(/\r?\n/)) {
+    if (fence) {
+      if (/^\s*```/.test(raw)) { blocks.push({ kind: 'code', text: fence.join('\n') }); fence = null }
+      else fence.push(raw)
+      continue
+    }
+    if (/^\s*```/.test(raw)) { cur = null; fence = []; continue }
+    const line = raw.replace(/\s+$/, '')
+    if (!line.trim()) { cur = null; continue }
+    const h = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?$/.exec(line)
+    if (h) {
+      blocks.push({ kind: 'heading', level: h[1].length, inline: parseChangelogInline(h[2]) })
+      cur = null
+      continue
+    }
+    const li = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line)
+    if (li) {
+      const ordered = /\d/.test(li[2])
+      const depth = Math.min(3, Math.floor(li[1].replace(/\t/g, '  ').length / 2))
+      if (!(cur?.kind === 'list' && (cur.ordered === ordered || depth > 0))) {
+        cur = { kind: 'list', ordered, items: [] }
+        blocks.push(cur)
+      }
+      cur.items.push({ depth, inline: parseChangelogInline(li[3]) })
+      continue
+    }
+    if (cur?.kind === 'list' && /^\s/.test(line)) {
+      const last = cur.items[cur.items.length - 1]
+      last.inline = parseChangelogInline(`${inlineSource(last.inline)} ${line.trim()}`)
+      continue
+    }
+    if (cur?.kind === 'para') {
+      cur.inline = parseChangelogInline(`${inlineSource(cur.inline)} ${line.trim()}`)
+      continue
+    }
+    cur = { kind: 'para', inline: parseChangelogInline(line.trim()) }
+    blocks.push(cur)
+  }
+  if (fence) blocks.push({ kind: 'code', text: fence.join('\n') })
+  return blocks
+}
+
 export const HOURS = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, '0')}:00`)
 
 /** 종료되지 않은 작업인지 여부(사전 공지·진행 중, 또는 관리자의 선택을 대기 중인 실패) */

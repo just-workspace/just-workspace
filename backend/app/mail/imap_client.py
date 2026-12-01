@@ -13,6 +13,7 @@ import email.header
 import email.utils
 import logging
 import re
+import ssl
 from datetime import datetime, timezone
 from email.message import Message as EmailMessage
 from typing import Any
@@ -285,9 +286,24 @@ async def _expunge_uid(imap, uid: str) -> bool:
     return _ok(await imap.expunge())
 
 
+# SSL 컨텍스트는 생성할 때마다 시스템 CA 묶음을 다시 읽는다 — 연결마다 생성하지 않고 1회 생성하여 재사용한다.
+# 컨텍스트는 연결 간에 공유해도 안전하다. 인증서 검증 생략은 내장 메일서버 전용 컨텍스트에만 적용한다.
+_SSL_CTX: dict[bool, ssl.SSLContext] = {}
+
+
+def _ssl_context(is_builtin: bool) -> ssl.SSLContext:
+    ctx = _SSL_CTX.get(is_builtin)
+    if ctx is None:
+        ctx = ssl.create_default_context()
+        if is_builtin:
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+        _SSL_CTX[is_builtin] = ctx
+    return ctx
+
+
 async def _connect(account: MailAccount) -> aioimaplib.IMAP4_SSL | aioimaplib.IMAP4:
     """Connect and authenticate to IMAP server."""
-    import ssl as _ssl
     from app.config import get_settings
 
     settings = get_settings()
@@ -302,10 +318,7 @@ async def _connect(account: MailAccount) -> aioimaplib.IMAP4_SSL | aioimaplib.IM
         login_user, login_password, is_builtin = access_guard.login_credentials(account, decrypt_password)
 
     # 내부 mailserver만 인증서 검증 생략. 외부 계정은 정상 검증(자격증명 MITM 방지).
-    ssl_context = _ssl.create_default_context()
-    if is_builtin:
-        ssl_context.check_hostname = False
-        ssl_context.verify_mode = _ssl.CERT_NONE
+    ssl_context = _ssl_context(is_builtin)
 
     if account.imap_security == "ssl":
         imap = aioimaplib.IMAP4_SSL(

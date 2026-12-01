@@ -59,6 +59,9 @@ const BANNER_CLASS: Record<string, string> = {
 const BANNER_ICON: Record<string, string> = { danger: 'alert-circle', accent: 'info', warning: 'alert-triangle' }
 const BANNER_ICON_CLASS: Record<string, string> = { danger: 'text-danger', accent: 'text-primary', warning: 'text-warning' }
 
+/** 주 줄 카드의 응답을 기다리는 최대 시간 — 경과하면 응답과 무관하게 보조 카드를 마운트한다 */
+const SECONDARY_DELAY_MS = 1200
+
 /** 관리자 기본 배치가 없을 때의 고정 카드(시안: 공지 = 관리자 고정) */
 const DEFAULT_LOCKED: CardKey[] = ['notice']
 
@@ -201,6 +204,21 @@ export function DashboardHome({ mode = 'user' }: { mode?: 'user' | 'admin' }) {
   const rowsOf = (k: CardKey) => rowSpanFor(tier.includes(k) ? (tierH[k] ?? 240) : (heights[k] ?? 200))
   const showStart = visible.includes('start') && defs.start.on
 
+  // ── 보조 카드 지연 마운트 ──
+  // 카드마다 마운트 즉시 자체 조회를 보내므로, 전부 한 번에 마운트하면 첫 화면에서 수십 건이 동시에 발생하여
+  // 요청 속도 제한(nginx limit_req)에 걸린다. 주 줄 후보 카드가 응답을 받은 뒤(또는 SECONDARY_DELAY_MS 경과 후) 나머지를 마운트한다.
+  // 주 줄 자체(tier)는 한 열(모바일)에서 비므로, 판정은 열 수와 무관한 주 줄 후보로 한다.
+  const firstWave = visible.filter(k => primary.includes(k))
+  const firstLoading = firstWave.some(k => !status[k] || status[k]!.s === 'loading')
+  const [secondaryOn, setSecondaryOn] = useState(false)
+  useEffect(() => {
+    if (secondaryOn) return
+    if (!firstLoading) { setSecondaryOn(true); return }
+    const id = setTimeout(() => setSecondaryOn(true), SECONDARY_DELAY_MS)
+    return () => clearTimeout(id)
+  }, [firstLoading, secondaryOn])
+  const mounted = (k: CardKey) => secondaryOn || firstWave.includes(k)
+
   // ── 편집 동작 ──
   const dragKey = useRef<CardKey | null>(null)
   const ctx: DashCtxValue = useMemo(() => ({
@@ -289,7 +307,7 @@ export function DashboardHome({ mode = 'user' }: { mode?: 'user' | 'admin' }) {
                   onDragOver={editing ? (e) => { if (dragKey.current) e.preventDefault() } : undefined}
                   onDrop={editing ? (e) => { e.preventDefault(); drop(k) } : undefined}
                 >
-                  {defs[k].node()}
+                  {mounted(k) ? defs[k].node() : <div aria-hidden className="h-full animate-pulse rounded-lg border border-border bg-card" />}
                 </div>
               ))}
             </div>

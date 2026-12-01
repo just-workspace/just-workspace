@@ -184,6 +184,32 @@ async def test_favorites_include_board_bookmarks(db, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_continue_all_returns_three_tabs_in_one_response(db, monkeypatch):
+    """tab=all — 세 탭을 한 응답으로(각 탭은 단일 탭 응답과 동일한 목록). 알 수 없는 탭은 recent."""
+    async def rows(name, at):
+        return [{"key": name, "at": at}]
+
+    async def recent_files(_db, _u, _n): return await rows("f", "2026-01-02")
+    async def recent_wiki(_db, _uid, _n): return await rows("w", "2026-01-03")
+    async def unread(_db, _uid, _n): return []
+    async def favorites(_db, _u, _n): return await rows("s", "2026-01-01")
+    async def shared(_db, _u): return []
+
+    monkeypatch.setattr(home, "_recent_files", recent_files)
+    monkeypatch.setattr(home, "_recent_wiki", recent_wiki)
+    monkeypatch.setattr(home, "_unread_channels", unread)
+    monkeypatch.setattr(home, "_favorites", favorites)
+    monkeypatch.setattr(home, "_shared", shared)
+    alice = await db.get(User, "alice")
+    r = await home.continue_items(tab="all", limit=8, user=alice, db=db)
+    assert r == {"tab": "all", "tabs": {"recent": [{"key": "w", "at": "2026-01-03"}, {"key": "f", "at": "2026-01-02"}],
+                                        "favorites": [{"key": "s", "at": "2026-01-01"}], "shared": []}}
+    one = await home.continue_items(tab="favorites", limit=8, user=alice, db=db)
+    assert one == {"tab": "favorites", "items": r["tabs"]["favorites"]}
+    assert (await home.continue_items(tab="nope", limit=1, user=alice, db=db)) == {"tab": "recent", "items": [{"key": "w", "at": "2026-01-03"}]}
+
+
+@pytest.mark.asyncio
 async def test_unread_chat_messages_only_my_channels_after_read_pointer(db, monkeypatch):
     monkeypatch.setattr(sources, "is_module_enabled", lambda m: True)
     db.add_all([Channel(id="dev", name="개발", type="public", created_by="bob"),

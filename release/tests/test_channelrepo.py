@@ -182,8 +182,9 @@ def test_cli_full_flow(tmp_path, key, settings, capsys, unpinned_compose_text):
     capsys.readouterr()
     assert run("promote", "--repo", repo, "--version", "1.0.0-beta.1", "--key", priv, "--now", "2026-12-15T09:00:00Z") == 0
     out = capsys.readouterr().out
-    assert out.count("docker buildx imagetools create --tag") == len(beta.images)
-    assert "ghcr.io/just-workspace/just-workspace-backend:1.0.0 " in out
+    assert out.count("python -m jwrelease retag --tag 1.0.0 ") == len(beta.images)
+    assert "imagetools" not in out
+    assert f"retag --tag 1.0.0 {beta.images['backend']}" in out
     stable = Manifest.from_bytes((repo / "releases/1.0.0/manifest.json").read_bytes())
     assert stable.images == beta.images and stable.third_party == beta.third_party
     assert stable.version == "1.0.0" and stable.promoted_from == "1.0.0-beta.1"
@@ -250,6 +251,23 @@ def test_cli_changelog_section(tmp_path, key, settings, capsys):
     stable = Manifest.from_bytes((repo / "releases/1.0.0/manifest.json").read_bytes())
     assert stable.changelog == "첫 Stable 릴리스.\n"
     assert [r.summary for r in channelrepo.load_channel(repo, "stable").releases] == ["네 번째 시험판."]
+
+
+def test_cli_promote_run_retags_each_image_at_its_beta_digest(tmp_path, key, make_manifest, monkeypatch, capsys):
+    """promote --run — 이미지마다 Beta 의 고정 다이제스트를 Stable 태그로 올린다(registry.retag, docker 명령 미사용)."""
+    from jwrelease import registry
+
+    priv, _pub = key.write(tmp_path)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    beta = make_manifest("1.0.0-beta.2")
+    publish(repo, beta, "beta", key)
+    got = []
+    monkeypatch.setattr(registry, "retag", lambda ref, tag: got.append((ref, tag)) or ref.split("@", 1)[1])
+    monkeypatch.setattr("subprocess.run", lambda *a, **k: pytest.fail("외부 명령을 실행하지 않는다"))
+    assert run("promote", "--repo", repo, "--version", "1.0.0-beta.2", "--key", priv, "--run", "--now", "2026-12-15T09:00:00Z") == 0
+    assert sorted(got) == sorted((ref, "1.0.0") for ref in beta.images.values())
+    assert "imagetools" not in capsys.readouterr().out
 
 
 def test_cli_promote_refuses_unknown_or_tampered(tmp_path, key, other_key, make_manifest, capsys):

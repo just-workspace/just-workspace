@@ -16,7 +16,7 @@ const sys = await import('~/composables/useSystemUpdate')
 const { setUser } = await import('~/composables/useAuth')
 const { toastStore } = await import('~/composables/useToast')
 
-const LOSS = '업데이트 이후의 대화·일정·연락처·할 일·게시판·위키와 계정·관리 설정의 변경은 업데이트 직전 상태로 돌아갑니다. 파일, 메일함의 메일, 코드 저장소는 그대로 유지됩니다.'
+const LOSS = '업데이트 이후의 대화·캘린더·연락처·할 일·게시판·위키와 계정·관리 설정의 변경은 업데이트 직전 상태로 돌아갑니다. 파일, 메일함의 메일, Git 저장소는 그대로 유지됩니다.'
 const soon = () => new Date(Date.now() + 252_000).toISOString()
 const stepStates = () => screen.getAllByTestId(/^step-/).map(el => `${el.getAttribute('data-testid')!.slice(5)}:${el.getAttribute('data-status')}`)
 const title = async () => text(await screen.findByTestId('update-job-title'))
@@ -185,6 +185,29 @@ describe('적용 진행', () => {
     expect(screen.queryByTestId('update-reconnecting')).toBeNull()
   })
 
+  it('작업이 아닌 응답(단계 없음)은 반영하지 않는다 — 단계 목록이 빈 카드를 그리지 않고 "다시 연결 중"으로 견딘다', async () => {
+    on('GET', '/jobs/job1', seq(fx.jobs.pulling(), {}, { ...fx.jobs.done(), steps: [] }, fx.jobs.done()))
+    await renderUpdate('/admin/update/apply/job1')
+    expect(await title()).toBe('1.1.0 버전으로 업데이트하는 중입니다')
+    expect(await screen.findByTestId('update-reconnecting')).toBeTruthy()
+    expect(screen.getAllByTestId(/^step-/).length).toBe(6)                 // 마지막으로 확인된 단계 유지
+    await waitFor(async () => expect(await title()).toBe('업데이트가 완료되었습니다'))
+    expect(screen.getAllByTestId(/^step-/).length).toBe(6)
+  })
+
+  it('처음 읽기 전의 자리 표시는 카드 틀까지 함께 지연 표시한다(내용 없이 틀만 보이지 않는다)', async () => {
+    on('GET', '/jobs/job1', () => new Promise(() => {}))
+    const view = await renderUpdate('/admin/update/apply/job1')
+    const busy = await waitFor(() => {
+      const el = view.container.querySelector('[aria-busy="true"]')
+      if (!el) throw new Error('no skeleton')
+      return el as HTMLElement
+    })
+    expect(busy.className).toContain('skeleton-delay')
+    expect(busy.className).toContain('border')                              // 틀은 자리 표시 자신이 그린다
+    expect(busy.parentElement?.className ?? '').not.toContain('bg-card')    // 바깥 카드 틀 없음
+  })
+
   it('화면을 처음 열 때 서버가 내려가 있어도 계속 읽는다', async () => {
     const down = () => { throw fx.errors.down() }
     on('GET', '/jobs/job1', seq(down, down, fx.jobs.pulling()))
@@ -220,7 +243,7 @@ describe('되돌림 — 자동', () => {
     expect(stepStates()).toEqual(['stop:done', 'images:done', 'restore_db:running', 'start:pending', 'verify:pending'])
     expect(text(screen.getByTestId('step-images'))).toBe('이전 이미지로 변경완료')
     expect(text(screen.getByTestId('update-progress-text'))).toBe('전체 5단계 중 2단계 완료')
-    expect(screen.getByText(/되돌리는 대상은 데이터베이스, 설정, 암호화 키입니다\. 파일, 메일함의 메일, 코드 저장소는 변경하지 않습니다\./)).toBeTruthy()
+    expect(screen.getByText(/되돌리는 대상은 데이터베이스, 설정, 암호화 키입니다\. 파일, 메일함의 메일, Git 저장소는 변경하지 않습니다\./)).toBeTruthy()
     expect(screen.getByRole('tab', { name: '롤백' }).getAttribute('aria-selected')).toBe('true')
   })
 
@@ -299,7 +322,7 @@ describe('되돌림 — 수동 복원', () => {
     await waitFor(async () => expect(await title()).toBe('1.0.0 버전으로 복원하는 중입니다'))
     expect(screen.getByText('관리자가 선택한 이전 버전으로 복원합니다.')).toBeTruthy()
     await waitFor(async () => expect(await title()).toBe('1.0.0 버전으로 복원했습니다'))
-    expect(text(screen.getByTestId('update-job-done'))).toContain('1.0.0 버전으로 복원했습니다. 업데이트 이후의 대화·일정·연락처·할 일·게시판·위키와 계정·관리 설정의 변경은 업데이트 직전 상태로 돌아갔으며, 파일, 메일함의 메일, 코드 저장소는 그대로입니다. 사용자는 다시 접속할 수 있습니다.')
+    expect(text(screen.getByTestId('update-job-done'))).toContain('1.0.0 버전으로 복원했습니다. 업데이트 이후의 대화·캘린더·연락처·할 일·게시판·위키와 계정·관리 설정의 변경은 업데이트 직전 상태로 돌아갔으며, 파일, 메일함의 메일, Git 저장소는 그대로입니다. 사용자는 다시 접속할 수 있습니다.')
   })
 
   it('복원의 예고는 복원이라고 말한다', async () => {
@@ -332,7 +355,7 @@ describe('되돌림 — 수동 복원', () => {
     on('GET', '/jobs/jobrs2', fx.jobs.betaRestoreDone())
     const b = await renderUpdate('/admin/update/rollback/jobrs2')
     expect(await title()).toBe('시험판 이전 상태로 복원했습니다')
-    expect(text(screen.getByTestId('update-job-done'))).toContain('안정판 1.1.4 버전으로 돌아왔습니다. 시험판으로 변경한 이후의 대화·일정·연락처·할 일·게시판·위키와 계정·관리 설정의 변경은 변경 직전 상태로 돌아갔으며, 파일, 메일함의 메일, 코드 저장소는 그대로입니다. 채널은 안정판입니다.')
+    expect(text(screen.getByTestId('update-job-done'))).toContain('안정판 1.1.4 버전으로 돌아왔습니다. 시험판으로 변경한 이후의 대화·캘린더·연락처·할 일·게시판·위키와 계정·관리 설정의 변경은 변경 직전 상태로 돌아갔으며, 파일, 메일함의 메일, Git 저장소는 그대로입니다. 채널은 안정판입니다.')
     b.unmount()
 
     on('GET', '/jobs/jobrs2', fx.jobs.betaRestoreFailed())

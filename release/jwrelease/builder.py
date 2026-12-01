@@ -210,13 +210,12 @@ def promote_manifest(
 
 
 def retag_commands(manifest: Manifest, tag: str) -> list[list[str]]:
-    """자체 빌드 이미지에 버전 태그를 부여하는 명령(재빌드 없음 — 동일 다이제스트에 태그만 부여)."""
-    out = []
-    for name in sorted(manifest.images):
-        ref = manifest.images[name]
-        repo = ref.split("@", 1)[0]
-        out.append(["docker", "buildx", "imagetools", "create", "--tag", f"{repo}:{tag}", ref])
-    return out
+    """자체 빌드 이미지에 버전 태그를 부여하는 명령(재빌드 없음 — 동일 다이제스트에 태그만 부여).
+
+    `jwrelease retag` 은 레지스트리 API 로 고정 다이제스트의 manifest 를 바이트 그대로 받아 태그로 PUT 한다
+    (registry.retag). `docker buildx imagetools create` 는 새 색인으로 재포장하여 다이제스트가 달라지므로 사용하지 않는다.
+    """
+    return [["python", "-m", "jwrelease", "retag", "--tag", tag, manifest.images[name]] for name in sorted(manifest.images)]
 
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")

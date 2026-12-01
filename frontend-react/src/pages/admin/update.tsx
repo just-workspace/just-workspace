@@ -28,7 +28,6 @@ import { OfflineTab } from '~/components/admin/update/OfflineTab'
 import { AppsTab } from '~/components/admin/update/AppsTab'
 import { HistoryTab } from '~/components/admin/update/HistoryTab'
 import { UiTabs } from '~/components/ui/Tabs'
-import { UiCard } from '~/components/ui/Card'
 import { UiButton } from '~/components/ui/Button'
 import { UiErrorTile } from '~/components/ui/ErrorTile'
 import { UiSkeleton } from '~/components/ui/Skeleton'
@@ -87,7 +86,7 @@ export default function AdminUpdatePage() {
         {waiting ? (
           error
             ? <UiErrorTile placement="card" title={t('admin.update.loadError')} onRetry={() => { void load() }} />
-            : <UiCard><UiSkeleton preset="list" rows={5} /></UiCard>
+            : <UiSkeleton framed preset="list" rows={5} />
         ) : (
           <>
             {view === 'home' && <HomeTab status={status!} onReload={() => { void load() }} onChecked={setStatus} />}

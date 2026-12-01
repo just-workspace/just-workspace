@@ -3,11 +3,11 @@
  * 호환이 확인되지 않은 플러그인 경고, 중간 버전 안내. "업데이트 시작"이 단일 확인 절차이다(5분 사전 공지부터 시작).
  * 값이 없는 줄은 렌더링하지 않는다.
  */
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { useI18n } from '~/i18n'
 import { addToast } from '~/composables/useToast'
-import { updateApi, changelogLines, errorCode, formatBytes, jobPath, localized, UPDATE_BASE, type UpdateStatus } from '~/composables/useSystemUpdate'
+import { updateApi, parseChangelog, errorCode, formatBytes, jobPath, localized, UPDATE_BASE, type ChangelogInline, type UpdateStatus } from '~/composables/useSystemUpdate'
 import { useDurationText } from '~/components/layout/UpdateCountdownBanner'
 import { Row, Mono } from '~/components/admin/update/parts'
 import { UiCard } from '~/components/ui/Card'
@@ -16,17 +16,49 @@ import { UiCallout } from '~/components/ui/Callout'
 import { UiEmptyState } from '~/components/ui/EmptyState'
 import { UiTrans } from '~/components/ui/Trans'
 
-/** 변경 내용 카드 — 내용이 없으면 렌더링하지 않는다 */
+/** 글자 단위 → React 요소. 문자열은 React 가 이스케이프한다 — HTML 을 삽입하는 경로는 없다 */
+function Inline({ parts }: { parts: ChangelogInline[] }) {
+  return (
+    <>
+      {parts.map((p, i) => p.t === 'strong'
+        ? <strong key={i} className="font-semibold">{p.v}</strong>
+        : p.t === 'code'
+          ? <code key={i} className="rounded bg-muted px-1 py-px font-mono text-[12.5px]">{p.v}</code>
+          : <span key={i}>{p.v}</span>)}
+    </>
+  )
+}
+
+/** 변경 내용 카드 — 릴리스의 변경 기록 절(마크다운)을 제목·목록·굵게·코드 서식으로 표시한다. 내용이 없으면 렌더링하지 않는다 */
 export function ChangelogCard({ text }: { text: string | null | undefined }) {
   const { t } = useI18n()
-  const lines = changelogLines(text)
-  if (!lines.length) return null
+  const blocks = parseChangelog(text)
+  if (!blocks.length) return null
   return (
     <UiCard className="overflow-hidden" data-testid="update-changelog">
       <h2 className="px-4 py-2.5 text-base font-semibold leading-6">{t('admin.update.notes.changes')}</h2>
-      <ul className="flex list-disc flex-col gap-1 border-t border-border py-3 pl-9 pr-4 text-[13.5px]">
-        {lines.map((l, i) => <li key={i}>{l}</li>)}
-      </ul>
+      <div className="flex flex-col gap-2 break-words border-t border-border px-4 py-3 text-[13.5px] leading-relaxed">
+        {blocks.map((b, i): ReactNode => {
+          if (b.kind === 'heading') {
+            const H = b.level <= 3 ? 'h3' : 'h4'
+            return <H key={i} className={`font-semibold ${b.level <= 3 ? 'mt-1 text-[14px]' : 'text-[13.5px]'}`}><Inline parts={b.inline} /></H>
+          }
+          if (b.kind === 'list') {
+            const L = b.ordered ? 'ol' : 'ul'
+            return (
+              <L key={i} className={`flex flex-col gap-1 pl-5 ${b.ordered ? 'list-decimal' : 'list-disc'}`}>
+                {b.items.map((it, j) => (
+                  <li key={j} style={it.depth ? { marginLeft: `${it.depth * 1.25}rem` } : undefined}><Inline parts={it.inline} /></li>
+                ))}
+              </L>
+            )
+          }
+          if (b.kind === 'code') {
+            return <pre key={i} className="overflow-x-auto rounded-md bg-muted px-3 py-2 font-mono text-[12.5px]">{b.text}</pre>
+          }
+          return <p key={i}><Inline parts={b.inline} /></p>
+        })}
+      </div>
     </UiCard>
   )
 }

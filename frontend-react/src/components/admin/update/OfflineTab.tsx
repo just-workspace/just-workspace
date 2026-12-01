@@ -68,7 +68,7 @@ export function OfflineTab() {
   if (!state) {
     return offline.error
       ? <UiErrorTile placement="card" title={t('admin.update.offline.loadError')} onRetry={() => { void offline.reload() }} />
-      : <UiCard><UiSkeleton preset="list" rows={4} /></UiCard>
+      : <UiSkeleton framed preset="list" rows={4} />
   }
 
   const mode = way ?? bundle?.source ?? 'upload'

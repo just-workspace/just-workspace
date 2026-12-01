@@ -18,7 +18,7 @@ const base: FlowInput = { mode: 'new', network: 'direct', cert: 'auto', zones: [
 const ids = (i: Partial<FlowInput>) => flow({ ...base, ...i }).map(s => (s.skipped ? `${s.id}!` : s.id))
 
 describe('단계 목록 규칙', () => {
-  it('새로 설치 · 직접 연결 · 협업 묶음 — 메일만 켜지고 회의·AI·코드 저장소는 건너뜀', () => {
+  it('새로 설치 · 직접 연결 · 협업 묶음 — 메일만 켜지고 회의·AI·Git 은 건너뜀', () => {
     expect(ids({})).toEqual(['check', 'start', 'domain', 'storage', 'zones', 'mail', 'meet!', 'ai!', 'git!', 'admin', 'summary', 'apply'])
   })
 

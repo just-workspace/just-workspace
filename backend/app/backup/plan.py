@@ -54,7 +54,7 @@ class StackConfig:
     mail_config_path: str = ""            # project_dir 기준(계정·DKIM 키)
     mail_data: str = ""                   # 볼륨 이름 또는 호스트 경로
     mail_state: str = ""
-    # 코드 저장소 구역
+    # Git 구역
     gitea_container: str = ""
     gitea_running: bool = False
     gitea_data: str = ""
@@ -175,19 +175,19 @@ def plan_backup(cfg: StackConfig, kind: str = KIND_FULL, *, include_files: bool 
                                   stdout="mail-state.tar.gz", role="state", ok_codes=_LIVE_TAR_OK))
         elif item == "gitea":
             if not cfg.gitea_container or not cfg.gitea_data:
-                skip(item, "코드 저장소 구역이 없습니다")
+                skip(item, "Git 구역이 없습니다")
                 continue
             # 실행 중에 백업하면 저장소와 DB 가 불일치할 수 있다 — 일시 중지 후 백업하고 재기동한다
             if cfg.gitea_running:
-                steps.append(Step("gitea.stop", "gitea", "코드 저장소 정지",
+                steps.append(Step("gitea.stop", "gitea", "Git 정지",
                                   ("docker", "stop", cfg.gitea_container), timeout=300))
             if cfg.gitea_database:
-                steps.append(Step("gitea.db", "gitea", "코드 저장소 DB 덤프", _pg_dump(cfg, cfg.gitea_database),
+                steps.append(Step("gitea.db", "gitea", "Git DB 덤프", _pg_dump(cfg, cfg.gitea_database),
                                   stdout="gitea-db.dump", role="dump"))
-            steps.append(Step("gitea.data", "gitea", "코드 저장소 데이터", _tar_out(cfg, cfg.gitea_data),
+            steps.append(Step("gitea.data", "gitea", "Git 데이터", _tar_out(cfg, cfg.gitea_data),
                               stdout="gitea-data.tar.gz", role="data"))
             if cfg.gitea_running:
-                steps.append(Step("gitea.start", "gitea", "코드 저장소 다시 시작",
+                steps.append(Step("gitea.start", "gitea", "Git 다시 시작",
                                   ("docker", "start", cfg.gitea_container), always=True, timeout=300))
         elif item in ("plugins-data", "certs", "app-signing"):
             source = {"plugins-data": cfg.plugins_data, "certs": cfg.certs, "app-signing": cfg.app_signing}[item]
@@ -317,16 +317,16 @@ def plan_restore_items(cfg: StackConfig, files_by_item: dict[str, dict[str, str]
                                   _tar_in(cfg, need(cfg.mail_state, "메일 상태 볼륨")), stdin=roles["state"]))
         elif item == "gitea":
             if "dump" in roles:
-                db = need(cfg.gitea_database, "코드 저장소 DB")
-                steps.append(Step("gitea.db.prepare", "gitea", "코드 저장소 DB 비우기", _psql(
+                db = need(cfg.gitea_database, "Git DB")
+                steps.append(Step("gitea.db.prepare", "gitea", "Git DB 비우기", _psql(
                     cfg, f"DROP DATABASE IF EXISTS {_ident(db)} WITH (FORCE)", f"CREATE DATABASE {_ident(db)}"),
                     timeout=600))
-                steps.append(Step("gitea.db", "gitea", "코드 저장소 DB 올리기",
+                steps.append(Step("gitea.db", "gitea", "Git DB 올리기",
                                   ("docker", "exec", "-i", cfg.postgres, "pg_restore", "-U", cfg.db_user, "-d", db,
                                    "--no-owner", "--no-acl", "--exit-on-error"), stdin=roles["dump"]))
             if "data" in roles:
-                steps.append(Step("gitea.data", "gitea", "코드 저장소 데이터 복원",
-                                  _tar_in(cfg, need(cfg.gitea_data, "코드 저장소 볼륨")), stdin=roles["data"]))
+                steps.append(Step("gitea.data", "gitea", "Git 데이터 복원",
+                                  _tar_in(cfg, need(cfg.gitea_data, "Git 볼륨")), stdin=roles["data"]))
         elif item in ("plugins-data", "certs", "app-signing"):
             source = {"plugins-data": cfg.plugins_data, "certs": cfg.certs, "app-signing": cfg.app_signing}[item]
             if "data" in roles:

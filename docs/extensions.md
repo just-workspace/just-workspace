@@ -21,13 +21,13 @@ Just Workspace 의 기능은 세 계층으로 구성된다.
 | `files` | 파일 | `/files` | `/api/files` | 기본 | 활성 |
 | `mail` | 메일 | `/mail` | `/api/mail` | 메일 | 활성 |
 | `chat` | 채팅 | `/chat` | `/api/chat` | 채팅 | 활성 |
-| `calendar` | 캘린더 | `/calendar` | `/api/calendar` | 일정·연락처·할 일 | 활성 |
-| `contacts` | 연락처 | `/contacts` | `/api/contacts` | 일정·연락처·할 일 | 활성 |
-| `tasks` | 할 일 | `/tasks` | `/api/tasks` | 일정·연락처·할 일 | 활성 |
+| `calendar` | 캘린더 | `/calendar` | `/api/calendar` | 캘린더·연락처·할 일 | 활성 |
+| `contacts` | 연락처 | `/contacts` | `/api/contacts` | 캘린더·연락처·할 일 | 활성 |
+| `tasks` | 할 일 | `/tasks` | `/api/tasks` | 캘린더·연락처·할 일 | 활성 |
 | `wiki` | 위키 | `/wiki` | `/api/wiki` | 문서 편집·위키·게시판 | 활성 |
 | `board` | 게시판 | `/board` | `/api/board` | 문서 편집·위키·게시판 | 활성 |
 | `meetings` | 화상회의 | `/meetings` | `/api/meetings` | 회의 | 활성 |
-| `git` | Git | `/code` | `/api/git` | 코드 저장소 | 활성 |
+| `git` | Git | `/code` | `/api/git` | Git | 활성 |
 | `ai` | AI | `/ai` | `/api/ai` | AI 도우미 | **비활성** — AI 제공자 설정 후 활성화한다 |
 | `rbi` | 격리 브라우저 | `/rbi` | `/api/rbi` | 격리 브라우저(애드온) | **비활성** — [rbi.md](rbi.md) |
 

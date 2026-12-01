@@ -74,7 +74,12 @@ export function notifyApiDown(e: unknown) {
   try { window.dispatchEvent(new CustomEvent(API_DOWN_EVENT, { detail: { status: status ?? 0 } })) } catch { /* ignore */ }
 }
 
-const base$fetch: $Fetch = ofetch.create({})
+// 요청 속도 제한(429)의 재시도는 1초 후에 보낸다. ofetch 는 GET 을 1회 재시도하지만 기본 지연이 0 이라,
+// 한도에 걸린 직후 바로 재시도하면 같은 이유로 다시 거부된다(nginx limit_req 는 초당 보충).
+export const RATE_LIMIT_RETRY_MS = 1000
+const base$fetch: $Fetch = ofetch.create({
+  retryDelay: (ctx) => (ctx.response?.status === 429 ? RATE_LIMIT_RETRY_MS : 0),
+})
 
 async function call<T>(request: string, opts: FetchOptions<'json'> = {}): Promise<T> {
   const base = apiBaseUrl()

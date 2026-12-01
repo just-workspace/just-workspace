@@ -201,19 +201,19 @@ describe('Git 활동', () => {
 })
 
 describe('이어서 하기', () => {
-  it('세 탭을 받고, 행은 종류 · 이유, 탭을 바꾸면 그 목록', async () => {
-    api.routes['/api/dashboard/continue'] = (opts) => ({ items: {
+  it('세 탭을 한 요청(tab=all)으로 받고, 행은 종류 · 이유, 탭을 바꾸면 그 목록', async () => {
+    api.routes['/api/dashboard/continue'] = (opts) => ({ tab: opts?.params.tab, tabs: {
       recent: [{ key: 'file:my/a.docx', kind: 'file', name: '로드맵.docx', to: '/files?path=my', reason: 'edited', at: '2020-01-01T00:00:00Z' },
         { key: 'wiki:1', kind: 'wiki', name: '런북', to: '/wiki?space=s&page=1', reason: 'edited_by', actor: '박준호', at: null }],
       favorites: [],
       shared: [{ key: 'shared:9', kind: 'file', name: '지표.jwsheet', to: '/files?view=shared-with-me', reason: 'shared_by', actor: '최수아', at: null }],
-    }[opts?.params.tab as string] })
+    } })
     renderIn(withCtx(<DashboardContinue />).ui)
     expect((await screen.findByRole('link', { name: /로드맵.docx/ })).textContent).toContain('파일 · 1/1 편집')
     expect(screen.getByRole('link', { name: /런북/ }).textContent).toContain('위키 · 박준호님이 수정')
     fireEvent.click(screen.getByRole('tab', { name: '공유받은 것' }))
     expect((await screen.findByRole('link', { name: /지표/ })).textContent).toContain('시트 · 최수아님이 공유')
-    expect(api.calls.filter(c => c.url === '/api/dashboard/continue').map(c => c.opts?.params.tab)).toEqual(['recent', 'favorites', 'shared'])
+    expect(api.calls.filter(c => c.url === '/api/dashboard/continue').map(c => c.opts?.params.tab)).toEqual(['all'])
   })
   it('파일 종류', () => {
     expect(fileKind('a.jwdoc')).toMatchObject({ kind: 'doc', label: 'a', icon: 'file-text' })
@@ -378,6 +378,22 @@ describe('판 조립', () => {
     expect(scroller.style.paddingLeft).toBe('28px')
     expect(dashPadding(true, false)).toBe('16px')
     expect(dashPadding(false, true)).toBe('24px 348px 24px 28px')
+  })
+
+  it('보조 카드는 주 줄 카드가 응답을 받은 뒤에 마운트한다(첫 화면 동시 요청 수 절감)', async () => {
+    let releaseToday: (v: unknown) => void = () => {}
+    api.routes['/api/me/prefs'] = () => ({ prefs: {} })
+    api.routes['/api/dashboard/summary'] = () => null
+    api.routes['/api/dashboard/checklist'] = () => ({ items: [], done_count: 0, total: 0, completed: true, dismissed: true })
+    api.routes['/api/notifications/'] = () => ({ notifications: [] })
+    api.routes['/api/calendar/events'] = () => new Promise((resolve) => { releaseToday = resolve })
+    api.routes['/api/tasks/'] = () => ({ tasks: [] })
+    renderIn(<DashboardHome />)
+    await waitFor(() => expect(api.calls.some(c => c.url === '/api/calendar/events')).toBe(true))
+    await new Promise(r => setTimeout(r, 50))
+    expect(api.calls.some(c => c.url === '/api/tasks/')).toBe(false)                 // 주 줄(오늘)이 아직 응답 대기
+    releaseToday({ events: [] })
+    await waitFor(() => expect(api.calls.some(c => c.url === '/api/tasks/')).toBe(true))
   })
 
   it('빈 보조 카드는 "비어 있는 카드" 묶음으로, 주 줄 카드는 제자리 빈 상태', async () => {

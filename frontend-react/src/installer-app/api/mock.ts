@@ -41,10 +41,10 @@ const zone = (id: string, n: [string, string], s: [string, string], recommend: n
 export const MOCK_ZONES: ZoneRow[] = [
   zone('mail', ['메일', 'Mail'], ['내장 메일 서버 또는 외부 발신 서버', 'Built-in mail server or external relay'], 1000, ['25/tcp', '465/tcp', '587/tcp', '993/tcp'], 'mail'),
   zone('chat', ['채팅', 'Chat'], ['채널, 대화, 음성 채널(회의 구역 필요)', 'Channels, DMs, voice channels (needs Meetings)'], 0),
-  zone('calendar', ['일정·연락처·할 일', 'Calendar, contacts, tasks'], ['달력 동기화 포함', 'Includes calendar sync'], 0),
+  zone('calendar', ['캘린더·연락처·할 일', 'Calendar, contacts, tasks'], ['달력 동기화 포함', 'Includes calendar sync'], 0),
   zone('docs', ['문서 편집·위키·게시판', 'Documents, wiki, boards'], ['문서·시트·발표 자료 함께 편집', 'Co-edit documents, sheets and slides'], 2000),
   zone('meetings', ['회의', 'Meetings'], ['화상 회의, 화면 공유, 녹화 · 녹화 중에는 메모리를 더 씁니다', 'Video calls, screen share, recording · uses more memory while recording'], 1000, ['7881/tcp', '7882-7892/udp', '3478/udp', '4433/udp'], 'meetings'),
-  zone('git', ['코드 저장소', 'Code hosting'], ['Git 호스팅', 'Git hosting'], 500, ['2222/tcp']),
+  zone('git', ['Git', 'Code hosting'], ['Git 호스팅', 'Git hosting'], 500, ['2222/tcp']),
   zone('ai', ['AI 도우미', 'AI assistant'], ['외부 AI 서비스 연결, 웹 검색, 코드 실행', 'External AI provider, web search, code sandbox'], 1000, [], 'ai'),
 ]
 export const MOCK_ADDONS: ZoneRow[] = [

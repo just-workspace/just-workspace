@@ -1,4 +1,4 @@
-"""코드 저장소(Gitea) 구역.
+"""Git(Gitea) 구역.
 
 install
   1. 버전 — 렌더링 단계에서 `.env` 의 `GITEA_IMAGE` 에 이미 기록되어 있다(verified = compose 의 고정 이미지, latest·지정 = 태그).
@@ -125,7 +125,7 @@ def connect(ctx, zone_id: str) -> None:
     client_secret = (entry or {}).get("secret") or secrets.token_hex(24)
     wanted = {
         "secret": client_secret,
-        "client_name": "코드 저장소",
+        "client_name": "Git",
         "trusted": True,
         "redirect_uris": [f"{external}user/oauth2/{AUTH_NAME}/callback"],
         "scopes": ["openid", "email", "profile"],

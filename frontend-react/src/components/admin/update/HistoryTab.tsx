@@ -85,7 +85,7 @@ export function HistoryTab() {
   if (!data) {
     return error
       ? <UiErrorTile placement="card" title={t('admin.update.history.loadError')} onRetry={() => { void reload() }} />
-      : <UiCard><UiSkeleton preset="list" rows={5} /></UiCard>
+      : <UiSkeleton framed preset="list" rows={5} />
   }
   const picked = data.items.find(i => i.id === sel) ?? null
   const who = (r: HistoryItem) => r.actor?.name || (r.trigger === 'auto' ? t('admin.update.trigger.auto') : '')

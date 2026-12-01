@@ -125,6 +125,8 @@ class JoinRoomInfo(BaseModel):
     waiting_room: bool = True
     # 회의에 묶인 채팅 채널 이름(회의 종료 화면 "공유된 파일과 채팅은 #채널에 남아 있습니다") — 없으면 None
     channel_name: str | None = None
+    # 로그인 사용자가 이 회의의 호스트·초대 대상이면 "host" | "invited" — 게스트 절차 없이 회의 화면으로 입장한다
+    member_access: str | None = None
 
 
 class JoinNotifyHost(BaseModel):
@@ -143,6 +145,8 @@ class JoinRequestResponse(BaseModel):
     status: str = "pending"
     token: str | None = None
     livekit_url: str | None = None
+    # status "member"(호스트·초대 대상) — 신청을 만들지 않고 이 방의 회의 화면으로 전환한다
+    room: str | None = None
 
 
 class JoinRequestStatus(BaseModel):

@@ -53,7 +53,7 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 | `SECRET_KEY` | — | 세션 서명 및 DB 내 값의 암호화 키. **변경하면 암호화된 값을 복호화할 수 없다.** SSO 컨테이너와 동일한 값을 사용한다 | 생성 |
 | `INTERNAL_API_KEY` | (비움) | backend 내부 API(`/api/internal/*`) 키 — 메일 서버의 로그인 검증과 LDAP 컨테이너가 사용한다. 비우면 내부 API 가 비활성화된다 | 생성 |
 | `JW_ALLOW_INSECURE_DEFAULTS` | (비움) | `1` 이면 취약하거나 기본값인 비밀값을 거부하지 않고 경고만 기록한다. **개발·테스트 전용** | 수동 |
-| `RP_LAN_IP` / `HAIRPIN_HOST` | (비움) | 컨테이너(코드 저장소·문서 편집기)가 접속 주소로 헤어핀 접속할 때 사용할 주소와 호스트 이름. 문서 편집기의 허용 주소에도 포함된다 | 파생 |
+| `RP_LAN_IP` / `HAIRPIN_HOST` | (비움) | 컨테이너(Git·문서 편집기)가 접속 주소로 헤어핀 접속할 때 사용할 주소와 호스트 이름. 문서 편집기의 허용 주소에도 포함된다 | 파생 |
 | `DOMAIN_ALIAS` | (비움) | 동일한 앱을 다른 도메인으로도 수신하는 경우의 도메인 이름 | 수동 |
 | `ALLOW_NATIVE_APP_ORIGINS` | `false` | 화면을 앱에 내장해 빌드한 모바일 앱의 출처를 허용 목록에 추가한다 | 수동 |
 | `CSRF_ORIGIN_CHECK` | `true` | 쿠키로 인증된 변경 요청의 출처 검사 | 수동 |
@@ -97,12 +97,12 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 
 | 변수 | 기본 | 설명 | 출처 |
 |---|---|---|---|
-| `GITEA_URL` / `GITEA_EXTERNAL_URL` | `http://gitea:3000` / `APP_URL/git/` | 코드 저장소의 내부 주소 / 브라우저 접속 주소 | 고정 / 파생 |
-| `GITEA_TOKEN` | (비움) | backend 가 코드 저장소 API 를 호출하는 관리 토큰 | 구역 |
-| `GITEA_IMAGE` | (비움 = compose 에 고정한 검증된 버전) | 코드 저장소 이미지 | 답변 |
+| `GITEA_URL` / `GITEA_EXTERNAL_URL` | `http://gitea:3000` / `APP_URL/git/` | Git 의 내부 주소 / 브라우저 접속 주소 | 고정 / 파생 |
+| `GITEA_TOKEN` | (비움) | backend 가 Git API 를 호출하는 관리 토큰 | 구역 |
+| `GITEA_IMAGE` | (비움 = compose 에 고정한 검증된 버전) | Git 이미지 | 답변 |
 | `GIT_SSH_PORT` / `GIT_SSH_DOMAIN` | `2222` / `DOMAIN` | Git SSH 의 호스트 포트 / 주소에 표시할 이름 | 고정 / 파생 |
-| `GITEA_DATA_PATH` | `gitea-data` 볼륨 | 코드 저장소 데이터를 저장할 볼륨 또는 호스트 경로 | 수동 |
-| `GITEA_WEBHOOK_SECRET` / `GITEA_WEBHOOK_CHANNEL` | (비움) / `git-notifications` | 코드 저장소 웹훅을 채팅 채널로 수신하는 경우의 서명 키와 채널 | 수동 |
+| `GITEA_DATA_PATH` | `gitea-data` 볼륨 | Git 데이터를 저장할 볼륨 또는 호스트 경로 | 수동 |
+| `GITEA_WEBHOOK_SECRET` / `GITEA_WEBHOOK_CHANNEL` | (비움) / `git-notifications` | Git 웹훅을 채팅 채널로 수신하는 경우의 서명 키와 채널 | 수동 |
 | `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | (비움) | 회의 서버 인증. 비우면 회의가 비활성화된다 | 생성 |
 | `LIVEKIT_URL` / `LIVEKIT_WS_URL` | `http://livekit:7880` / (`APP_URL` 에서 파생) | 회의 서버의 내부 주소 / 브라우저 접속 주소 | 고정 / 수동 |
 | `LIVEKIT_TURN_TLS_PUBLISH` | `443` | 회의 중계의 보안 연결(TURN/TLS)을 게시할 호스트 포트 | 파생(프록시 하단 443, 그 외 5349) |
@@ -127,7 +127,7 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 
 | 변수 | 기본 | 설명 | 출처 |
 |---|---|---|---|
-| `OAUTH_CLIENTS_JSON` | `{}` | 사전 등록 OAuth 클라이언트([4절](#4-oauth_clients_json--정적-클라이언트)). 코드 저장소 구역을 활성화하면 `gitea` 항목이 추가된다 | 구역 |
+| `OAUTH_CLIENTS_JSON` | `{}` | 사전 등록 OAuth 클라이언트([4절](#4-oauth_clients_json--정적-클라이언트)). Git 구역을 활성화하면 `gitea` 항목이 추가된다 | 구역 |
 | `OAUTH_DYNAMIC_CLIENTS_MAX` | `500` | 동적 등록(RFC 7591) 클라이언트의 전체 상한 | 수동 |
 | `SAML_SPS_JSON` | (비움) | SAML SP 등록부(ws-sso, `sso` 프로파일). SP entityID 를 키로 하는 JSON 객체 — 형식은 [sso/README.md](../sso/README.md). 설치 관리자로 설치한 경우에도 `.env` 에서 직접 기재하며, 재작성 시 값이 유지된다 | 수동(유지) |
 | `MCP_PUBLIC_URL` | (비움 = `APP_URL`) | MCP 리소스 서버의 공개 주소(전용 하위 도메인을 사용하는 경우) — [CONNECTOR.md](CONNECTOR.md) | 고정(비움) |
@@ -224,10 +224,10 @@ docker compose exec backend python -m app.cli reset-admin <아이디> --disable-
 
 ## 4. `OAUTH_CLIENTS_JSON` — 정적 클라이언트
 
-backend 의 OAuth 제공자에 사전 등록하는 클라이언트 맵이다(코드 저장소 로그인 · claude.ai MCP 커넥터 등).
+backend 의 OAuth 제공자에 사전 등록하는 클라이언트 맵이다(Git 로그인 · claude.ai MCP 커넥터 등).
 **동적 클라이언트 등록(DCR, RFC 7591)은 구현되어 있다** — discovery 가 `registration_endpoint`(`APP_URL/oauth/register`)를 광고하며,
 claude.ai 등의 MCP 클라이언트는 커넥터 URL 을 입력하고 로그인하면 자동 등록된다. 동적 클라이언트는 `mcp:read` 전용 및 https 정확 일치
-redirect_uri 로 제한되며 시크릿은 해시로 저장된다. 정적 맵은 코드 저장소 로그인 또는 `mcp:write` 가 필요한 고정 클라이언트에 사용한다.
+redirect_uri 로 제한되며 시크릿은 해시로 저장된다. 정적 맵은 Git 로그인 또는 `mcp:write` 가 필요한 고정 클라이언트에 사용한다.
 데스크톱 앱 클라이언트(`desktop-app`, public + 루프백 리다이렉트)는 backend 에 내장되어 있으므로 등록할 필요가 없다.
 
 | 필드 | 필수 | 설명 |
@@ -236,7 +236,7 @@ redirect_uri 로 제한되며 시크릿은 해시로 저장된다. 정적 맵은
 | `redirect_uris` | 예 | 콜백 허용 목록. **정확 일치만 허용**(와일드카드/prefix 금지). public 클라이언트의 루프백은 포트를 무시한다(RFC 8252) |
 | `scopes` | 권장 | 요청 가능한 최대 스코프. 초과 요청은 `/authorize` 에서 거부한다. 생략하면 OIDC 전용 클라이언트로 취급한다 |
 | `public` / `trusted` | 아니오 | public = 시크릿 없이 PKCE 만 사용, trusted = 동의 화면 생략(1st-party) |
-| `pkce_optional` | 아니오 | `true` 이면 PKCE 없는 인가 요청을 허용한다. **모든 클라이언트는 PKCE(S256)가 필수**이며, PKCE 를 전송하지 못하는 기존 비공개 클라이언트에 한해 지정한다(public·MCP 스코프에는 적용되지 않는다). 적용될 때마다 로그를 기록한다. 코드 저장소 구역의 `gitea` 항목에는 설치 관리자가 지정한다 |
+| `pkce_optional` | 아니오 | `true` 이면 PKCE 없는 인가 요청을 허용한다. **모든 클라이언트는 PKCE(S256)가 필수**이며, PKCE 를 전송하지 못하는 기존 비공개 클라이언트에 한해 지정한다(public·MCP 스코프에는 적용되지 않는다). 적용될 때마다 로그를 기록한다. Git 구역의 `gitea` 항목에는 설치 관리자가 지정한다 |
 | `post_logout_redirect_uris` | 아니오 | RP-Initiated Logout(`/oauth/logout`) 후 복귀를 허용할 주소 목록. 정확 일치만 허용한다 |
 | `grant_types` | 아니오 | 허용 grant. 기본 `["authorization_code", "refresh_token"]`. 서버 간 호출용 `client_credentials` 는 여기에 명시한 비공개 클라이언트만 사용할 수 있다(`sub`=client_id, 리프레시·ID 토큰 없음, `openid`·`profile`·`email`·`groups`·`mcp:*` 스코프 제외) |
 | `jwks` | 아니오 | `private_key_jwt`(RFC 7523) 클라이언트 인증용 공개키. `{"keys": [JWK, …]}` 형식의 인라인 값만 허용한다(외부 URL 은 조회하지 않는다). RS256·ES256, assertion 만료는 10분 이내, `jti` 는 1회용 |
@@ -291,7 +291,7 @@ claude.ai 커넥터 고정 등록 예(읽기 전용):
 - 엔드포인트: introspection(RFC 7662) `/oauth/introspect` — 클라이언트 인증 필수, 요청 클라이언트에게 발급된 토큰만 `active`(trusted 정적 클라이언트는 전체). revocation(RFC 7009) `/oauth/revoke` — 리프레시 토큰과 액세스 토큰 모두 폐기한다(액세스 토큰은 `jti` 를 만료 시각까지 Redis 에 기록하며, Redis 장애 시에는 폐기 여부를 확인하지 않는다). RP-Initiated Logout `/oauth/logout`(`end_session_endpoint`) — 유효한 `id_token_hint` 의 사용자가 현재 세션 사용자와 같으면 즉시 로그아웃하고, 그 외에는 확인 화면을 표시한다. 로그아웃은 다른 RP 로의 백채널 로그아웃도 함께 전송한다. userinfo 는 GET·POST 를 모두 허용한다.
 - 리프레시 토큰은 사용 시마다 교체되며, 재사용이 탐지되면 해당 체인 전체를 폐기한다. 인가 코드가 재사용되면 해당 코드로 발급한 토큰을 폐기한다.
 - 클라이언트 인증: `client_secret_post`·`client_secret_basic`(id·secret 은 URL 인코딩), `private_key_jwt`, public 클라이언트는 `none`. 한 요청에 두 방식을 함께 사용하면 거부한다.
-- 디스커버리: `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`(루트), `/oauth/.well-known/openid-configuration`(코드 저장소가 사용한다),
+- 디스커버리: `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`(루트), `/oauth/.well-known/openid-configuration`(Git 서버가 사용한다),
   보호 리소스 메타데이터(RFC 9728) `/.well-known/oauth-protected-resource[/api/mcp/read]`.
 
 ## 5. 리포 제외 대상 (`.gitignore`)

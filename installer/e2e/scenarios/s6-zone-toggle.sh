@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S6 설치 후 구역 활성화·비활성화 — 최소 프리셋으로 설치한 후 내부 API 로 채팅 → 문서 → 코드 저장소를 활성화하고, 문서와 코드 저장소를 비활성화한다.
+# S6 설치 후 구역 활성화·비활성화 — 최소 프리셋으로 설치한 후 내부 API 로 채팅 → 문서 → Git 을 활성화하고, 문서와 Git 을 비활성화한다.
 # 내부 API 는 backend 의 호출 방식과 동일하게(backend 컨테이너 내에서, 전달받은 주소·키로) 호출한다.
 . "$(dirname "$0")/../lib.sh"
 
@@ -59,7 +59,7 @@ check "문서 편집기 준비" wait_ready ws-onlyoffice 300
 contains "discovery 응답" "<wopi-discovery>" "$(ws_curl "$WS/onlyoffice/hosting/discovery" | head -c 200)"
 expect "/api/health zones" '["chat", "docs"]' "$(health_zones)"
 
-say "코드 저장소 켜기"
+say "Git 켜기"
 toggle enable git '{"version":"tested"}'
 expect "JW_ZONES" "core,chat,docs,git" "$(env_value JW_ZONES)"
 contains "COMPOSE_PROFILES 에 gitea" "gitea" "$(env_value COMPOSE_PROFILES)"
@@ -81,7 +81,7 @@ expect "문서 편집기 컨테이너는 없다" "" "$(docker ps -aq --filter na
 expect "/api/health zones" '["chat", "git"]' "$(health_zones)"
 check "켜 둔 구역은 그대로(Gitea)" container_ready ws-gitea
 
-say "코드 저장소 끄기 — 데이터는 남는다"
+say "Git 끄기 — 데이터는 남는다"
 toggle disable git
 expect "Gitea 컨테이너는 없다" "" "$(docker ps -aq --filter name='^ws-gitea$')"
 check "Gitea 데이터 볼륨은 남는다" docker volume inspect ws-gitea-data

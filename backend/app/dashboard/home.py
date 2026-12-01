@@ -1,6 +1,7 @@
 """홈 대시보드 카드 조회 — 이어서 하기 · 팀 · 내 저장 공간.
 
-- GET /api/dashboard/continue?tab=recent|favorites|shared : "이어서 하기" 한 목록(파일·문서·시트·위키·채널·게시글)
+- GET /api/dashboard/continue?tab=recent|favorites|shared|all : "이어서 하기" 한 목록(파일·문서·시트·위키·채널·게시글).
+    all 은 세 탭을 한 응답({"tabs": {recent, favorites, shared}})으로 반환한다(홈 첫 화면의 요청 수 절감)
     recent    = 최근 연 파일(files_recent) + 본인이 작성하거나 수정한 위키 문서 + 읽지 않은 채널
     favorites = 파일 즐겨찾기(file_stars) + 게시글 북마크(post_bookmarks)
                 ※ 모듈별 즐겨찾기 현황: 파일 별표·게시글 북마크만 개인 즐겨찾기에 해당한다.
@@ -214,9 +215,15 @@ async def continue_items(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """이어서 하기 — 탭 하나의 목록(시각 최신순)."""
+    """이어서 하기 — 탭 하나의 목록(시각 최신순). tab=all 이면 세 탭을 한 응답으로 반환한다({"tabs": {탭: 목록}})."""
+    if tab == "all":
+        return {"tab": "all", "tabs": {tb: await _continue_tab(db, user, tb, limit) for tb in TABS}}
     if tab not in TABS:
         tab = "recent"
+    return {"tab": tab, "items": await _continue_tab(db, user, tab, limit)}
+
+
+async def _continue_tab(db: AsyncSession, user: User, tab: str, limit: int) -> list[dict]:
     uid = str(user.id)
     if tab == "recent":
         rows = await _recent_files(db, user, limit) + await _recent_wiki(db, uid, limit) + await _unread_channels(db, uid, 3)
@@ -224,7 +231,7 @@ async def continue_items(
         rows = await _favorites(db, user, limit)
     else:
         rows = await _shared(db, user)
-    return {"tab": tab, "items": _by_time(rows)[:limit]}
+    return _by_time(rows)[:limit]
 
 
 # ─── 팀 ───

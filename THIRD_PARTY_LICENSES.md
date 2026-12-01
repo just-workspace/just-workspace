@@ -210,7 +210,7 @@ apt: `docker-ce-cli` · `docker-compose-plugin`(Apache-2.0), `ca-certificates`. 
 | sharp · @img/sharp-linux-x64 | 0.35.5 | Apache-2.0 | |
 | @img/sharp-libvips-linux-x64 | 1.3.4 | **LGPL-3.0-or-later** | libvips 및 이에 포함된 libwebp(BSD-3-Clause)·librsvg(LGPL-2.1+) 등. 별도 공유 라이브러리 |
 | ws | 8.23.0 | MIT | |
-| chromium · chromium-common (데비안) | 156.0.8078.79-1~deb12u1 | BSD-3-Clause 외 Chromium 고지(내장 FFmpeg 는 LGPL-2.1+) | |
+| chromium · chromium-common (데비안) | 156.0.8078.114-1~deb12u1 | BSD-3-Clause 외 Chromium 고지(내장 FFmpeg 는 LGPL-2.1+) | |
 | fonts-liberation2 · fonts-noto-cjk | 2.1.5-1 · 1:20220127+repack1-1 | OFL-1.1 | WOFF2 로 변환·서브셋하여 포함한다 |
 | fonts-dejavu-core | 2.37-6 | Bitstream Vera 계열 자유 라이선스 | 〃 |
 | iproute2 | 6.1.0-3 | **GPL-2.0** | 별도 실행 파일 |

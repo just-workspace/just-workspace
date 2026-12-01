@@ -22,7 +22,7 @@ npm 의존성에는 GPL 계열이 없다. LGPL 은 libvips 하나이다 — shar
 | 구성요소 | 버전 | 라이선스 | 비고 |
 |---|---|---|---|
 | node:22.23.5-bookworm-slim(다이제스트 고정) | 22.23.5 | MIT · Debian 12 패키지 각자 | 베이스 |
-| chromium · chromium-common | 156.0.8078.79-1~deb12u1 | BSD-3-Clause 외 Chromium 고지 | 헤드리스, 관리 정책 |
+| chromium · chromium-common | 156.0.8078.114-1~deb12u1 | BSD-3-Clause 외 Chromium 고지 | 헤드리스, 관리 정책 |
 | fonts-liberation2 | 2.1.5-1 | OFL-1.1 | 원격 렌더 + 고정 묶음(WOFF2 변환·unicode-range 서브셋) |
 | fonts-dejavu-core | 2.37-6 | Bitstream Vera / Arev 계열 자유 라이선스 | 〃 |
 | fonts-noto-cjk | 1:20220127+repack1-1 | OFL-1.1 | 〃(KS X 1001 상용·희귀·한자 조각) |

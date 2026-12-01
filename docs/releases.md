@@ -13,6 +13,7 @@
 | 채널 파일·릴리스 목록 | 채널 리포 `just-workspace/releases` 의 정적 파일 |
 | 이미지 | `ghcr.io/just-workspace/just-workspace-<이름>` |
 | 설치 파일·오프라인 번들 | 소스 리포의 GitHub Releases 첨부 |
+| 소스 묶음(이미지에 포함된 제3자 카피레프트 구성 요소의 대응 소스) | 소스 리포의 GitHub Releases 첨부(태그 `v<버전>`) |
 
 주소는 전부 설정값이다([주소 설정값](#주소-설정값)). 위치를 이전하더라도 도구의 변경은 필요하지 않다.
 
@@ -136,6 +137,7 @@ python -m jwrelease verify --repo . --pubkey cosign.pub
 2. **태그** — `git tag v1.1.0-beta.1 && git push <원격> v1.1.0-beta.1`. 태그와 `VERSION` 이 불일치하면 빌드가 중단된다.
 3. **빌드(CI)** — `.github/workflows/build-images.yml` 이 자체 빌드 이미지를 전부 빌드하여 게시하고 `digests.json` 을 산출물로 생성한다. 수동 실행도 가능하다(버전 입력).
 4. **다이제스트 수령** — 해당 실행의 산출물 `digests` 를 내려받는다.
+   빌드가 성공하면 `.github/workflows/source-bundles.yml` 이 이어서 실행되어 소스 묶음을 태그 `v<버전>` 의 GitHub 릴리스에 첨부한다([소스 묶음](#소스-묶음)). 릴리스가 없으면 **초안**으로 생성한다.
 5. **manifest 생성**
    ```bash
    python -m jwrelease make-manifest --digests digests.json \
@@ -159,6 +161,9 @@ python -m jwrelease verify --repo . --pubkey cosign.pub
    `retag` 은 레지스트리 API 로 고정 다이제스트의 manifest 를 바이트 그대로 받아(`GET /v2/<저장소>/manifests/<다이제스트>`) 같은 형식으로 `PUT /v2/<저장소>/manifests/<태그>` 한다. 받은 바이트의 sha256 이 다이제스트와 다르거나 레지스트리가 다른 다이제스트로 저장하면 중단한다. `docker buildx imagetools create` 는 새 색인으로 재포장하여 다이제스트가 달라지므로 사용하지 않는다.
    쓰기 권한의 자격 증명은 환경변수 `JWRELEASE_REGISTRY_USER`·`JWRELEASE_REGISTRY_PASSWORD`(토큰 가능), 지정하지 않으면 docker 설정(`docker login` 결과 — `credHelpers`·`auths`·`credsStore`)에서 읽는다.
    승격한 버전의 git 태그(`v1.1.0`)를 푸시하더라도 CI 는 빌드를 수행하지 않는다(빌드 트리거는 Beta 태그와 수동 실행에 한정된다).
+
+8. **GitHub 릴리스 게시** — 소스 묶음 워크플로의 완료를 확인한다(색인 `sources-<버전>-index.json`·`-index.md`·`-SHA256SUMS` 가 첨부되어 있을 것). 해당 워크플로가 생성한 초안은 `gh release edit v<버전> --draft=false --notes-file <변경 내용>` 으로 게시하고, 그 밖의 첨부 파일(설치 파일·오프라인 번들)은 `gh release upload v<버전> <파일>` 로 추가한다. 릴리스를 먼저 `gh release create` 로 생성한 경우에는 워크플로가 자산만 첨부한다.
+   승격한 Stable(`v1.1.0`)에는 이미지가 다시 빌드되지 않으므로 소스 묶음 워크플로를 수동 실행하여 첨부한다 — 입력 `version=1.1.0`, `digests_version=1.1.0-beta.N`(승격 원본). 이미지 다이제스트가 같으므로 묶음의 내용은 Beta 와 같고 파일 이름의 버전만 다르다.
 
 Beta 를 거치지 않고 Stable 을 직접 게시하려면 6번에서 `--channel stable` 을 사용한다(해당 릴리스는 beta 채널에도 포함된다).
 
@@ -188,6 +193,7 @@ Beta 를 거치지 않고 Stable 을 직접 게시하려면 6번에서 `--channe
 | `verify` | 채널 디렉터리(`--repo`) 또는 주소(`--url`)의 채널·manifest 를 공개 키로 전부 검증 |
 | `refresh` | 릴리스 없이 채널 파일의 만료만 갱신(순번 +1) |
 | `bundle plan / index / pack / verify` | 오프라인 번들 |
+| `sources images / collect / index` | 소스 묶음 — 이미지 이름 목록, 이미지별 패키지 목록·소스 묶음 작성(docker 필요), 색인·SHA256SUMS 작성 |
 
 ### 승격 및 표시 버전
 
@@ -272,6 +278,75 @@ python -m jwrelease bundle verify just-workspace-1.1.0-offline.tar --pubkey rele
 - `docker load` 는 레지스트리 다이제스트를 복원하지 못한다. 따라서 번들의 이미지는 태그로 저장한다 — 자체 빌드 이미지는 `저장소:<버전>`, 외부 이미지(`--include-third-party`)는 `저장소:jw-<다이제스트 앞 12자>`. 오프라인 설치는 색인의 `images[].tag` 로 이미지를 참조한다.
 - **검수 서버에서의 검증 범위.** 릴리스 도구로 실제 `docker save` 번들을 생성하고(`bundle plan` → `index` → 서명 → `pack` → `verify`), 레지스트리와 채널을 차단한 서버에 업로드하여 검증·추가 이미지 판정을 거친 후 번들과 이미지 파일만으로 업데이트를 완료하였다([installer.md](installer.md) 13절의 `u8`). 색인·패키징·검증의 형식은 테스트로도 고정되어 있다. 검증하지 못한 항목은 실제 서명 키로 생성한 번들과, 수 GB 규모의 번들을 프런트 프록시를 경유하여 업로드하는 경우다.
 
+## 소스 묶음
+
+자체 빌드 이미지에는 베이스 배포판과 빌드 단계에서 설치한 제3자 프로그램이 포함되며, 그중 다수가 GPL·LGPL·MPL 등 카피레프트 라이선스의 바이너리이다(구성 요소별 목록은 [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md)). 이미지를 배포하는 자로서 해당 바이너리의 대응 소스를 제공하기 위하여, 릴리스마다 이미지별 소스 묶음을 GitHub 릴리스 자산으로 첨부한다.
+
+### 자산
+
+| 파일 | 내용 |
+|---|---|
+| `sources-<버전>-<이미지>.tar.zst` | 이미지 하나의 소스 묶음. 파일당 한도(2 GiB)를 넘으면 `sources-<버전>-<이미지>.tar.zst.part01`, `.part02` … 로 분할한다 |
+| `sources-<버전>-index.json` | 전체 목록(기계 판독) — 이미지별 운영체제 패키지·언어 패키지·소스 항목·자산 |
+| `sources-<버전>-index.md` | 전체 목록(사람이 읽는 형식) |
+| `sources-<버전>-SHA256SUMS` | 위 파일 전부의 SHA-256(`sha256sum -c` 형식) |
+
+- 분할본은 파일 경계에서 분할하며, 각각 독립된 tar.zst 이다. 하나씩 풀거나 `cat sources-<버전>-<이미지>.tar.zst.part* | zstd -d | tar -xi` 로 한 번에 푼다.
+- 묶음 내부 구성: `<이미지>/inventory.json`·`inventory.md`(해당 이미지의 목록), `<이미지>/deb/<소스>_<버전>/`(`.dsc`·원본·데비안 변경분), `<이미지>/apk/<origin>_<버전>/`(APKBUILD·패치·원본), `<이미지>/pypi/…`(sdist), `<이미지>/npm/…`, `<이미지>/download/…`.
+- 같은 소스 패키지가 여러 이미지에 포함되면 이미지마다 중복하여 묶는다 — 이미지 하나의 묶음만으로 해당 이미지의 대응 소스가 완결되도록 하기 위함이다.
+
+### 목록과 판정
+
+| 구분 | 목록의 출처 | 라이선스 판정 근거 |
+|---|---|---|
+| 데비안 패키지 | `/var/lib/dpkg/status`(distroless 는 `status.d/`) — `dpkg-query` 의 `source:Package`·`source:Version` 과 같은 규칙 | `/usr/share/doc/<패키지>/copyright`. DEP-5 형식이면 문단별 `License:`(패키징 파일 `debian/*` 에만 적용되는 문단 제외), 자유 형식이면 본문 |
+| 알파인 패키지 | `/lib/apk/db/installed` | 라이선스 필드(`L:`), 소스는 origin(`o:`)·aports 커밋(`c:`) |
+| 파이썬 패키지 | `site-packages/*.dist-info` | 배포 메타데이터(`License-Expression`·`License`·분류자) |
+| npm 패키지 | `node_modules/*/package.json` | `license` 필드 |
+| 빌드 시 내려받는 구성 요소 | `release/sources-extras.json` 의 `downloads` | 같은 파일의 `license` |
+
+- 카피레프트로 판정하는 계열: GPL·LGPL·AGPL·GFDL·MPL·EPL·CDDL·CPL·IPL·EUPL·OSL·CeCILL·APSL·Sleepycat·MS-RL·QPL. 택일 라이선스(`GPL-2+ or BSD` 등)에 카피레프트 선택지가 있으면 카피레프트로 본다. 판정 근거가 없는 항목(copyright 파일 없음 등)도 소스를 확보한다.
+- 데비안 패키지의 `Built-Using`·`Static-Built-Using` 에 기재된 정적 링크 라이브러리의 소스 패키지도 확보 대상이다.
+- 순수 파이썬·JavaScript 패키지는 이미지 안의 파일이 곧 소스이므로 묶지 않고 목록에 그 사실과 위치를 기재한다. 네이티브 바이너리를 포함한 패키지(바이너리 휠 등)는 소스 배포물을 묶는다 — 휠의 소스가 다른 이름으로 배포되는 경우(`psycopg-binary` → `psycopg-c`)는 `sources-extras.json` 의 `pypi_sdist_map` 에 기재한다.
+- Dockerfile 이 `curl`·`wget` 으로 내려받는 주소는 전부 `sources-extras.json` 에 구성 요소(`downloads`) 또는 제외 사유(`ignore_urls`)로 기재하여야 한다. `release/tests/test_sources.py` 가 대조한다.
+
+### 소스 확보 경로
+
+| 구분 | 경로 |
+|---|---|
+| 데비안 | 이미지와 같은 배포판의 데비안 컨테이너에서 deb-src(본 저장소·updates·backports·security)를 활성화하고 `apt-get source --download-only <소스>=<버전>`. 저장소에 해당 버전이 없으면 snapshot.debian.org 의 해시 주소에서 내려받는다(SHA-1 확인) |
+| 알파인 | 이미지와 같은 배포판의 알파인 컨테이너에서 aports 의 APKBUILD(패키지의 커밋, 없으면 배포판 태그)를 받고 `source=` 의 파일을 받는다(원 주소 → distfiles.alpinelinux.org). APKBUILD 의 `sha512sums` 로 확인한다 |
+| PyPI | 해당 버전의 sdist(SHA-256 확인) |
+| npm | 레지스트리의 패키지 묶음(integrity 확인) + `npm_extra_sources` 의 원 소스 주소 |
+| 빌드 시 다운로드 | `downloads[].source_urls`(버전은 이미지를 빌드한 리비전의 Dockerfile `ARG` 기본값) |
+
+확보하지 못한 항목은 목록에 상태 `missing` 과 사유를 기재한다(데비안 외 저장소의 패키지 등). 워크플로는 이 경우에도 중단하지 않는다 — 색인의 `totals.sources_by_status.missing` 을 게시 전에 확인한다.
+
+### 워크플로
+
+`.github/workflows/source-bundles.yml` — `build-images` 의 성공 완료 또는 수동 실행(입력: `version`, 선택 `build_run_id`·`digests_version`)으로 기동된다.
+
+1. `prepare` — 해당 빌드 실행의 산출물 `digests` 를 받는다(수동 실행에서 `build_run_id` 를 생략하면 digests 의 버전이 일치하는 최근 성공 실행을 찾는다. 산출물 보존 기간은 90일). 태그 `v<버전>` 의 릴리스가 없으면 초안으로 생성한다(`--verify-tag` — 태그가 없으면 중단).
+2. `collect` — 이미지마다 1개 작업. 러너의 기본 도구를 삭제하여 디스크를 확보하고 결과를 임시 디스크(`/mnt`)에 둔다. `jwrelease sources collect` 로 묶음을 만들어 릴리스에 첨부한다(`--clobber`).
+3. `index` — 모든 이미지가 성공하면 목록 조각을 병합하여 색인 두 개와 `SHA256SUMS` 를 첨부한다.
+
+도구와 `sources-extras.json` 은 워크플로를 실행하는 리비전의 것을, Dockerfile 은 `digests.json` 의 `commit`(이미지를 빌드한 리비전)의 것을 사용한다. 따라서 본 기능 이전의 릴리스에도 수동 실행으로 첨부할 수 있다. 서명은 수행하지 않는다.
+
+### 수동 실행
+
+docker 와 Python 3.10 이상, zstd(Python 3.14 이상이면 표준 라이브러리, 그 외에는 `zstd` 명령)가 필요하다.
+
+```bash
+python -m jwrelease sources collect --digests digests.json --out out --work work            # 전 이미지
+python -m jwrelease sources collect --digests digests.json --only docconv --out out           # 이미지 하나
+python -m jwrelease sources collect --image sso=ghcr.io/just-workspace/just-workspace-sso@sha256:… --version 1.1.0-beta.1 --out out
+python -m jwrelease sources index --version 1.1.0-beta.1 --out out --fragments-dir out        # 색인·SHA256SUMS
+```
+
+- 이미지는 실행하지 않는다. `docker create` 로 만든 컨테이너를 `docker export` 하여 필요한 파일만 읽고 즉시 삭제한다. 소스 내려받기에는 `debian:<배포판>-slim`·`alpine:<버전>` 임시 컨테이너(`--rm`)를 사용한다.
+- `--work` 는 내려받은 소스의 캐시이다. 여러 이미지를 한 번에 처리하면 공통 소스 패키지를 한 번만 내려받는다.
+- `collect` 는 이미지마다 묶음과 목록 조각 `inventory-<이미지>.json`(색인의 입력이며 릴리스 자산이 아님)을 쓴다. `--index` 를 지정하면 처리한 이미지로 색인도 작성한다.
+
 ## 주소 설정값
 
 기본값은 `release/jwrelease/config.py` 에 정의되어 있다. 설정 파일(`--config settings.json`, 예시 `release/examples/settings.json`) 또는 환경변수로 재지정한다. 우선순위는 환경변수 > 설정 파일 > 기본값.
@@ -312,6 +387,8 @@ python -m jwrelease bundle verify just-workspace-1.1.0-offline.tar --pubkey rele
 }
 ```
 
+소스 묶음 워크플로(`.github/workflows/source-bundles.yml`)는 [소스 묶음](#소스-묶음)에 기술한다.
+
 ## 테스트
 
 ```bash
@@ -332,6 +409,9 @@ docker·네트워크 없이 실행된다. compose 의 이미지 구성이 변경
 - **앱 설치 파일은 사이트별로 개별 빌드하는 구조**이므로 현재는 릴리스에 포함할 공용 파일이 없다. `apps[]` 는 형식만 정의되어 있다.
 - **동일 순번의 상이한 파일**은 구별하지 않는다. 수신 측은 순번의 감소만 차단한다.
 - **시각.** 만료 판정은 수신 서버의 시계에 의존한다. 시각 오차가 큰 서버는 채널을 거부하거나 만료된 파일을 수용할 수 있다.
+- **소스 묶음의 판정 범위.** 패키지 관리자(dpkg·apk·pip·npm)가 기록한 구성 요소와 `sources-extras.json` 에 기재한 다운로드만 대상으로 한다. 패키지 관리자 밖의 파일(베이스 이미지가 소스에서 빌드한 Python·Node.js 실행 파일, Go 실행 파일에 정적 링크된 모듈)과 바이너리 휠·npm 패키지에 동봉된 공유 라이브러리(`*.libs/`)는 자동으로 목록화하지 않는다 — 현재 해당 구성 요소는 허용적 라이선스이거나 `sources-extras.json` 에 기재되어 있다.
+- **소스 묶음의 판정은 보수적이다.** 택일 라이선스와 판정 불가 항목을 카피레프트로 간주하므로 묶음에 필요 이상의 소스가 포함될 수 있다. 글꼴(OFL 등)은 카피레프트 계열로 보지 않는다.
+- **소스 묶음 워크플로는 실제 GitHub 러너에서 실행하지 못하였다.** 도구(`sources collect`·`index`)는 1.1.0-beta.1 의 공개 이미지 8개(sso·ldap·frontend-react·backend·docconv·mailserver·rbi-mirror·audiorelay)에 대하여 Linux docker 호스트에서 실행하여 묶음·색인·`SHA256SUMS`·분할(한도를 낮춘 시험)을 확인하였다. 나머지 3개(rbi-netfilter·sandbox·installer)는 같은 베이스(Debian 13)의 경로이다.
 
 ## 설치 관리자가 사용하는 함수
 

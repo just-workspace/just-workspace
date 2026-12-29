@@ -464,6 +464,10 @@ async def test_stored_key_is_not_reused_for_another_host(db):
     assert await conn.connection_secret(db, c) == "sk-2"
     await conn.update_connection(db, c, {"kind": "gemini", "base_url": ""})             # 종류 변경 — 이전 키 삭제
     assert await conn.connection_secret(db, c) == ""
+    # 키를 사용하지 않는 인증 방식으로 변경하면 키를 다시 요구하지 않고 이전 키를 삭제한다
+    w = await conn.create_connection(db, {"kind": "anthropic", "api_key": "sk-3", "models": [{"id": "m"}]})
+    await conn.update_connection(db, w, {"auth_mode": "wif", "base_url": "https://proxy.example"})
+    assert w.auth_mode == "wif" and not w.api_key_enc
 
 
 @pytest.mark.asyncio

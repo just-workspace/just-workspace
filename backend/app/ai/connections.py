@@ -513,8 +513,9 @@ async def apply_connection(db, c: AIConnection, data: dict, *, creating: bool) -
     elif creating:
         c.api_key_enc = ""
     elif c.api_key_enc and not same_server(*before, c.kind, c.base_url):
-        # 저장된 키는 저장 당시의 서버로만 전송한다(감사 126 과 같은 유형). 제공자 종류를 변경하면 이전 키는 사용할 수 없으므로 삭제한다
-        if c.kind == before[0]:
+        # 저장된 키는 저장 당시의 서버로만 전송한다(감사 126 과 같은 유형). 제공자 종류를 변경했거나 키를 사용하지 않는 인증 방식이면
+        # 이전 키는 필요하지 않으므로 삭제한다
+        if c.kind == before[0] and c.auth_mode == "api_key":
             raise ConnectionError_(KEY_REENTRY_MSG)
         c.api_key_enc = ""
     if data.get("options") is not None or creating:

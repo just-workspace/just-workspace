@@ -492,6 +492,13 @@ async def set_user_provider(db, uid: str, *, kind=None, model=None, base_url=Non
     effective_base = base_url if base_url is not None else await _get(db, p + "base_url")
     if effective_kind or effective_base:
         await personal_target(db, effective_kind, effective_base)
+    if api_key is None and await _get(db, p + "api_key"):
+        # 저장된 키는 저장 당시의 서버로만 전송한다(connections.apply_connection 과 같은 규칙)
+        old_kind = await _get(db, p + "kind")
+        if not _conn.same_server(old_kind, await _get(db, p + "base_url"), effective_kind, effective_base):
+            if effective_kind == old_kind:
+                raise ValueError(_conn.KEY_REENTRY_MSG)
+            api_key = ""
     # 연결 대상이 변경되면 "연결 확인됨" 표시를 제거한다(재시험 필요)
     if (kind is not None and kind != await _get(db, p + "kind")) or \
             (base_url is not None and base_url != await _get(db, p + "base_url")) or api_key is not None:

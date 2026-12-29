@@ -92,3 +92,37 @@ async def test_personal_requires_explicit_exception_even_for_default_ollama(db):
         await ai_config.set_user_provider(db, "alice", kind="ollama", model="m")
     with pytest.raises(ValueError):
         await ai_config.set_governance(db, user_provider_allowlist=["*.example.com:443"])
+
+
+async def test_personal_stored_key_stays_with_its_server(db, monkeypatch):
+    """저장된 개인 키는 저장 당시의 서버로만 전송한다 — 설정의 저장과 연결 시험에 모두 적용한다."""
+    from unittest.mock import AsyncMock
+
+    from app.mcp.filetools import safe_fetch
+
+    monkeypatch.setattr(safe_fetch, "_lookup", AsyncMock(return_value=["93.184.216.34"]))
+    probe = AsyncMock(return_value=[])
+    monkeypatch.setattr(ai_router, "list_models", probe)
+    await ai_config.set_governance(db, allow_user_keys=True)
+    alice = await db.get(User, "alice")
+
+    async def put(**kw):
+        await ai_router.put_my_provider(ai_router.MyProviderUpdate(**kw), user=alice, db=db)
+
+    async def probed(**kw) -> str:
+        await ai_router.test_my_provider(ai_router.MyProviderTest(**kw), user=alice, db=db)
+        return probe.await_args.args[0].api_key
+
+    async def stored() -> str:
+        return (await ai_config.get_user_provider_config(db, "alice", reveal_key=True))["api_key"]
+
+    await put(kind="openai", model="m", api_key="sk-mine")
+    assert await probed(kind="openai") == "sk-mine"
+    assert await probed(kind="openai", base_url="https://other.example.com") == ""
+    with pytest.raises(HTTPException) as e:
+        await put(base_url="https://other.example.com")
+    assert e.value.status_code == 400 and await stored() == "sk-mine"
+    await put(base_url="https://other.example.com", api_key="sk-other")
+    assert await stored() == "sk-other"
+    await put(kind="anthropic", base_url="")                 # 제공자의 변경 — 이전 키는 사용할 수 없으므로 삭제한다
+    assert await stored() == ""

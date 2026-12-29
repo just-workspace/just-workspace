@@ -1079,7 +1079,9 @@ async def test_my_provider(body: MyProviderTest, user: User = Depends(get_curren
         if kind not in SUPPORTED:
             raise HTTPException(status_code=400, detail=f"unsupported provider: {kind}")
         stored = await ai_config.get_user_provider_config(db, user.id, reveal_key=True)
-        key = body.api_key if body.api_key else (stored["api_key"] if stored["kind"] == kind else "")
+        # 저장된 키는 저장 당시의 서버로만 전송한다
+        same = ai_conn.same_server(stored["kind"], stored["base_url"], kind, body.base_url or "")
+        key = body.api_key if body.api_key else (stored["api_key"] if same else "")
         try:
             target = await ai_config.personal_target(db, kind, body.base_url or "")
         except ValueError as exc:

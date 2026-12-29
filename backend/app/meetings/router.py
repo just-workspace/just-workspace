@@ -799,6 +799,15 @@ async def start_recording(name: str, user: User = Depends(get_current_user),
     except Exception:
         logger.warning("녹화 기록 저장 실패(%s)", rec.get("filename"), exc_info=True)
         await db.rollback()
+        # 기록 없는 녹화는 관리자만 볼 수 있으므로 진행하지 않는다
+        try:
+            await livekit.stop_recording(rec["egress_id"])
+        except Exception:
+            # 중지 요청이 실패하면 호스트가 재시도할 수 있게 활성 상태를 유지한다.
+            logger.exception("[회의] 기록 없는 녹화 중지 실패")
+        else:
+            await store.clear_active_recording(name)
+        raise HTTPException(status_code=500, detail="녹화 기록을 저장하지 못했습니다")
     return {"recording": True, "filename": rec["filename"]}
 
 
@@ -843,8 +852,8 @@ RECORDINGS_DIR = "/recordings"
 async def _can_access_recording(db: AsyncSession, user, filename: str) -> bool:
     """녹화 파일 열람 가능 여부 — 관리자, 해당 회의의 호스트·초대 대상, (채널 통화·채널에 연결된 회의) 채널 멤버.
 
-    기록이 없는 기존 파일은 파일 이름의 방 이름으로 회의를 조회하여 동일 기준을 적용하고,
-    조회되지 않으면 관리자만 허용한다.
+    회의 방 이름은 재사용되므로 연결 기록이 없는 파일은 관리자만 볼 수 있다. 단 채널 통화(chan-<채널id>)는
+    이름이 곧 채널이라 추정이 아니다 — 기록이 없거나 채널이 비어 있으면 그 채널 멤버에게 허용한다.
     """
     if getattr(user, "is_admin", False):
         return True
@@ -868,18 +877,12 @@ async def _can_access_recording(db: AsyncSession, user, filename: str) -> bool:
             row = await db.get(MeetingDB, rec.meeting_id)
             if row is not None and await repo.can_view(db, row, user):
                 return True
-        return await _member(rec.chat_channel_id)
+        if rec.chat_channel_id:
+            return await _member(rec.chat_channel_id)
 
     room = filename.rsplit("_", 1)[0] if "_" in filename else ""
-    if not room:
-        return False
-    if is_reserved_room_name(room):
-        # 채널·DM 통화(chan-)만 채널 멤버에게 허용. 그 밖의 예약 이름(voice-)은 회의 녹화가 아니다 — 관리자만 허용
-        return await _member(room[len("chan-"):]) if is_channel_call_room(room) else False
-    rows = (await db.execute(select(MeetingDB).where(MeetingDB.room_name == room))).scalars().all()
-    for row in rows:
-        if await repo.can_view(db, row, user) or await _member(row.chat_channel_id):
-            return True
+    if is_channel_call_room(room):
+        return await _member(room[len("chan-"):])
     return False
 
 

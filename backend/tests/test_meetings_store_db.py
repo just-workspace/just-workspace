@@ -11,14 +11,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.db.models import (
-    Base, MeetingDB, MeetingInvitee, Notification, NotificationPref, User, UserPref,
+    Base, MeetingDB, MeetingInvitee, MeetingRecording, Notification, NotificationPref, User, UserPref,
 )
 from app.meetings import repo
 from app.meetings import router as mr
 from app.meetings import store
 from app.meetings.schemas import InviteeItem, JoinRequestCreate, RoomCreate, RoomUpdate, RsvpRequest, TokenRequest
 
-TABLES = [t.__table__ for t in (User, MeetingDB, MeetingInvitee, Notification, NotificationPref, UserPref)]
+# 녹화 접근 판정(_can_access_recording)이 meeting_recordings 를 읽는다
+TABLES = [t.__table__ for t in (User, MeetingDB, MeetingInvitee, Notification, NotificationPref, UserPref,
+                                MeetingRecording)]
 
 
 class FakeRedis:

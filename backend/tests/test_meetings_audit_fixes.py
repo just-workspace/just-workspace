@@ -221,3 +221,47 @@ async def test_ending_room_clears_recording_state(env):
     await store.set_active_recording("kickoff", "EG_1", "kickoff_x.mp4")
     await mr.end_room("kickoff", user=await _u(env, "alice"), db=env["db"])
     assert await store.get_active_recording("kickoff") is None
+
+
+# ── 보안 감사 1213 SEC-12 — 기록 없는 녹화의 접근 판정 ──
+
+async def test_recording_requires_exact_meeting_record(env):
+    """방 이름만 같은 회의로 기록 없는 녹화를 열 수 없다(방 이름은 재사용된다)."""
+    await _create(env)
+    assert not await mr._can_access_recording(env["db"], await _u(env, "alice"), "kickoff_old.mp4")
+
+
+async def test_recording_stops_when_record_cannot_be_saved(env, monkeypatch):
+    from unittest.mock import AsyncMock
+    await _create(env)
+    user = await _u(env, "alice")
+    rec = {"egress_id": "eg", "filename": "kickoff_new.mp4"}
+    monkeypatch.setattr(mr.livekit, "start_recording", AsyncMock(return_value=rec))
+    stop = AsyncMock()
+    monkeypatch.setattr(mr.livekit, "stop_recording", stop)
+    monkeypatch.setattr(env["db"], "commit", AsyncMock(side_effect=RuntimeError))
+    with pytest.raises(HTTPException) as err:
+        await mr.start_recording("kickoff", user=user, db=env["db"])
+    assert err.value.status_code == 500
+    stop.assert_awaited_once_with("eg")
+    assert await store.get_active_recording("kickoff") is None
+
+
+async def test_channel_call_recording_without_record_follows_channel_membership(env, monkeypatch):
+    """chan-<채널id> 는 이름이 곧 채널이라 기록이 없거나 비어 있어도 그 채널 멤버에게만 허용한다."""
+    from app.chat import service as chat_service
+    from app.db.models import MeetingRecording
+
+    async def is_member(_db, channel_id, user_id):
+        return channel_id == "c1" and user_id == "alice"
+
+    monkeypatch.setattr(chat_service, "is_channel_member", is_member)
+    db = env["db"]
+    alice, bob = await _u(env, "alice"), await _u(env, "bob")
+    fn = "chan-c1_20260101-000000.mp4"
+    assert await mr._can_access_recording(db, alice, fn)
+    assert not await mr._can_access_recording(db, bob, fn)
+    db.add(MeetingRecording(filename=fn, room_name="chan-c1"))    # 채널이 비어 있는 기록
+    await db.commit()
+    assert await mr._can_access_recording(db, alice, fn)
+    assert not await mr._can_access_recording(db, bob, fn)

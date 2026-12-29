@@ -61,7 +61,7 @@ const expect = (n, c, d) => { if (c) { pass++; console.log('  PASS ' + n) } else
   await code.fill(totp(secret)); await next.click()
   await page.getByText(/복구 코드/).first().waitFor({ timeout: 20000 })
   await page.waitForTimeout(1000)
-  const codes = ((await page.getByRole('dialog').innerText()).match(/\b[a-z2-9]{4}-[a-z2-9]{4}\b/g) || [])
+  const codes = ((await page.getByRole('dialog').innerText()).match(/[a-z2-9]{4}-[a-z2-9]{4}/g) || [])
   expect('복구 코드 10개가 표시된다', codes.length === 10, String(codes.length))
   fs.writeFileSync(`${opt['password-file']}.totp`, secret, { mode: 0o600 })
   await snap('codes')

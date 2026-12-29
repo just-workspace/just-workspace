@@ -18,7 +18,7 @@ from jwt import PyJWTError as JWTError   # 기존 python-jose 의 JWTError 대�
 from pydantic import BaseModel
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from urllib.parse import parse_qs, quote, unquote_plus, urlencode, urlparse
+from urllib.parse import parse_qs, parse_qsl, quote, unquote_plus, urlencode, urlparse
 
 from app.config import get_settings
 from app.rate_limit import limiter
@@ -1032,8 +1032,17 @@ async def consent_decide(
         "OAuth consent granted: user=%s client=%s scopes=%s",
         user.username, data["client_id"], " ".join(scopes),
     )
-    # 동의가 기록되었으므로 동일한 authorize 요청을 재실행하면 통과한다.
-    return {"redirect": f"/oauth/authorize?{data['q']}"}
+    # 방금 처리한 강제 동의(prompt=consent)만 제거한다 — 그대로 되돌리면 같은 동의 화면이 무한 반복된다.
+    # 재진입 시에도 authorize 가 현재 사용자의 클라이언트별 동의와 요청 스코프를 다시 확인하므로
+    # 별도 우회 표식은 필요 없다.
+    query = []
+    for key, value in parse_qsl(data["q"], keep_blank_values=True):
+        if key == "prompt":
+            value = " ".join(p for p in value.split() if p != "consent")
+            if not value:
+                continue
+        query.append((key, value))
+    return {"redirect": f"/oauth/authorize?{urlencode(query)}"}
 
 
 # ── 표준 클레임 ──────────────────────────────────────────────

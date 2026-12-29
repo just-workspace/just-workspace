@@ -607,6 +607,45 @@ async def test_client_auth_basic_urlencoded_and_double_rejected(env):
     assert r2.status_code == 401
 
 
+@pytest.mark.parametrize("prompt", ["consent", "consent select_account consent"])
+async def test_consent_approval_consumes_only_forced_prompt(env, prompt):
+    """prompt=consent 승인 뒤 되돌아가는 요청에서 consent 만 빠진다(동의 화면 무한 반복 방지)."""
+    env["clients"]["netlab"]["trusted"] = False
+    env["monkeypatch"].setattr(op.settings, "oauth_clients_json", json.dumps(env["clients"]))
+    c = env["client"]
+    _, cookie = await _login(await _user())
+    cookies = {"ws_session": cookie}
+    _, challenge = _pkce()
+    params = {
+        "response_type": "code", "client_id": "netlab", "redirect_uri": LAB_CB,
+        "scope": "openid", "state": "consent + &=한글", "nonce": "n-1",
+        "code_challenge": challenge, "code_challenge_method": "S256",
+    }
+    original = {**params, "prompt": prompt}
+    first = await c.get("/oauth/authorize", params=original, cookies=cookies)
+    assert first.status_code == 302 and urlparse(first.headers["location"]).path == "/consent"
+    decision = await c.post("/oauth/consent/decide", cookies=cookies,
+                            json={"rq": _q(first)["rq"][0], "approve": True})
+    assert decision.status_code == 200
+    back = decision.json()["redirect"]
+    expected = {k: [v] for k, v in params.items()}
+    if "select_account" in prompt:
+        expected["prompt"] = ["select_account"]
+    assert back.startswith("/oauth/authorize?") and parse_qs(urlparse(back).query) == expected
+    approved = await c.get(back, cookies=cookies)
+    assert approved.status_code == 302 and approved.headers["location"].startswith(LAB_CB + "?")
+    assert _q(approved)["code"] and _q(approved)["state"] == [params["state"]]
+
+    # 새 강제 요청, 다른 사용자, 승인 범위 밖의 요청은 다시 동의를 받아야 한다.
+    _, other = await _login(await _user())
+    for response in (
+        await c.get("/oauth/authorize", params=original, cookies=cookies),
+        await c.get(back, cookies={"ws_session": other}),
+        await c.get("/oauth/authorize", params={**params, "scope": "openid email"}, cookies=cookies),
+    ):
+        assert response.status_code == 302 and urlparse(response.headers["location"]).path == "/consent"
+
+
 async def test_consent_deny_returns_state_and_iss(env):
     uid = await _user()
     _, cookie = await _login(uid)

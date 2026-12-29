@@ -190,7 +190,7 @@ describe('로그인 2단계 — 복구 코드', () => {
     expect(api.calls.find(c => c.url === '/api/auth/2fa/verify')!.opts!.body).toEqual({ temp_token: 'tmp', code: 'abcd-efgh' })
   })
 
-  it('복구 코드 형식이 아니면 보내지 않는다 / 인증 앱 코드는 여전히 숫자 6자리만', async () => {
+  it('복구 코드 형식이 아니면 보내지 않는다 / OTP 앱 코드는 여전히 숫자 6자리만', async () => {
     await toOtpStep()
     fireEvent.change(document.getElementById('otp')!, { target: { value: 'abcd-efgh' } })
     fireEvent.submit(document.getElementById('otp')!.closest('form')!)

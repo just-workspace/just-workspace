@@ -80,7 +80,7 @@ export async function authGuard(to: GuardTarget): Promise<string | null> {
     return loginRedirect(to)
   }
 
-  // 관리자 정책(2단계 인증 필수) 적용 대상이나 인증 앱 미등록 상태 → 설정 › 보안으로 리다이렉트
+  // 관리자 정책(2단계 인증 필수) 적용 대상이나 OTP 앱 미등록 상태 → 설정 › 보안으로 리다이렉트
   if (authStore.getState().user?.totp_setup_required && to.path !== '/settings/security') {
     return '/settings/security?enroll=1'
   }

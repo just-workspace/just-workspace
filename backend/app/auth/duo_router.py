@@ -69,10 +69,15 @@ def _login_error(code: str, redirect: str = "/", remaining: int | None = None) -
 async def my_methods(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     cfg = await duo.get_config(db)
     applies = await duo.applies(db, user, cfg)
+    required = applies and cfg["mode"] == "required"
+    forced = security_policy.totp_required_for(await security_policy.get_policy_cached(db), user)
     return {
         "totp": bool(user.totp_secret),
         "duo": applies,
-        "duo_required": applies and cfg["mode"] == "required",
+        "duo_required": required,
+        # 로그인할 때 Duo 를 제시하는지 여부(mfa.plan_second_factor 와 같은 규칙)
+        "duo_used": applies and (required or forced or bool(user.totp_secret) or user.mfa_method == "duo"),
+        "policy_required": forced,
         "duo_push": applies and duo.push_available(cfg),
         "recovery_remaining": two_factor.remaining(user),
         "preference": user.mfa_method,
@@ -258,7 +263,7 @@ async def admin_put(body: DuoConfigBody, request: Request, admin: User = Depends
         mfa.notify_admins(
             "Duo 장애 시 정책이 '통과'로 저장되었습니다",
             f"관리자 {admin.username} 이(가) Duo 연결 실패 시의 정책을 '통과'로 저장했습니다. Duo 에 연결할 수 없는 동안 OTP 앱이 없는 "
-            "적용 대상 사용자는 비밀번호만으로 로그인합니다. 의도한 변경이 아니면 관리 › 보안 › 2단계 인증에서 '차단'으로 변경하십시오.",
+            "적용 대상 사용자는 비밀번호만으로 로그인합니다. 의도한 변경이 아니면 관리 › 보안·SSL › 2단계 인증에서 '차단'으로 변경하십시오.",
             admin.id,
         )
     return await _config_out(db, after)

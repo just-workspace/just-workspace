@@ -132,8 +132,18 @@ export function AdminBackup({ id, className }: AdminBackupProps) {
       void refreshAdminOps()
     } catch (e: any) { addToast('error', t('adminParts.deleteFailed', { error: e?.data?.detail || e?.message || e })) }
   }
-  function download(bid: string) { window.open(`/api/admin/backup/${bid}/download`, '_blank') }
-  function onMenu(b: Backup, key: string) { if (key === 'download') download(b.id); else if (key === 'delete') void remove(b) }
+  async function download(bid: string) {
+    // 링크를 통한 다운로드에는 재인증 창을 표시할 수 없으므로 관리 API 를 먼저 조회하여 확인한다
+    try { await $fetch('/api/admin/backup', { credentials: 'include' }) }
+    catch (e: any) { addToast('error', e?.data?.detail || t('error.genericError')); return }
+    const a = document.createElement('a')
+    a.href = `/api/admin/backup/${bid}/download`
+    a.download = ''
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  }
+  function onMenu(b: Backup, key: string) { if (key === 'download') void download(b.id); else if (key === 'delete') void remove(b) }
 
   const schedChanges = SCHED_KEYS.filter(k => String(sched[k]) !== String(schedOrig[k])).length
   function resetSched() { setSched({ ...schedOrig }) }

@@ -1,7 +1,7 @@
 /**
  * 설정 › 보안 "2단계 인증" 카드 + 모달.
  *
- * 카드: UiCard 머리(제목 + "로그인할 때 인증 앱의 6자리 코드를 한 번 더 묻습니다" + 상태 틴트 배지 켜짐 success / 꺼짐 neutral),
+ * 카드: UiCard 머리(제목 + "로그인할 때 OTP 앱의 6자리 코드를 한 번 더 묻습니다" + 상태 틴트 배지 켜짐 success / 꺼짐 neutral),
  *   본문 버튼 — 꺼짐 [켜기] · 켜짐 [복구 코드 새로 발급](outline) [끄기](ghost danger).
  *   관리자가 필수로 지정한 계정은 [끄기] 대신 안내 문구만 표시(비활성화 불가).
  * 모달(G 규격, 시안과 동일):
@@ -9,8 +9,8 @@
  *    불일치 시 UiInput error. [다음 — 복구 코드] → POST /api/auth/2fa/enable.
  *  · 켜기 2/2 · 새로 발급 결과(480, 바깥 클릭으로 닫히지 않음): 복구 코드 10개 2열 mono 점선 틀 + [복사][.txt 다운로드]
  *    + "저장했습니다" 체크 후에만 [완료] 가능.
- *  · 끄기(sm, danger): 인증 앱 코드 또는 복구 코드 — 입력 전에는 [끄기] 비활성. POST /api/auth/2fa/disable.
- *  · 새로 발급(480): warning 띠 "남은 코드 n개는 바로 못 쓰게 됩니다" + 인증 앱 코드 → POST /api/auth/2fa/recovery-codes → 2/2 와 동일한 틀.
+ *  · 끄기(sm, danger): OTP 앱 코드 또는 복구 코드 — 입력 전에는 [끄기] 비활성. POST /api/auth/2fa/disable.
+ *  · 새로 발급(480): warning 띠 "남은 코드 n개는 바로 못 쓰게 됩니다" + OTP 앱 코드 → POST /api/auth/2fa/recovery-codes → 2/2 와 동일한 틀.
  *
  * @example <SettingsTwoFactor autoEnroll={route.query.enroll === '1'} />
  */
@@ -39,6 +39,8 @@ export interface SettingsTwoFactorProps {
   autoEnroll?: boolean
   /** 활성화 절차를 끝까지 마친 후(복구 코드 창 [완료]) — 등록 강제로 중단된 연동 앱 요청의 재개용 */
   onEnrolled?: () => void
+  /** 등록·해제·복구 코드 발급 후 — 다른 카드의 상태 재조회용 */
+  onChanged?: () => void
 }
 
 interface Status { enabled: boolean; recovery_total: number; recovery_remaining: number; required: boolean }
@@ -73,7 +75,7 @@ export function enrollReturnPath(raw: unknown): string | null {
   return null
 }
 
-export function SettingsTwoFactor({ autoEnroll, onEnrolled }: SettingsTwoFactorProps) {
+export function SettingsTwoFactor({ autoEnroll, onEnrolled, onChanged }: SettingsTwoFactorProps) {
   const { t } = useI18n()
   const { appName } = useSiteConfig()
 
@@ -124,6 +126,7 @@ export function SettingsTwoFactor({ autoEnroll, onEnrolled }: SettingsTwoFactorP
       setCodes(r.recovery_codes || [])
       setCodesStep(true)
       setDialog('codes')
+      onChanged?.()
       await Promise.all([load(), fetchUser()])
     } catch { setCodeError(t('settings.twoFactor.codeWrongClock')) }
     finally { setWorking(false) }
@@ -138,6 +141,7 @@ export function SettingsTwoFactor({ autoEnroll, onEnrolled }: SettingsTwoFactorP
       setCodes(r.recovery_codes || [])
       setCodesStep(false)
       setDialog('codes')
+      onChanged?.()
       await load()
     } catch (e) { setCodeError(errDetail(e) || t('settings.twoFactor.codeWrong')) }
     finally { setWorking(false) }
@@ -150,6 +154,7 @@ export function SettingsTwoFactor({ autoEnroll, onEnrolled }: SettingsTwoFactorP
     try {
       await $fetch('/api/auth/2fa/disable', { method: 'POST', body: { code: /^[\d\s]+$/.test(c) ? c.replace(/\s/g, '') : c } })
       setDialog(null)
+      onChanged?.()
       await Promise.all([load(), fetchUser()])
     } catch (e) { setCodeError(errDetail(e) || t('settings.twoFactor.codeWrong')) }
     finally { setWorking(false) }
@@ -365,7 +370,7 @@ export function SettingsTwoFactorCodesModal({ codes, step = true, onCopy, onDown
 }
 
 /**
- * 끄기(시안 #off) — sm, danger. 인증 앱 코드 또는 복구 코드 입력 전에는 [끄기] 비활성.
+ * 끄기(시안 #off) — sm, danger. OTP 앱 코드 또는 복구 코드 입력 전에는 [끄기] 비활성.
  */
 export function SettingsTwoFactorOffModal({ code, codeError, working, onCode, onDisable, onClose }: CodeStepProps & {
   /** [끄기] · Enter */
@@ -405,7 +410,7 @@ export function SettingsTwoFactorOffModal({ code, codeError, working, onCode, on
 }
 
 /**
- * 복구 코드 새로 발급(시안 #regen) — 480. warning 띠(남은 코드 n개 폐기 · 현재 코드는 표시 불가) + 인증 앱 코드.
+ * 복구 코드 새로 발급(시안 #regen) — 480. warning 띠(남은 코드 n개 폐기 · 현재 코드는 표시 불가) + OTP 앱 코드.
  * 발급 시 2/2 와 동일한 틀(SettingsTwoFactorCodesModal)로 전환한다.
  */
 export function SettingsTwoFactorRegenModal({ remaining, code, codeError, working, onCode, onRegenerate, onClose }: CodeStepProps & {

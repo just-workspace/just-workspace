@@ -123,13 +123,13 @@ describe('설정 › 계정 — 복구 이메일 변경', () => {
     expect(callsTo('/api/auth/recovery-email/pending', 'DELETE')).toHaveLength(1)
   })
 
-  it('비밀번호를 확인할 수 없는 계정 — 인증 앱 코드로, 수단이 없으면 잠근다', async () => {
+  it('비밀번호를 확인할 수 없는 계정 — OTP 앱 코드로, 수단이 없으면 잠근다', async () => {
     api.routes[PENDING] = () => ({ pending_email: null, expires_in: 0, reauth: 'totp' })
     api.routes[REQUEST] = () => ({ message: 'ok', pending_email: 'new@ex.com', expires_in: 3600 })
     const first = renderAt(AccountPage, '/settings/account')
     await waitFor(() => expect(callsTo('/api/auth/recovery-email/pending')).toHaveLength(1))
     fireEvent.change(emailInput(), { target: { value: 'new@ex.com' } })
-    fireEvent.change(await screen.findByLabelText(/인증 앱 코드/), { target: { value: '123456' } })
+    fireEvent.change(await screen.findByLabelText(/OTP 앱 코드/), { target: { value: '123456' } })
     submit()
     await screen.findByTestId('recovery-pending')
     expect(callsTo('/api/auth/recovery-email/request', 'POST')[0].opts?.body).toEqual({ recovery_email: 'new@ex.com', code: '123456' })

@@ -7,12 +7,14 @@
  *     서버 effective(관리 개요 ops-summary 의 ssl 과 동일 출처) 하나를 표시한다. 재발급 버튼은 두지 않는다.
  *     머리 오른쪽 [인증서 업로드](outline) → AdminSslUploadModal(미리 읽기·짝 검사) + 기존 삭제 줄. 자동 발급 버튼은 없다(재발급 버튼 미제공).
  *  ② 로그인 보호 — 2단계 인증 필수 대상 UiSelect(없음/관리자/전체), 연속 실패 잠금, 새 기기 로그인 메일 알림. 즉시 저장.
+ *     재인증(사용 · 유효 시간 · 관리 화면 적용)도 이 카드에 있다.
  *  ③ 세션 — 세션 유지·유휴 로그아웃 선택 + 카드 푸터 저장.
+ * 탭(?tab=mfa) — 2단계 인증(Duo): 연결·정책, Duo 관리 API, 사용자별 등록 상태.
  */
 import { useEffect, useState } from 'react'
 import { useI18n } from '~/i18n'
 import { useHead } from '~/lib/head'
-import { navigateTo } from '~/lib/router'
+import { navigateTo, useRoute } from '~/lib/router'
 import { $fetch } from '~/lib/api'
 import { useAuth, fetchUser } from '~/composables/useAuth'
 import { useSiteConfig } from '~/composables/useSiteConfig'
@@ -30,10 +32,14 @@ import { UiSwitch } from '~/components/ui/Switch'
 import { UiButton } from '~/components/ui/Button'
 import { AdminSslUploadModal } from '~/components/admin/AdminSslUploadModal'
 import { AdminCertCard } from '~/components/admin/AdminCertCard'
+import { AdminDuoPanel } from '~/components/admin/security/AdminDuoPanel'
+import { AdminDuoAdminPanel } from '~/components/admin/security/AdminDuoAdminPanel'
+import { AdminDuoUsersTable } from '~/components/admin/security/AdminDuoUsersTable'
+import { UiSegment } from '~/components/ui/Segment'
 
 interface Effective { not_after: string | null; days_left: number | null; source: string | null; name?: string | null; issuer?: string | null }
 interface Ssl { installed: boolean; subject?: string; issuer?: string; not_before?: string; not_after?: string; has_key?: boolean; error?: string; effective?: Effective }
-interface Policy { require_2fa: 'off' | 'admins' | 'all'; lockout_enabled: boolean; new_device_alert: boolean; idle_timeout_minutes: number; lockout_threshold: number; lockout_minutes: number; idle_choices: number[]; protocol_ip_fail_limit: number; protocol_ip_block_minutes: number; ldap_ip_fail_limit: number; protocol_ip_fail_choices?: number[]; access_log_retention_days?: number; access_log_retention_choices?: number[] }
+interface Policy { require_2fa: 'off' | 'admins' | 'all'; lockout_enabled: boolean; new_device_alert: boolean; idle_timeout_minutes: number; lockout_threshold: number; lockout_minutes: number; idle_choices: number[]; protocol_ip_fail_limit: number; protocol_ip_block_minutes: number; ldap_ip_fail_limit: number; protocol_ip_fail_choices?: number[]; access_log_retention_days?: number; access_log_retention_choices?: number[]; stepup_enabled: boolean; stepup_window_minutes: number; stepup_admin: boolean }
 interface Shown { name: string; issuer: string; notAfter: string; source: string }
 
 const SRC_KEY: Record<string, string> = { file: 'srcFile', local: 'srcLocal', probe: 'srcProbe', remote: 'srcRemote' }
@@ -53,11 +59,25 @@ function shownCert(s: Ssl | null): Shown | null {
 // 시안 "10/27 만료 · D-12" — 관리 개요와 동일한 MM/DD 형식
 function mmdd(iso: string) { const d = new Date(iso); return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}` }
 
+/** 2단계 인증(Duo) 탭 */
+function DuoTab() {
+  const [summary, setSummary] = useState<{ total: number; enrolled: number } | null>(null)
+  const [refresh, setRefresh] = useState(0)
+  return (
+    <>
+      <AdminDuoPanel summary={summary} />
+      <AdminDuoAdminPanel onSaved={() => setRefresh(n => n + 1)} />
+      <AdminDuoUsersTable refreshKey={refresh} onSummary={setSummary} />
+    </>
+  )
+}
+
 export default function AdminSecurityPage() {
   const { t } = useI18n()
   const { appName } = useSiteConfig()
   useHead({ title: t('admin.common.headTitle', { page: t('admin.security.title'), app: appName }) })
   const { user } = useAuth()
+  const tab = useRoute().query.tab === 'mfa' ? 'mfa' : 'general'
   useEffect(() => { if (user && !user.is_admin) void navigateTo('/') }, [user])
 
   function flash(set: (v: boolean) => void) { set(true); setTimeout(() => { set(false) }, 2000) }
@@ -137,6 +157,9 @@ export default function AdminSecurityPage() {
   const retentionOptions = (pol?.access_log_retention_choices ?? [365, 730, 1095, 1825]).map(d => ({
     value: String(d), label: t('admin.sslPage.retentionYears', { n: Math.round(d / 365) }),
   }))
+  const minutesLabel = (m: number) => (m < 60 ? t('admin.sslPage.minutes', { n: m }) : t('admin.sslPage.hours', { n: m / 60 }))
+  const stepupWindows = [...new Set([5, 10, 15, 30, 60, 120, pol?.stepup_window_minutes ?? 10])].sort((a, b) => a - b)
+    .map(m => ({ value: String(m), label: m % 60 ? t('admin.sslPage.minutes', { n: m }) : minutesLabel(m) }))
   const idleOptions = (pol?.idle_choices ?? [0, 15, 30, 60, 120, 240, 480]).map(m => ({
     value: String(m),
     label: m === 0 ? t('admin.sslPage.idleOff') : m < 60 ? t('admin.sslPage.minutes', { n: m }) : t('admin.sslPage.hours', { n: m / 60 }),
@@ -174,6 +197,14 @@ export default function AdminSecurityPage() {
   if (!user?.is_admin) return null
   return (
     <AdminPageShell title={t('admin.sslPage.pageTitle')} subtitle={t('admin.sslPage.subtitle')} width="form">
+      <UiSegment
+        ariaLabel={t('admin.sslPage.pageTitle')}
+        items={[{ value: 'general', label: t('admin.security.tabGeneral') }, { value: 'mfa', label: t('admin.security.tabMfa') }]}
+        modelValue={tab}
+        onUpdateModelValue={v => void navigateTo(v === 'mfa' ? '/admin/security?tab=mfa' : '/admin/security')}
+        className="self-start"
+      />
+      {tab === 'mfa' ? <DuoTab /> : <>
       {/* ⓪ 인증서(설치 관리자) */}
       <AdminCertCard onLegacy={setLegacyCert} />
 
@@ -264,6 +295,31 @@ export default function AdminSecurityPage() {
               </span>
               <UiSwitch modelValue={pol.new_device_alert} ariaLabel={t('admin.sslPage.newDevice')} onUpdateModelValue={v => { void putPolicy({ new_device_alert: v }) }} />
             </div>
+            {([['stepup_enabled', 'stepup'], ...(pol.stepup_enabled ? [['stepup_admin', 'stepupAdmin']] : [])] as [keyof Policy, string][]).map(([key, label]) => (
+              <div key={key} className="flex min-h-[52px] items-center gap-3 border-t border-border px-5 py-2 text-[13px]">
+                <span className="min-w-0 flex-1">
+                  <b className="block font-semibold text-foreground">{t(`admin.security.${label}`)}</b>
+                  <span className="block text-xs text-muted-foreground">{t(`admin.security.${label}Desc`)}</span>
+                </span>
+                <UiSwitch modelValue={!!pol[key]} ariaLabel={t(`admin.security.${label}`)} onUpdateModelValue={v => { void putPolicy({ [key]: v }) }} />
+              </div>
+            ))}
+            {pol.stepup_enabled && (
+              <div className="flex min-h-[52px] flex-wrap items-center gap-3 border-t border-border px-5 py-2 text-[13px]">
+                <span className="min-w-0 flex-1">
+                  <b className="block font-semibold text-foreground">{t('admin.security.stepupWindow')}</b>
+                  <span className="block text-xs text-muted-foreground">{t('admin.security.stepupWindowDesc')}</span>
+                </span>
+                <UiSelect
+                  modelValue={String(pol.stepup_window_minutes)}
+                  onUpdateModelValue={v => { void putPolicy({ stepup_window_minutes: Number(v) }) }}
+                  options={stepupWindows}
+                  size="sm"
+                  aria-label={t('admin.security.stepupWindow')}
+                  className="w-40"
+                />
+              </div>
+            )}
             {pol.access_log_retention_days !== undefined && (
               <div className="flex min-h-[52px] flex-wrap items-center gap-3 border-t border-border px-5 py-2 text-[13px]">
                 <span className="min-w-0 flex-1">
@@ -291,6 +347,8 @@ export default function AdminSecurityPage() {
           <UiSelect modelValue={sess.idle} onUpdateModelValue={v => setSess(s => ({ ...s, idle: String(v) }))} options={idleOptions} label={t('admin.sslPage.idle')} hint={t('admin.sslPage.idleHint')} />
         </div>
       </SettingsCard>
+
+      </>}
 
       {/* 인증서 올리기(SSL 카드 머리 버튼 → 모달). 삭제 줄은 기존 기능 유지 */}
       {uploadOpen && (

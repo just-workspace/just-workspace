@@ -77,7 +77,7 @@ export default function SettingsAccountPage() {
     const email = form.recovery_email.trim()
     if (emailChanged && !proof.trim()) {
       setFieldError({ proof: reauth === 'totp'
-        ? t('settings.account.recovery.codeRequired', '인증 앱 코드를 입력하십시오')
+        ? t('settings.account.recovery.codeRequired', 'OTP 앱 코드를 입력하십시오')
         : t('settings.account.recovery.passwordRequired', '현재 비밀번호를 입력하십시오') })
       return
     }
@@ -136,7 +136,7 @@ export default function SettingsAccountPage() {
         <form className="grid gap-x-4 gap-y-3.5 sm:grid-cols-2" onSubmit={(e: FormEvent) => { e.preventDefault(); void save() }}>
           <UiInput id="display_name" modelValue={form.display_name} onUpdateModelValue={v => setForm(f => ({ ...f, display_name: v }))} label={t('fields.displayName')} hint={t('settings.account.displayNameHint')} />
           <UiInput id="recovery_email" modelValue={form.recovery_email} onUpdateModelValue={v => setForm(f => ({ ...f, recovery_email: v }))} type="email" label={t('fields.recoveryEmail')} hint={reauth === 'none' ? t('settings.account.recovery.noReauth', '이 계정은 본인 확인 수단이 없어 직접 변경할 수 없습니다. 관리자에게 요청하십시오.') : t('profile.recoveryEmailHint')} error={fieldError.recovery_email} placeholder={t('register.recoveryEmailPlaceholder')} disabled={reauth === 'none'} />
-          {/* 주소를 수정한 경우에만 표시 — 본인 확인(현재 비밀번호, 비밀번호 확인이 불가한 계정은 인증 앱 코드) */}
+          {/* 주소를 수정한 경우에만 표시 — 본인 확인(현재 비밀번호, 비밀번호 확인이 불가한 계정은 OTP 앱 코드) */}
           {emailChanged && reauth !== 'none' && (
             <UiInput
               id="recovery_proof"
@@ -147,7 +147,7 @@ export default function SettingsAccountPage() {
               inputMode={reauth === 'totp' ? 'numeric' : undefined}
               mono={reauth === 'totp'}
               required
-              label={reauth === 'totp' ? t('settings.account.recovery.code', '인증 앱 코드') : t('settings.account.recovery.password', '현재 비밀번호')}
+              label={reauth === 'totp' ? t('settings.account.recovery.code', 'OTP 앱 코드') : t('settings.account.recovery.password', '현재 비밀번호')}
               hint={form.recovery_email.trim()
                 ? t('settings.account.recovery.proofHint', '복구 이메일을 변경하려면 본인 확인이 필요합니다. 저장하면 새 주소로 확인 메일을 보내고, 메일의 링크를 눌러야 변경됩니다.')
                 : t('settings.account.recovery.clearHint', '복구 이메일을 삭제하면 비밀번호를 잊었을 때 재설정 링크를 받을 수 없습니다. 저장하면 바로 삭제됩니다.')}

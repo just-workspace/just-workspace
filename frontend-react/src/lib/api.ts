@@ -81,7 +81,65 @@ const base$fetch: $Fetch = ofetch.create({
   retryDelay: (ctx) => (ctx.response?.status === 429 ? RATE_LIMIT_RETRY_MS : 0),
 })
 
-async function call<T>(request: string, opts: FetchOptions<'json'> = {}): Promise<T> {
+// ── 재인증 ──
+// 보호 대상 API 는 최근의 본인 확인이 없으면 403 과 X-Stepup-Required 로 응답한다(1: 확인 필요, locked: 연속 실패로 잠김).
+// 앱 루트의 StepUpHost 가 등록한 처리기가 확인 창을 표시하고, 확인되면 원래 요청을 한 번 다시 보낸다. 취소하거나 잠긴 경우에는
+// 원래 오류를 그대로 전달한다.
+export interface StepUpRequest {
+  method: string
+  url: string
+  body?: unknown
+  /** 연속 실패로 잠긴 상태 — 확인 창은 안내만 표시한다 */
+  locked?: boolean
+  /** 화면을 이동한 후 다시 보낼 수 있는지 여부(본문이 JSON 이다) */
+  resumable: boolean
+}
+let _stepUpHandler: ((req: StepUpRequest) => Promise<boolean>) | null = null
+export function setStepUpHandler(fn: typeof _stepUpHandler) { _stepUpHandler = fn }
+
+export function stepUpKind(e: unknown): '1' | 'locked' | null {
+  if (errorStatus(e) !== 403) return null
+  const v = (e as { response?: Response }).response?.headers?.get?.('x-stepup-required')
+  return v === '1' || v === 'locked' ? v : null
+}
+
+/** 요청을 실행하고, 재인증이 필요하면 확인 창을 거쳐 한 번 다시 실행한다. fetch 를 직접 사용하는 호출부도 이 함수로 감싼다. */
+export async function runWithStepUp<T>(exec: () => Promise<T>, req: Omit<StepUpRequest, 'locked'>): Promise<T> {
+  try {
+    return await exec()
+  } catch (e) {
+    const kind = stepUpKind(e)
+    // 재인증 API 자체의 거부에 창을 다시 표시하지 않는다
+    if (!kind || !_stepUpHandler || req.url.startsWith('/api/auth/stepup/')) throw e
+    if (!await _stepUpHandler({ ...req, locked: kind === 'locked' }) || kind === 'locked') throw e
+    return await exec()
+  }
+}
+
+function isJsonBody(b: unknown): boolean {
+  if (b == null || typeof b !== 'object') return true
+  const proto = Object.getPrototypeOf(b)
+  return proto === Object.prototype || proto === null || Array.isArray(b)
+}
+
+function withQuery(url: string, query: unknown): string {
+  const qs = new URLSearchParams(Object.entries((query || {}) as Record<string, unknown>)
+    .filter(([, v]) => v != null).map(([k, v]) => [k, String(v)])).toString()
+  return qs ? `${url}${url.includes('?') ? '&' : '?'}${qs}` : url
+}
+
+function call<T>(request: string, opts: FetchOptions<'json'> = {}): Promise<T> {
+  // 화면이 자동으로 수행하는 요청(X-Background)은 사용자가 시작한 작업이 아니므로 창을 표시하지 않는다
+  if (new Headers(opts.headers as HeadersInit).get('x-background') === '1') return callOnce<T>(request, opts)
+  return runWithStepUp(() => callOnce<T>(request, opts), {
+    method: String(opts.method || 'GET').toUpperCase(),
+    url: withQuery(request, opts.query || opts.params),
+    body: opts.body,
+    resumable: isJsonBody(opts.body),
+  })
+}
+
+async function callOnce<T>(request: string, opts: FetchOptions<'json'> = {}): Promise<T> {
   const base = apiBaseUrl()
   let url = request
   if (base && isApi(request)) {
@@ -133,14 +191,14 @@ export interface AppFetch {
 export const $fetch: AppFetch = Object.assign(
   <T = any>(request: string, opts?: FetchOptions<any>) => call<T>(request, opts as FetchOptions<'json'>),
   {
-    raw: ((request: string, opts: FetchOptions<any> = {}) => {
+    raw: ((request: string, opts: FetchOptions<any> = {}) => runWithStepUp(async () => {
       const base = apiBaseUrl()
       if (!base || !isApi(request)) return base$fetch.raw(request, opts)
       // 번들 앱: 주소뿐 아니라 Bearer 도 추가한다(인증 누락 시 utils/apiDownload 가 401)
       const auth = bundledAuthHeaders()
       const headers = Object.keys(auth).length ? { ...(opts.headers as Record<string, string> || {}), ...auth } : opts.headers
       return base$fetch.raw(base + request, { ...opts, headers })
-    }) as $Fetch['raw'],
+    }, { method: String(opts.method || 'GET').toUpperCase(), url: request, resumable: false })) as $Fetch['raw'],
     native: base$fetch.native,
     create: base$fetch.create,
   },

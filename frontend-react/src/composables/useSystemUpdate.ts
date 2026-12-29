@@ -3,7 +3,7 @@
  * 업데이트는 설치 관리자가 수행한다. 본 모듈의 값은 전부 서버가 제공한 것이다(버전·용량·시간·구역을 화면에 하드코딩하지 않는다).
  * 계약: docs/update-api.md
  */
-import { $fetch, apiRawFetch } from '~/lib/api'
+import { $fetch, apiRawFetch, runWithStepUp } from '~/lib/api'
 import { apiUrl, bundledAuthHeaders } from '~/lib/runtimeConfig'
 
 export type Channel = 'stable' | 'beta'
@@ -179,7 +179,11 @@ export function uploadFile(path: string, file: File, onProgress?: (percent: numb
     xhr.setRequestHeader('Content-Type', 'application/octet-stream')
     xhr.setRequestHeader('X-JW-Filename', encodeURIComponent(file.name))
     xhr.upload.onprogress = (e) => { if (e.lengthComputable && e.total) onProgress?.(Math.round((e.loaded / e.total) * 100)) }
-    const fail = (status: number, data: unknown) => reject(Object.assign(new Error(String(status)), { status, statusCode: status, data }))
+    const fail = (status: number, data: unknown) => reject(Object.assign(new Error(String(status)), {
+      status, statusCode: status, data,
+      // 재인증 요구를 $fetch 와 같은 방법으로 판정할 수 있도록 응답 헤더를 전달한다
+      response: { status, headers: new Headers(status ? { 'x-stepup-required': xhr.getResponseHeader('x-stepup-required') || '' } : {}) },
+    }))
     xhr.onload = () => {
       let data: unknown = null
       try { data = JSON.parse(xhr.responseText) } catch { /* 본문 없음 */ }
@@ -222,20 +226,27 @@ export const updateApi = {
 }
 
 /** 업로드 구현 — 테스트에서 교체한다 */
-export const updateUpload = { send: uploadFile }
+export const updateUpload = {
+  send: (path: string, file: File, onProgress?: (percent: number) => void, signal?: AbortSignal): Promise<any> =>
+    runWithStepUp(() => uploadFile(path, file, onProgress, signal), { method: 'POST', url: path, resumable: false }),
+}
 
 /** 기록을 파일로 다운로드한다 */
 export async function downloadJobLog(id: string): Promise<void> {
-  const r = await apiRawFetch(updateApi.jobLogUrl(id), { credentials: 'include' })
-  if (!r.ok) throw new Error(String(r.status))
-  const url = URL.createObjectURL(await r.blob())
+  const url = updateApi.jobLogUrl(id)
+  const r = await runWithStepUp(async () => {
+    const res = await apiRawFetch(url, { credentials: 'include' })
+    if (!res.ok) throw Object.assign(new Error(String(res.status)), { status: res.status, response: res })
+    return res
+  }, { method: 'GET', url, resumable: false })
+  const blobUrl = URL.createObjectURL(await r.blob())
   const a = document.createElement('a')
-  a.href = url
+  a.href = blobUrl
   a.download = `update-${id}.log`
   document.body.appendChild(a)
   a.click()
   a.remove()
-  URL.revokeObjectURL(url)
+  URL.revokeObjectURL(blobUrl)
 }
 
 /** 서버 오류의 code(없으면 '') — 본문은 `{code, vars, detail}` */

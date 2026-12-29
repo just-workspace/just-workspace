@@ -91,7 +91,7 @@ export function userMenuItems(u: AdminUser, meId: string | undefined, t: T, gitO
     if (gitOn) items.push({ key: 'git', label: t('admin.users.git.menu'), icon: 'git-branch' })
   }
   items.push({ key: 'reset', label: t('admin.users.resetLink'), icon: 'link' })
-  // 인증 앱과 복구 코드를 모두 분실한 사용자의 복구 수단(본인은 코드가 있어야만 비활성화 가능)
+  // OTP 앱과 복구 코드를 모두 분실한 사용자의 복구 수단(본인은 코드가 있어야만 비활성화 가능)
   if (u.has_2fa) items.push({ key: 'reset2fa', label: t('admin.users.reset2fa', '2단계 인증 초기화'), icon: 'shield' })
   if (u.email_verified === false) items.push({ key: 'resend', label: t('admin.users.resendVerification'), icon: 'send' })
   if (st === 'active' && !me) items.push({ key: 'suspend', label: t('admin.users.statusSuspended'), icon: 'lock', danger: true })

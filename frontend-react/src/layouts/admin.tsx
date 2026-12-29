@@ -15,6 +15,7 @@ import { useSettingsNav } from '~/composables/useSettingsNav'
 import { useBreadcrumb } from '~/composables/useBreadcrumb'
 import { LayoutSettingsNav } from '~/components/layout/SettingsNav'
 import { LayoutMobileDetailBar } from '~/components/layout/MobileDetailBar'
+import { AdminBreakGlassBanner } from '~/components/admin/security/AdminBreakGlassBanner'
 import { UiErrorTile } from '~/components/ui/ErrorTile'
 
 export function AdminLayout({ children }: { children?: ReactNode }) {
@@ -44,6 +45,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
           />
         )}
         <main className="min-h-0 flex-1 overflow-y-auto">
+          <AdminBreakGlassBanner />
           {children ?? <Outlet />}
         </main>
       </div>

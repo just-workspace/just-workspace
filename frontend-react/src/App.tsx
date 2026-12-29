@@ -17,6 +17,7 @@ import { UiToast } from '~/components/ui/Toast'
 import { UiDialogHost } from '~/components/ui/DialogHost'
 import { MailComposeHost } from '~/components/mail/MailComposeHost'
 import { UpdateNoticeHost } from '~/components/layout/MaintenanceScreen'
+import { StepUpHost } from '~/components/auth/StepUpModal'
 // 로그아웃(user → null) 시 플로팅 메일 작성 창 목록을 초기화하는 구독을 앱 시작 시 등록한다
 import '~/composables/useMailCompose'
 
@@ -70,6 +71,8 @@ export default function App() {
       </AppErrorBoundary>
       <UiToast />
       <UiDialogHost />
+      {/* 재인증 창 — 보호 대상 API 가 본인 확인을 요구할 때 표시 */}
+      <StepUpHost />
       {/* 플로팅 메일 작성 창(데스크톱) — 화면·레이아웃 전환 시에도 작성 중인 창이 유지되도록 루트에 배치 */}
       {user && <MailComposeHost />}
       {/* 업데이트 사전 공지·점검 모드 — 점검 중에는 모든 화면 위에 점검 화면을 표시 */}

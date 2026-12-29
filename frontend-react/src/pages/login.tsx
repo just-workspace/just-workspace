@@ -1,20 +1,26 @@
 // 로그인. 모듈 셸(AuthShell)로 감싼다.
 // 서버 오류 = 폼 상단 danger 타일, Caps Lock = 비밀번호 아래 warning 힌트, 보조 진입 = "또는" 아래.
-// 2단계 인증 계정이면 동일 위치에서 코드 입력 단계로 전환한다(/api/auth/2fa/verify).
+// 2단계 인증 계정이면 동일 위치에서 2단계(LoginMfaStep: OTP 앱 코드 · Duo · 복구 코드)로 전환한다.
+// /login?stepup=1&redirect=… 는 연동 앱이 요구한 재인증, ?duo_done=1 은 Duo 승인 후의 복귀, ?duo_error=… 는 Duo 의 실패이다.
 // 주의: 초록 "Git 바로가기" 버튼은 운영 결정으로 유지(사용자 요청) — 클래스 그대로.
-import { useEffect, useState, type FormEvent } from 'react'
-import { $fetch } from '~/lib/api'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { $fetch, errorStatus } from '~/lib/api'
+import { hardNav } from '~/lib/hardNav'
 import { navigateTo, useRoute } from '~/lib/router'
 import { useHead } from '~/lib/head'
 import { useI18n } from '~/i18n'
 import { safeAfterLoginTarget } from '~/lib/safeRedirect'
-import { useAuth, nativeLogin, verify2fa } from '~/composables/useAuth'
+import { useAuth, nativeLogin, type LoginResult } from '~/composables/useAuth'
+import { readStepUpReturn } from '~/composables/useStepUp'
 import { useSiteConfig } from '~/composables/useSiteConfig'
 import { NuxtLink } from '~/components/NuxtLink'
 import { AuthShell } from '~/components/auth/AuthShell'
 import { AuthHeading } from '~/components/auth/AuthHeading'
 import { AuthAlert } from '~/components/auth/AuthAlert'
 import { AuthDivider } from '~/components/auth/AuthDivider'
+import { LoginMfaStep } from '~/components/auth/LoginMfaStep'
+import { StepUpInline } from '~/components/auth/StepUpModal'
+import { duoErrorMessage, lockedMessage, loginNoticeMessage, retryAfterSeconds, type Msg } from '~/components/auth/mfaMessages'
 import { UiInput } from '~/components/ui/Input'
 import { UiPasswordInput } from '~/components/ui/PasswordInput'
 import { UiCheckbox } from '~/components/ui/Checkbox'
@@ -49,13 +55,14 @@ export default function Page() {
   const [resentMsg, setResentMsg] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  // 2단계 인증 단계
-  const [tempToken, setTempToken] = useState('')
-  const [otp, setOtp] = useState('')
-  const [otpError, setOtpError] = useState('')
-  // 인증 앱 분실 시 — 복구 코드(xxxx-xxxx) 입력으로 전환. 서버(/2fa/verify)는 원래 복구 코드를 수용하나
-  // 이 입력란이 숫자 6자리만 허용해 복구 코드가 있어도 로그인할 방법이 없었다.
-  const [useRecovery, setUseRecovery] = useState(false)
+  // 2단계 인증이 필요한 로그인 응답(임시 토큰·사용할 수 있는 수단)
+  const [mfa, setMfa] = useState<LoginResult | null>(null)
+  // 화면 위쪽의 안내(Duo 의 실패, 연속 실패의 잠금)
+  const [flash, setFlash] = useState<Msg | null>(null)
+  // 로그인 직후 한 번 표시하는 안내(Duo 장애 통과 · 비상 계정) — 확인해야 이동한다
+  const [notice, setNotice] = useState<Msg | null>(null)
+  // 로그인 요청을 처리하는 동안에는 사용자 정보가 먼저 갱신되어도 이동하지 않는다(안내를 표시해야 할 수 있다)
+  const loggingIn = useRef(false)
 
   // 로그인 후 이동 대상(쿼리 redirect, 없으면 대시보드)
   const redirectTo = safeAfterLoginTarget(route.query.redirect)
@@ -64,7 +71,7 @@ export default function Page() {
     const dest = redirectTo
     // /oauth/·/rbi-login·/sso/ 는 앱 화면이 아닌 서버 경로(격리 브라우저 SSO 홉 — app/rbi/site.py, SAML IdP — sso/) — 전체 페이지 이동
     if (dest.startsWith('https://') || dest.startsWith('/oauth/') || dest.startsWith('/sso/') || dest === '/rbi-login' || dest.startsWith('/rbi-login?')) {
-      window.location.href = dest
+      hardNav.go(dest)
     } else {
       void navigateTo(dest)
     }
@@ -73,10 +80,32 @@ export default function Page() {
   // 이미 로그인 상태이면 이동(최초 실행 시에도 확인).
   // force=1 은 OIDC prompt=login·max_age 재인증 요청이다 — 로그인 상태여도 다시 입력받는다(성공 시 handleSubmit 이 이동).
   const forceLogin = route.query.force === '1'
+  const stepUpMode = route.query.stepup === '1'
+  const duoDone = route.query.duo_done === '1'
+  const [stepUpError] = useState(() => (stepUpMode ? readStepUpReturn() : null))
   useEffect(() => {
-    if (user && !forceLogin) goAfterLogin()
+    if (user && !forceLogin && !stepUpMode && !loggingIn.current) goAfterLogin()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user])
+
+  // Duo 콜백의 실패 — 새로 고침해도 다시 표시되지 않도록 주소에서 삭제한다
+  useEffect(() => {
+    const code = route.query.duo_error
+    if (typeof code !== 'string' || !code) return
+    const left = Number.parseInt(String(route.query.remaining ?? ''), 10)
+    setFlash(duoErrorMessage(t, code, Number.isNaN(left) ? null : left))
+    const sp = new URLSearchParams(window.location.search)
+    sp.delete('duo_error'); sp.delete('remaining')
+    window.history.replaceState(window.history.state, '', window.location.pathname + (sp.size ? `?${sp}` : ''))
+    // 마운트 시 1회
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  function finish(result: LoginResult) {
+    const n = loginNoticeMessage(t, result.notice || '')
+    if (n) setNotice(n)
+    else goAfterLogin()
+  }
 
   function describeError(e: AnyErr): string {
     const detail = e?.data?.detail || ''
@@ -97,64 +126,27 @@ export default function Page() {
     setError('')
     setNeedsVerify(false)
     setResentMsg('')
+    setFlash(null)
+    loggingIn.current = true
     try {
       const res = await nativeLogin(username.trim(), password, rememberMe)
-      if (res.requires_2fa && res.temp_token) {
-        setTempToken(res.temp_token)
-        setOtp('')
-        setOtpError('')
-        return
-      }
-      goAfterLogin()
+      if (res.requires_2fa && res.temp_token) setMfa(res)
+      else finish(res)
     } catch (e: AnyErr) {
+      if (errorStatus(e) === 429 && retryAfterSeconds(e)) { setFlash(lockedMessage(t, retryAfterSeconds(e), 'login')); return }
+      if (e?.data?.code === 'duo_unavailable') { setFlash({ tone: 'danger', title: t('auth.mfa.duoDown'), body: t('auth.mfa.duoDownBody') }); return }
       if (e?.data?.code === 'email_unverified') setNeedsVerify(true)
       setError(describeError(e))
     } finally {
       setSubmitting(false)
-    }
-  }
-
-  async function handleVerify2fa(ev: FormEvent) {
-    ev.preventDefault()
-    const code = useRecovery ? otp.trim() : otp.replace(/\s/g, '')
-    if (useRecovery) {
-      // 복구 코드는 영문자·숫자 8개(가운데 줄표·공백은 유무 무관)
-      if (code.replace(/[^a-z0-9]/gi, '').length !== 8) {
-        setOtpError(t('authScreens.twoFactor.recoveryFormat', '복구 코드 8자리를 입력하십시오 (예: abcd-efgh)'))
-        return
-      }
-    } else if (!/^\d{6}$/.test(code)) {
-      setOtpError(t('authScreens.twoFactor.format'))
-      return
-    }
-    setSubmitting(true)
-    setOtpError('')
-    setError('')
-    try {
-      await verify2fa(tempToken, code)
-      goAfterLogin()
-    } catch (e: AnyErr) {
-      const detail = e?.data?.detail
-      setError(typeof detail === 'string' && detail ? detail : t('authScreens.twoFactor.failed'))
-    } finally {
-      setSubmitting(false)
+      loggingIn.current = false
     }
   }
 
   function backToPassword() {
-    setTempToken('')
-    setOtp('')
-    setOtpError('')
+    setMfa(null)
     setError('')
     setPassword('')
-    setUseRecovery(false)
-  }
-
-  function toggleRecovery() {
-    setUseRecovery(v => !v)
-    setOtp('')
-    setOtpError('')
-    setError('')
   }
 
   async function resendVerification() {
@@ -177,70 +169,42 @@ export default function Page() {
 
   return (
     <AuthShell>
-      {tempToken ? (
-        /* 2단계 인증 */
+      {stepUpMode ? (
+        user ? (
+          <StepUpInline initialError={stepUpError} onDone={() => hardNav.go(redirectTo)} onCancel={() => { void navigateTo('/') }} />
+        ) : (
+          <>
+            <AuthHeading title={t('auth.stepup.title')} />
+            <AuthAlert tone="info" title={t('auth.stepup.needLogin')} />
+            <UiButton size="lg" className="w-full font-semibold" onClick={() => hardNav.go(`/login?redirect=${encodeURIComponent(redirectTo)}`)}>{t('authScreens.login.submit')}</UiButton>
+          </>
+        )
+      ) : notice ? (
         <>
-          <AuthHeading title={t('authScreens.twoFactor.title')} subtitle={t('authScreens.twoFactor.subtitle')} />
-
-          {error && <AuthAlert tone="danger" title={error} />}
-
-          <form className="flex flex-col gap-[18px]" noValidate onSubmit={(e) => { void handleVerify2fa(e) }}>
-            {useRecovery ? (
-              <UiInput
-                key="recovery"
-                id="otp"
-                modelValue={otp}
-                onUpdateModelValue={setOtp}
-                size="lg"
-                mono
-                label={t('authScreens.twoFactor.recoveryCode', '복구 코드')}
-                hint={t('authScreens.twoFactor.recoveryHint', '2단계 인증을 활성화할 때 받은 일회용 코드입니다. 한 번 사용하면 사라집니다.')}
-                error={otpError}
-                autocomplete="off"
-                autoCapitalize="none"
-                spellCheck="false"
-                maxLength={12}
-                placeholder="xxxx-xxxx"
-                autoFocus
-              />
-            ) : (
-              <UiInput
-                key="totp"
-                id="otp"
-                modelValue={otp}
-                onUpdateModelValue={setOtp}
-                size="lg"
-                mono
-                label={t('authScreens.twoFactor.code')}
-                error={otpError}
-                autocomplete="one-time-code"
-                inputMode="numeric"
-                maxLength={6}
-                placeholder="000000"
-                autoFocus
-              />
-            )}
-            <UiButton type="submit" size="lg" className="w-full font-semibold" disabled={submitting}>
-              {submitting ? t('authScreens.login.submitting') : t('authScreens.twoFactor.submit')}
-            </UiButton>
-          </form>
-
-          <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
-            <button type="button" className="font-semibold text-primary hover:underline" onClick={toggleRecovery}>
-              {useRecovery
-                ? t('authScreens.twoFactor.useApp', '인증 앱 코드로 입력')
-                : t('authScreens.twoFactor.useRecovery', '인증 앱을 사용할 수 없습니까? 복구 코드 사용')}
-            </button>
-            <button type="button" className="font-semibold text-primary hover:underline" onClick={backToPassword}>
-              {t('authScreens.twoFactor.back')}
-            </button>
-          </p>
+          <AuthHeading title={t('auth.mfa.loggedIn')} />
+          <AuthAlert tone={notice.tone} title={notice.title} description={notice.body} />
+          <UiButton size="lg" className="w-full font-semibold" autoFocus onClick={goAfterLogin}>{t('auth.mfa.continue')}</UiButton>
         </>
+      ) : duoDone && user ? (
+        <>
+          <AuthHeading title={t('auth.mfa.finishing')} />
+          <p role="status" className="text-[13.5px] leading-relaxed text-muted-foreground">{t('auth.mfa.checkingDuo')}</p>
+        </>
+      ) : mfa ? (
+        <LoginMfaStep
+          username={username.trim()}
+          login={mfa}
+          duoRedirect={`/login?duo_done=1${redirectTo === '/' ? '' : `&redirect=${encodeURIComponent(redirectTo)}`}`}
+          onVerifying={(busy) => { loggingIn.current = busy }}
+          onDone={finish}
+          onBack={backToPassword}
+        />
       ) : (
         /* 아이디·비밀번호 */
         <>
           <AuthHeading title={t('authScreens.login.title')} subtitle={subtitle} />
 
+          {flash && <AuthAlert tone={flash.tone} title={flash.title} description={flash.body} />}
           {error && (
             <AuthAlert
               tone="danger"

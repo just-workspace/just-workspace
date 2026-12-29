@@ -143,7 +143,16 @@ if (typeof window !== 'undefined') {
   })
 }
 
-export interface LoginResult { token?: string; requires_2fa?: boolean; temp_token?: string }
+export interface LoginResult {
+  token?: string
+  requires_2fa?: boolean
+  temp_token?: string
+  /** 사용할 수 있는 2단계 수단(totp · duo · recovery)과 기본 수단 */
+  methods?: string[]
+  default?: string | null
+  /** 로그인 직후 한 번 표시할 안내(duo_failopen · break_glass) */
+  notice?: string
+}
 
 /**
  * 아이디·비밀번호 로그인. 2단계 인증이 활성화된 계정이면 세션 대신 `{ requires_2fa, temp_token }` 을 반환하고
@@ -161,14 +170,15 @@ export async function nativeLogin(username: string, password: string, rememberMe
   return res ?? {}
 }
 
-/** 2단계 인증 코드 확인 — nativeLogin 이 반환한 temp_token 과 인증 앱 코드로 세션을 생성한다. */
-export async function verify2fa(tempToken: string, code: string): Promise<void> {
-  const res = await $fetch<{ token?: string }>('/api/auth/2fa/verify', {
+/** 2단계 인증 코드 확인 — nativeLogin 이 반환한 temp_token 과 OTP 앱 코드(또는 복구 코드)로 세션을 생성한다. */
+export async function verify2fa(tempToken: string, code: string): Promise<LoginResult> {
+  const res = await $fetch<LoginResult>('/api/auth/2fa/verify', {
     method: 'POST',
     body: { temp_token: tempToken, code },
   })
   storeSessionToken(res?.token)
   await fetchUser()
+  return res ?? {}
 }
 
 /**
@@ -218,7 +228,7 @@ export async function updateProfile(data: { display_name?: string; recovery_emai
 }
 
 // ── 복구 이메일 변경: 본인 확인 → 새 주소로 확인 링크 → 링크를 눌러야 실제로 변경된다 ──
-/** 본인 확인 수단 — password(현재 비밀번호) · totp(비밀번호 확인이 불가한 계정: 인증 앱 코드) · none(직접 변경 불가) */
+/** 본인 확인 수단 — password(현재 비밀번호) · totp(비밀번호 확인이 불가한 계정: OTP 앱 코드) · none(직접 변경 불가) */
 export type RecoveryReauth = 'password' | 'totp' | 'none'
 export interface RecoveryEmailPending { pending_email: string | null; expires_in: number; reauth: RecoveryReauth }
 

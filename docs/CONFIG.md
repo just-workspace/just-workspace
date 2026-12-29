@@ -232,7 +232,7 @@ docker run --rm -v "$PWD/.env:/work/.env" <backend 이미지> python -m app.cli 
 docker compose exec backend python -m app.cli seed-admin --username <아이디>      # 비밀번호는 물어본다(.env 에 남기지 않는다)
 docker compose exec backend python -m app.cli reset-admin <아이디>                # 임시 비밀번호 발급 — 화면에 한 번만 나온다
 docker compose exec backend python -m app.cli reset-admin <아이디> --disable-2fa  # OTP 앱도 분실한 경우
-docker compose exec backend python -m app.cli auth-rescue                       # Duo·재인증 설정 표시(--duo-off · --stepup-off · --unlock <아이디>: 해제)
+docker compose exec backend python -m app.cli auth-rescue                       # 로그인 보안 설정 표시(--local-login-on · --idp-off · --duo-off · --stepup-off · --unlock <아이디>: 해제)
 docker compose exec backend python -m app.cli link-ldap <아이디> --dn "CN=…"      # 기존 계정에 LDAP 항목(DN) 지정
 docker compose exec backend python -m app.cli oauth-clients                     # 동적 등록된 OAuth 클라이언트 목록(--delete <ID>: 삭제)
 docker compose exec backend python -m app.cli revoke-oidc-keys --yes             # OIDC 서명 키 즉시 폐기(유출 대응)
@@ -243,7 +243,7 @@ docker compose exec backend python -m app.cli link-gitea <아이디> --login <�
 - `ADMIN_USERNAME`/`ADMIN_PASSWORD` 에 의한 자동 생성은 사용자가 한 명도 없는 경우에만 실행된다. 이후에는 값이 남아 있더라도 어떠한 동작도 수행하지 않는다.
 - 동일한 이름의 일반 계정이 이미 존재하면 관리자로 승격하지 않고 경고만 기록한다. 서버에서 명시적으로 승격하려면 `seed-admin --username <아이디> --promote` 를 사용한다.
 - `reset-admin` 은 관리자 계정에만 사용한다(일반 계정은 거부한다 — 관리 화면에서 재설정한다). 해당 계정의 활성 세션, 앱 토큰, 앱 비밀번호, MCP 개인 토큰은 모두 무효화된다.
-- `auth-rescue` 는 Duo 장애 등으로 웹에 로그인할 수 없을 때 사용한다. 자세한 내용은 [operate.md](operate.md#7-로그인-보안).
+- `auth-rescue` 는 외부 IdP·Duo 의 장애 등으로 웹에 로그인할 수 없을 때 사용한다. 자세한 내용은 [operate.md](operate.md#7-로그인-보안).
 - `link-ldap` 은 로컬 계정을 LDAP 계정으로 전환하거나, 디렉터리에서 항목의 이름이 변경된 LDAP 계정의 DN 을 갱신할 때 사용한다. LDAP 로그인은 사용자명만 같은 로컬 계정에 연결하지 않는다(디렉터리에 같은 이름을 둔 다른 사람이 계정을 넘겨받는 것을 방지한다). 같은 사람임을 확인한 후 지정하면 다음 LDAP 로그인에서 연결된다. 거부된 로그인은 감사 기록에 `auth.ldap.link_refused` 로 남으며, 상세 내용의 `dn` 값을 그대로 사용한다. 이미 연결된 LDAP 계정은 조직 단위(OU)만 이동한 경우 자동으로 갱신된다.
 - `oauth-clients` 는 외부 AI 앱 등이 `/oauth/register` 로 스스로 등록한 클라이언트를 다룬다. 토큰을 한 번도 받지 않은 등록은 24시간 후(`OAUTH_DCR_UNUSED_TTL_HOURS`) 자동으로 삭제되며, 상한(`OAUTH_DYNAMIC_CLIENTS_MAX`, 기본 500)에 도달하면 10분(`OAUTH_DCR_EVICT_MIN_AGE_MINUTES`)이 지난 미사용분부터 대체된다.
 - `revoke-oidc-keys` 는 서명 키가 유출된 경우에 사용한다. 발급된 액세스 토큰이 즉시 무효가 되며 클라이언트는 리프레시 토큰으로 새 토큰을 받는다. 정기 교체(90일)는 자동으로 수행되므로 이 명령이 필요하지 않다.
@@ -252,6 +252,8 @@ docker compose exec backend python -m app.cli link-gitea <아이디> --login <�
 ## 4. `OAUTH_CLIENTS_JSON` — 정적 클라이언트
 
 backend 의 OAuth 제공자에 사전 등록하는 클라이언트 맵이다(Git 로그인 · claude.ai MCP 커넥터 등).
+외부 서비스의 로그인 연동은 관리 › 보안·SSL › SSO 앱에서 등록할 수 있으므로([operate.md](operate.md#sso-앱)) 이 변수는 화면에서 지정할 수 없는 항목
+(`trusted`, `mcp:*` 스코프, `jwks`, `grant_types`, `resources`)이 필요한 경우에 사용한다. 화면으로 옮긴 항목은 등록부의 값이 우선한다.
 **동적 클라이언트 등록(DCR, RFC 7591)은 구현되어 있다** — discovery 가 `registration_endpoint`(`APP_URL/oauth/register`)를 광고하며,
 claude.ai 등의 MCP 클라이언트는 커넥터 URL 을 입력하고 로그인하면 자동 등록된다. 동적 클라이언트는 `mcp:read` 전용 및 https 정확 일치
 redirect_uri 로 제한되며 시크릿은 해시로 저장된다. 정적 맵은 Git 로그인 또는 `mcp:write` 가 필요한 고정 클라이언트에 사용한다.

@@ -37,7 +37,15 @@ backend 가 발급한 `ws_session` 쿠키를 검증하여 신원을 확인하고
 `SECRET_KEY` 는 backend 와 동일한 값이어야 한다(세션 쿠키 검증, persistent NameID 파생, 보류 요청 토큰 서명).
 `SECRET_KEY` 를 변경하면 persistent NameID 가 모두 변경되어 SP 측 계정 연결이 해제된다.
 
-## 2. SP 등록부 — `SAML_SPS_JSON`
+## 2. SP 등록부
+
+SP 는 관리 › 보안·SSL › SSO 앱에서 등록한다. 등록과 변경은 10초 이내에 반영되며 재시작할 필요가 없다. 이 화면은 backend 의 `sso_apps`
+표에 저장하고 ws-sso 는 그 표를 읽기 전용으로 조회한다.
+
+`.env` 의 `SAML_SPS_JSON` 으로도 등록할 수 있다. 화면에 같은 entityID 가 있으면 화면의 값을 사용하며, 화면에서 끈 SP 는 `.env` 에 있어도
+사용하지 않는다. `.env` 의 항목은 화면의 "화면에서 관리"로 옮길 수 있다.
+
+### `SAML_SPS_JSON`
 
 SP entityID 를 키로 하는 JSON 객체다. `.env` 에는 한 줄로 기재한다.
 
@@ -51,6 +59,12 @@ SP entityID 를 키로 하는 JSON 객체다. `.env` 에는 한 줄로 기재한
 | `name_id_format` | 아니오 | `persistent` | `persistent` · `emailAddress` · `unspecified` |
 | `allow_idp_initiated` | 아니오 | `false` | IdP 개시 로그인 허용 여부 |
 | `display_name` | 아니오 | entityID | 이동 화면에 표시할 서비스 이름 |
+| `attribute_map` | 아니오 | — | 추가로 전송할 속성 `{"속성 이름": "원천"}`. 원천은 `username`·`email`·`display_name`·`first_name`·`last_name`·`groups`. 이름이 같은 기본 속성은 대체한다 |
+| `mfa_authn_context` | 아니오 | — | 2단계 인증을 거친 세션에 사용할 AuthnContextClassRef |
+| `strict_authn_context` | 아니오 | `false` | 알 수 없는 인증 등급만 요구하는 요청을 `NoAuthnContext` 로 거부한다 |
+| `honor_login_hint` | 아니오 | `false` | 요청이 지정한 사용자(`login_hint`·`username`·Subject)와 로그인된 사용자가 다르면 다시 로그인하게 한다 |
+
+접근 허용 그룹은 화면에서 등록한 SP 에만 지정할 수 있다.
 
 NameID 형식별 값:
 
@@ -87,7 +101,7 @@ NameID 형식별 값:
 | SLO 주소 | `<APP_URL>/sso/saml/slo` (HTTP-Redirect, HTTP-POST) |
 | 서명 | Response 와 Assertion 모두 서명. RSA-SHA256, 다이제스트 SHA-256 |
 | 어설션 유효시간 | 5분 |
-| 인증 컨텍스트 | `PasswordProtectedTransport` |
+| 인증 컨텍스트 | `PasswordProtectedTransport`. 2단계 인증 등급은 4절 참고 |
 
 메타데이터를 URL 로 조회할 수 없는 SP 에는 메타데이터 XML 을 내려받아 업로드하거나, 그 안의 인증서와 주소를 수동으로 입력한다.
 
@@ -118,10 +132,17 @@ NameID 형식별 값:
 - **서명된 요청**: HTTP-Redirect 는 수신한 쿼리 원문으로 서명을 검증한다(RSA-SHA256/384/512, SHA-1 거부).
   HTTP-POST 는 XML 서명을 pysaml2 로 검증한다. 서명을 요구하지 않는 SP 라도 서명이 포함되어 있으면 검증한다.
   POST 로 서명된 요청을 전송하는 SP 는 `cert` 를 등록해야 한다.
-- **단일 로그아웃(SLO)**: SP 의 LogoutRequest 를 검증하고(`cert` 가 있으면 서명 필수) `slo_url` 로
-  LogoutResponse 를 전송한다. **워크스페이스 세션은 종료하지 않는다.** ws-sso 에는 backend 세션을 폐기할 경로가 없으므로
-  응답 상태는 `Success` + 2차 코드 `PartialLogout` 이다. 워크스페이스 로그아웃은 사용자가 별도로 수행해야 한다.
-  IdP 가 SP 들에 로그아웃을 전파하는 IdP 개시 SLO 는 지원하지 않는다.
+- **인증 등급**: 기본값은 2단계 인증 여부와 관계없이 `PasswordProtectedTransport` 이다. 관리 화면의 "2단계 인증 세션을 2단계 등급으로 발급"을
+  켜면 2단계 인증을 거친 세션에 `https://refeds.org/profile/mfa` 를 사용한다. SP 가 `RequestedAuthnContext` 로 등급을 요구하면 충족하는
+  등급으로 발급하고, 2단계 인증이 필요하면 재인증 화면을 거친다. 충족할 수 없으면 `NoAuthnContext` 로 응답한다. `.env` 에만 등록되어 있고
+  관련 설정이 없는 SP 의 요구는 이전 버전과 같이 처리하지 않는다.
+- **단일 로그아웃(SLO, 기본 꺼짐)**: 관리 화면의 SAML 설정에서 켠다.
+  - 꺼진 상태: SP 의 LogoutRequest 를 검증하고(`cert` 가 있으면 서명 필수) `slo_url` 로 LogoutResponse 를 전송하되 워크스페이스 세션은 종료하지
+    않는다. 응답 상태는 `Success` + 2차 코드 `PartialLogout` 이다.
+  - 켜진 상태: `cert` 로 서명을 검증한 HTTP-Redirect 요청의 사용자가 브라우저의 세션과 같으면 워크스페이스 세션을 종료하고 다른 SP 에도
+    LogoutRequest 를 전송한 후 `Success` 로 응답한다. 워크스페이스에서 로그아웃하면 `slo_url` 이 있는 모든 SP 에 전송한다.
+  - HTTP-POST 요청에는 SameSite=Lax 쿠키가 포함되지 않으므로 세션을 종료하지 못한다(`PartialLogout`).
+  - 다른 SP 로의 전송은 숨은 iframe 을 사용한다. 브라우저가 제3자 쿠키를 차단하면 그 SP 의 세션은 유지된다.
 - **CSP**: nginx 는 `/sso/` 에 전역 CSP 를 적용하지 않는다(전역 정책의 `form-action 'self'` 가 SP 로의 POST 를 차단한다).
   ws-sso 가 응답별로 CSP 를 지정한다(nonce 기반 스크립트, 기본값 `default-src 'none'`).
 

@@ -16,6 +16,7 @@ zipfile 모듈은 작성 도중 프로세스가 종료되면 이어서 쓸 수 �
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import stat
@@ -130,23 +131,24 @@ def _end_records(count: int, cd_offset: int, cd_size: int) -> bytes:
     return out
 
 
-def _exclusive(job_dir: Path):
+@contextlib.contextmanager
+def exclusive(job_dir: Path):
     """작업 폴더의 잠금 파일을 획득한다. 다른 프로세스가 작성 중이면 Aborted.
 
     하트비트가 지연되어 다른 워커가 작업을 인계받은 경우에도 두 프로세스가 같은 파일에 쓰지 않게 한다. 프로세스가 종료되면 OS 가
     잠금을 해제한다. 잠금을 지원하지 않는 저장소에서는 잠금 없이 진행한다(하트비트 판정은 그대로 적용된다).
     """
-    f = open(job_dir / LOCK_NAME, "w")
-    try:
-        import fcntl
+    job_dir.mkdir(parents=True, exist_ok=True)
+    with open(job_dir / LOCK_NAME, "w") as f:
+        try:
+            import fcntl
 
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        f.close()
-        raise Aborted() from None
-    except (ImportError, OSError):
-        pass
-    return f
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Aborted() from None
+        except (ImportError, OSError):
+            pass
+        yield
 
 
 def load_checkpoint(job_dir: Path) -> tuple[list[Entry], int]:
@@ -182,12 +184,8 @@ def build(job_dir: Path, items: Iterable[tuple[Path, str]], progress: Progress, 
 
     abort: threading.Event — 설정되면 Aborted. 체크포인트가 있으면 이어서 쓴다.
     """
-    job_dir.mkdir(parents=True, exist_ok=True)
-    lock = _exclusive(job_dir)
-    try:
+    with exclusive(job_dir):
         return _build(job_dir, items, progress, abort, fsync_every)
-    finally:
-        lock.close()
 
 
 def _build(job_dir: Path, items: Iterable[tuple[Path, str]], progress: Progress, abort,

@@ -47,7 +47,7 @@ logger = logging.getLogger(__name__)
 
 EVENT = "files.bundle"
 BUNDLES_DIRNAME = ".bundles"
-MANIFEST = "items.json"
+MANIFEST = "items.json"          # [[가상 경로, zip 루트의 이름], …] — 실제로 포함한 항목
 
 # 관리자 설정(system_settings) 키와 기본값
 KEY_THRESHOLD_MB = "files.bundle_threshold_mb"
@@ -485,12 +485,21 @@ def check_sig(job: FileBundleJob, owner, exp: object, sig: object) -> bool:
     return hmac.compare_digest(sig, _sig(job, owner, exp_i))
 
 
+def _saved_items(d: Path) -> list[tuple[str, str]] | None:
+    """작업 폴더에 저장한 (가상 경로, zip 루트의 이름) 목록. 없거나 읽을 수 없으면 None."""
+    try:
+        return [(str(vp), str(name)) for vp, name in json.loads((d / MANIFEST).read_text(encoding="utf-8"))]
+    except (OSError, ValueError, TypeError):
+        return None
+
+
 async def still_permitted(db, user, job: FileBundleJob) -> bool:
-    """묶음 파일에 포함된 항목을 지금도 열람할 수 있는지 확인한다. 본인 영역(my/)은 확인하지 않는다."""
+    """묶음 파일에 포함된 항목을 지금도 열람할 수 있는지 확인한다. 본인 영역(my/)과, 만들 때 권한이 없어 제외한 항목은 확인하지 않는다."""
     from app.files import access as acc
 
+    saved = await asyncio.to_thread(_saved_items, job_dir(job.id))
     shares: set[str] = set()
-    for vp in _paths(job):
+    for vp in [vp for vp, _n in saved] if saved is not None else _paths(job):
         if vp == "my" or vp.startswith("my/"):
             continue
         parsed = acc.parse_shared(vp)
@@ -621,17 +630,15 @@ def _manifest(d: Path, items: list[tuple[str, Path]]) -> list[tuple[Path, str]]:
     from app.files.router import _top_names
 
     vps = [vp for vp, _r in items]
-    try:
-        saved = json.loads((d / MANIFEST).read_text(encoding="utf-8"))
-        if [vp for vp, _n in saved] == vps:
+    with bz.exclusive(d):              # 인계 직후에는 이전 워커가 아직 작성 중일 수 있다. 그 워커의 파일을 삭제하지 않는다
+        saved = _saved_items(d)
+        if saved is not None and [vp for vp, _n in saved] == vps:
             return [(real, name) for (_vp, real), (_v, name) in zip(items, saved)]
-    except (OSError, ValueError, TypeError):
-        pass
-    shutil.rmtree(d, ignore_errors=True)
-    d.mkdir(parents=True, exist_ok=True)
-    names = _top_names([r for _vp, r in items])
-    (d / MANIFEST).write_text(json.dumps(list(zip(vps, names)), ensure_ascii=False), encoding="utf-8")
-    return [(real, name) for (_vp, real), name in zip(items, names)]
+        for f in (bz.CKPT_NAME, bz.PART_NAME, bz.FINAL_NAME, MANIFEST):
+            (d / f).unlink(missing_ok=True)
+        names = _top_names([r for _vp, r in items])
+        (d / MANIFEST).write_text(json.dumps(list(zip(vps, names)), ensure_ascii=False), encoding="utf-8")
+        return [(real, name) for (_vp, real), name in zip(items, names)]
 
 
 async def run_job(job_id: str) -> None:

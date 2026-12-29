@@ -417,10 +417,13 @@ async def test_resume_starts_over_when_items_changed(env, monkeypatch):
 def test_two_writers_never_share_a_directory(tmp_path):
     d = tmp_path / "job"
     d.mkdir()
-    held = bz._exclusive(d)
-    with pytest.raises(bz.Aborted):
-        bz.build(d, iter([]), bz.Progress(), threading.Event())
-    held.close()
+    (d / bz.PART_NAME).write_bytes(b"writing")
+    with bz.exclusive(d):
+        with pytest.raises(bz.Aborted):
+            bz.build(d, iter([]), bz.Progress(), threading.Event())
+        with pytest.raises(bz.Aborted):                  # 인계받은 워커가 작성 중인 파일을 삭제하지 않는다
+            bs._manifest(d, [("my/a", tmp_path / "a")])
+        assert (d / bz.PART_NAME).read_bytes() == b"writing"
     assert bz.build(d, iter([]), bz.Progress(), threading.Event())[2] == 0
 
 
@@ -484,6 +487,9 @@ async def test_permission_rechecked_at_job_time(env):
     job = await _job(env, jid)
     assert job.status == "ready" and job.skipped == 1
     assert zipfile.ZipFile(bs.job_dir(jid) / bz.FINAL_NAME).namelist() == ["img.png"]
+    # 제외한 항목의 공유가 해제된 것은 다운로드를 거부할 이유가 아니다
+    async with _client(env, env.alice) as c:
+        assert (await c.get(f"/api/files/bundles/{jid}/download")).status_code == 200
 
 
 async def test_cancel_queued_and_remove_finished(env):

@@ -159,6 +159,8 @@ register(Tool(
                 "(name, type, current value, options). Use before pdf_fill_form or page operations.",
     parameters={"type": "object", "properties": {"path": _P}, "required": ["path"]},
     handler=pdf_inspect,
+    # 타인이 작성한 PDF 의 메타데이터·양식 값(지시문이 포함될 수 있음) — 공유 영역의 파일이면 외부 읽기로 표시한다
+    conv_untrusted=lambda a: path_shared(a.get("path")),
 ))
 
 register(Tool(

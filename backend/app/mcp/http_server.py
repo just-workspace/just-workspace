@@ -1,8 +1,8 @@
 """MCP server exposed over Streamable HTTP for remote clients (claude.ai custom
 connector, Claude Code CLI, etc.).
 
-This is the primary remote transport. The legacy SSE transport lives in
-``sse_server.py`` and shares the auth / user-binding / RBAC logic defined here.
+This is the only remote transport. 이전의 SSE 전송(/api/mcp/sse, /api/mcp/messages/)은 제거하였다 — 라우트가 /api/mcp
+Mount 뒤에 등록되어 도달할 수 없었고, 세션을 워커 메모리에 보관하므로 다중 워커에서는 동작할 수 없다(감사 75).
 
 Auth: every request carries an OAuth **Bearer** access token minted
 by the built-in OAuth provider. We verify signature, ``exp``, ``aud`` (must equal this
@@ -371,13 +371,13 @@ async def _local_only_blocked(ctx: McpContext) -> bool:
 
 
 async def _disconnected(ctx: McpContext) -> bool:
-    """장시간 유지되는 연결(구 SSE)용 — 연결 시에만 인증하므로, 이후 사용자가 연결을 해제했는지 호출마다 재확인한다."""
+    """장시간 유지되는 스트림 연결용 — 연결 시에만 인증하므로, 이후 사용자가 연결을 해제했는지 호출마다 재확인한다."""
     if ctx.user is None:
         return False
     return await revocation.revoked_since(ctx.user.id, ctx.client_id, ctx.issued_at)
 
 
-# ── Shared MCP Server (used by BOTH Streamable HTTP and SSE) ───
+# ── Shared MCP Server (Streamable HTTP) ───
 # mcp 2.x: 핸들러는 데코레이터 대신 생성자 on_* 인자로 등록하며 (ctx, params) 를 받아
 # 결과 타입(ListToolsResult/CallToolResult)을 직접 반환한다. 호출자 신원은 전송 계층이
 # 요청마다 _mcp_ctx 에 바인딩한 값을 그대로 사용한다(ServerRequestContext 는 사용하지 않는다).

@@ -11,6 +11,7 @@ import { useColorMode } from '~/composables/useColorMode'
 import { getAiHighlighter, AI_LANGS } from '~/utils/aiHighlighter'
 import { aiHasMath, aiKatexLoaded, aiMathPlugin, getAiKatex } from '~/utils/aiMath'
 import { aiCitePlugin } from '~/utils/aiCite'
+import { aiImagePlugin, stripUnsafeAiMedia } from '~/utils/aiImage'
 import './AiMessage.css'
 import { writeClipboard } from '~/lib/clipboard'
 
@@ -58,13 +59,15 @@ export function AiMessage({ content, streaming, citations, onCite }: AiMessagePr
     aiMathPlugin(m, aiKatexLoaded)
     // 출처 표식 [n] → 버튼
     aiCitePlugin(m, () => live.current.nums, n => live.current.t('ai.cite.marker', { n }))
+    // 외부 주소의 이미지는 자동으로 로드하지 않고 링크로 표시한다(프롬프트 주입에 의한 데이터 유출 차단)
+    aiImagePlugin(m)
     return m
   })
 
   const [rendered, setRendered] = useState('')
   const doRender = useRef(() => {
     const src = live.current.content || ''
-    setRendered(DOMPurify.sanitize(md.render(src)))
+    setRendered(stripUnsafeAiMedia(DOMPurify.sanitize(md.render(src))))
     // 수식이 있으면 KaTeX 로드 후 1회 재렌더링
     if (!aiKatexLoaded() && aiHasMath(src)) void getAiKatex().then(() => doRender()).catch(() => { /* 원문 유지 */ })
   }).current

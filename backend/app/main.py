@@ -202,7 +202,7 @@ async def lifespan(app: FastAPI):
         await load_grants(db)
 
     # Mount MCP endpoints for external clients (claude.ai connector, Claude
-    # Desktop, Cursor, etc.): Streamable HTTP (primary) + legacy SSE. AI 구역 소속.
+    # Desktop, Cursor, etc.): Streamable HTTP. AI 구역 소속.
     ai_installed = zones.zone_installed("ai")
     if ai_installed:
         try:
@@ -211,12 +211,6 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             import logging
             logging.getLogger(__name__).warning("[MCP] Streamable HTTP mount failed: %s", e)
-        try:
-            from app.mcp.sse_server import mount_mcp
-            mount_mcp(app)
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning("[MCP] SSE mount failed: %s", e)
 
     await get_redis()  # init Redis connection pool
     # 백그라운드 루프 — 설치된 구역 한정, app/zones.py 의 LOOPS 순서대로 기동

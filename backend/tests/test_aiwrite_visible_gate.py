@@ -60,8 +60,11 @@ class FakeRedis:
     async def exists(self, k):
         return int(k in self.kv)
 
-    async def sadd(self, k, v):
-        self.sets.setdefault(k, set()).add(v)
+    async def sadd(self, k, *v):
+        self.sets.setdefault(k, set()).update(v)
+
+    async def sismember(self, k, v):
+        return int(v in self.sets.get(k, set()))
 
     async def srem(self, k, v):
         self.sets.get(k, set()).discard(v)

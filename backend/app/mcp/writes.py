@@ -381,6 +381,21 @@ def reads_others(tool, args: dict | None) -> bool:
 # 승인 카드에 표시할 확인 요청 사유 — untrusted_hint JSON 의 gate 값(DB 컬럼 추가 없이 기존 컬럼에 저장한다).
 # 화면에는 사유 코드(ask_reason)로 전달하며 문구는 프런트가 번역한다.
 GATE_VISIBLE = "visible_after_untrusted"
+# 외부 내용을 읽은 뒤 모델이 선택한 외부 주소로 나가는 읽기(web_fetch) — app.mcp.egress
+GATE_EGRESS = "egress_after_untrusted"
+
+# MCP 커넥터에서 conv_untrusted 도구(목록·검색 미리보기)를 읽은 경우에도 15분 창을 적용할지 여부(기본 활성화)
+LIST_READ_WINDOW_SETTING = "mcp.list_read_window"
+
+
+async def list_read_window_enabled() -> bool:
+    try:
+        from app.mcp import access
+
+        async with session() as db:
+            return await access._bool_setting(db, LIST_READ_WINDOW_SETTING, True)
+    except Exception:  # noqa: BLE001 — 판정 불가 시 창을 적용한다(보수적인 쪽)
+        return True
 
 
 _WORKSPACE_READ_LABEL = {
@@ -406,8 +421,24 @@ def _is_secret_key(k: str) -> bool:
     return any(x in kl for x in _SECRET_KEYS)
 
 
+MASK = "••••"
+
+
 def _mask(args: dict) -> dict:
-    return {k: ("••••" if (v not in (None, "") and _is_secret_key(k)) else v) for k, v in (args or {}).items()}
+    return {k: (MASK if (v not in (None, "") and _is_secret_key(k)) else v) for k, v in (args or {}).items()}
+
+
+def _unmask(new: dict, old: dict) -> dict:
+    """[수정] 본문의 비밀값이 화면용 마스킹 값('••••') 그대로이면 저장된 원래 값을 유지한다.
+    카드는 마스킹된 인자(to_dict) 전체를 전송하므로, 수정하지 않은 비밀번호가 '••••'로 변경되는 것을 방지한다."""
+    out = dict(new)
+    for k, v in new.items():
+        if _is_secret_key(k) and v == MASK:
+            if old.get(k) not in (None, ""):
+                out[k] = old[k]
+            else:
+                out.pop(k)   # 원래 값이 없던 항목 — 마스킹 값을 실제 값으로 저장하지 않는다
+    return out
 
 
 def _scrub(req) -> None:
@@ -648,6 +679,8 @@ async def _execute(db, req: McpWriteRequest, user: User) -> McpWriteRequest:
         _tool = WORKSPACE_TOOLS.get(req.tool)
         if _tool is not None and reads_others(_tool, args):
             await mark_conv_untrusted(user.id, req.conversation_id, untrusted_hint(req.tool, result))
+    if not error:
+        result = await _finish_read_result(req, user, result)
     if error:
         req.status = "failed"
         req.error = error[:2000]
@@ -663,6 +696,30 @@ async def _execute(db, req: McpWriteRequest, user: User) -> McpWriteRequest:
     await db.commit()
     await _audit(db, user.id, f"ai_write.{req.status}", req)
     return req
+
+
+async def _finish_read_result(req: McpWriteRequest, user: User, result):
+    """승인 흐름을 거쳐 실행된 읽기 도구(유출 관문, app.mcp.egress) — 즉시 실행한 경우와 동일하게 결과를 신뢰 경계로
+    감싸고 외부 읽기 표시와 확인된 주소를 기록한다. 쓰기 도구의 결과는 변경하지 않는다."""
+    from app.mcp.server import WORKSPACE_TOOLS, _wrap_untrusted
+
+    tool = WORKSPACE_TOOLS.get(req.tool)
+    if tool is None or getattr(tool, "scope", "mcp:write") != "mcp:read":
+        return result
+    key = req.client_id if req.source == "mcp" else (req.conversation_id or f"ai:{user.id}")
+    try:
+        from app.mcp import egress
+
+        await egress.note_result(req.tool, result, user, scope=req.conversation_id or key)
+    except Exception:  # noqa: BLE001
+        logger.debug("[mcp-write] egress note failed", exc_info=True)
+    if not getattr(tool, "untrusted_output", False):
+        return result
+    try:
+        await mark_untrusted_read(user.id, key, untrusted_hint(req.tool, result))
+    except Exception:  # noqa: BLE001
+        logger.debug("[mcp-write] untrusted mark failed", exc_info=True)
+    return _wrap_untrusted(tool, result)
 
 
 async def _audit(db, user_id: str, action: str, req: McpWriteRequest, mode: str | None = None) -> None:
@@ -730,7 +787,8 @@ async def emit_count(db, user_id: str, req: "McpWriteRequest | None" = None) -> 
 # ── 요청 ──────────────────────────────────────────────────────
 async def request_write(db, user: User, tool_name: str, args: dict, *,
                         ctx: CallContext | None = None,
-                        idempotency_key: str | None = None) -> dict:
+                        idempotency_key: str | None = None,
+                        gate_hint: dict | None = None) -> dict:
     """쓰기 요청을 생성하고, 위험도·출처에 따라 즉시 실행하거나 대기시킨다.
 
     반환(모델에 그대로 전달):
@@ -738,6 +796,8 @@ async def request_write(db, user: User, tool_name: str, args: dict, *,
       {"status": "pending_confirmation", "request_id", ...}   — 내장 AI 카드 대기
       {"status": "pending_approval", "approval_id", ...}      — 승인 대기함
       {"status": "failed", "request_id", "error"}
+
+    gate_hint — 유출 관문(app.mcp.egress)에 걸린 읽기 도구 호출. 권한 모드·허용 규칙과 무관하게 사용자 확인을 요청한다.
     """
     from app.mcp.server import WORKSPACE_TOOLS
 
@@ -766,9 +826,10 @@ async def request_write(db, user: User, tool_name: str, args: dict, *,
                          "실행하지 않았습니다. 다른 방법을 쓰거나 사용자에게 어떻게 할지 물어보세요."}
 
     hint = await recent_untrusted(user.id, ctx.client_key)
-    # 내장 AI 의 '타인에게 노출되는 쓰기' — 15분 창이 지났더라도 동일 대화에서 타인이 작성한 내용을 읽었으면 읽기 이후로 간주한다
+    # 내장 AI — 읽은 내용은 대화 맥락에 계속 유지되어 15분 이후에도 모델에 영향을 준다. 15분 창이 지났더라도 동일 대화에서
+    # 타인이 작성한 내용을 읽었으면 읽기 이후로 간주한다(타인 노출 쓰기 관문, auto 모드·허용 규칙의 high 판정 모두)
     visible = ctx.source == "ai" and await tool_visible(tool, args, user)
-    if visible and not hint:
+    if ctx.source == "ai" and not hint:
         hint = await conv_untrusted(user.id, ctx.conversation_id)
     mode = await get_permission_mode(db, user.id) if ctx.source == "ai" else "default"
     by_mode = mode_runs_now(mode, risk, bool(hint))
@@ -784,6 +845,10 @@ async def request_write(db, user: User, tool_name: str, args: dict, *,
         # bypassPermissions 도 예외가 아니다(바이패스는 관리자 전용이 아니며 본인 확인만으로 활성화된다).
         by_mode = False
         hint = {**hint, "gate": GATE_VISIBLE}
+    if gate_hint:
+        # 유출 관문 — 외부 내용을 읽은 뒤 처음 보는 외부 주소로 나가는 요청. 권한 모드·허용 규칙으로 생략할 수 없다
+        by_mode = False
+        hint = {**gate_hint, "gate": GATE_EGRESS}
     req = McpWriteRequest(
         id="wr_" + secrets.token_hex(6),
         user_id=user.id,
@@ -862,10 +927,13 @@ def _model_view(req: McpWriteRequest) -> dict:
                          + ". 결과는 approvals_status 로 확인하세요. 실행됐다고 말하지 마세요."),
             )
         else:
-            gated = (_uj(req.untrusted_hint) or {}).get("gate") == GATE_VISIBLE
+            gate = (_uj(req.untrusted_hint) or {}).get("gate")
             d.update(status="pending_confirmation",
                      message="실행하지 않았습니다. 사용자가 화면의 카드에서 [실행]을 눌러야 합니다"
-                             + ("(외부 내용을 읽은 뒤의, 다른 사람에게 보이는 작업이라 자동 실행하지 않았습니다)" if gated else "")
+                             + ("(외부 내용을 읽은 뒤의, 다른 사람에게 보이는 작업이라 자동 실행하지 않았습니다)"
+                                if gate == GATE_VISIBLE else "")
+                             + ("(외부 내용을 읽은 뒤 처음 보는 외부 주소로 나가는 요청이라 자동 실행하지 않았습니다)"
+                                if gate == GATE_EGRESS else "")
                              + ". 실행됐다고 말하지 마세요.")
     else:
         d.update(status=req.status)
@@ -911,6 +979,9 @@ async def approve(db, user: User, req_id: str) -> McpWriteRequest:
 
 async def remember_approval(db, user: User, req: McpWriteRequest, scope: str) -> None:
     """카드 "예, 다시 묻지 않기" — 허용 규칙을 저장하고, 동일 대화에서 동일 도구로 대기 중인 카드도 함께 실행한다."""
+    if getattr(_tool_of(req.tool), "scope", "mcp:write") != "mcp:write":
+        # 유출 관문에 해당하는 읽기 도구(web_fetch) — 주소마다 확인한다. 규칙으로 관문을 비활성화할 수 없다
+        raise WriteError("invalid_argument", "외부 주소로 나가는 읽기에는 다시 묻지 않기를 지정할 수 없습니다 — 요청마다 확인합니다")
     if scope == "conversation":
         if not req.conversation_id:
             raise WriteError("invalid_argument", "대화에 묶인 요청이 아닙니다")
@@ -1015,6 +1086,7 @@ async def update_args(db, user: User, req_id: str, args: dict) -> McpWriteReques
     req = await get_owned(db, user, req_id)
     if req.status != "pending":
         raise WriteError("conflict", f"이미 처리된 요청입니다({req.status})")
+    args = _unmask(args, _uj(req.args) or {})
     from app.mcp.server import WORKSPACE_TOOLS
 
     tool = WORKSPACE_TOOLS.get(req.tool)

@@ -9433,7 +9433,8 @@
       "from": "from {from}",
       "subject": "subject “{subject}”",
       "hint": "Hidden instructions in external text may have produced this request. Make sure it is what you asked for.",
-      "visibleGate": "Asking because external content was just read. Actions visible to others are confirmed even with auto-accept or allow rules."
+      "visibleGate": "Asking because external content was just read. Actions visible to others are confirmed even with auto-accept or allow rules.",
+      "egressGate": "Asking because this request goes to a new external address after external content was read. Check that the address (including the query) carries none of your data."
     },
     "list": {
       "label": "Pending requests",
@@ -9705,6 +9706,10 @@
       "retention": "Audit log retention",
       "retentionHint": "Access records of personal data: at least 1 year",
       "years": "{n} yr",
+      "webFetchGate": "Confirm web page reads after external content",
+      "webFetchGateDesc": "In a conversation that has read mail, web pages or others' posts, reading an address that did not come from the user or search results needs approval. Blocks injected instructions that leak data through the URL.",
+      "mcpListWindow": "Connectors: confirm writes after reading lists and search results",
+      "mcpListWindowDesc": "After a connector such as claude.ai reads task, contact, post lists or file search results (snippets written by others), writes in the next 15 minutes go to the approval inbox.",
       "localOnly": "Local models only",
       "localOnlyDesc": "Nothing is sent to external AI APIs. External models disappear from the picker, and external AI app connectors (MCP) such as claude.ai are blocked.",
       "aiLabelNote": "The AI-generated label cannot be turned off. Under the AI Basic Act (in force {date}) it is attached to every AI answer, draft and summary.",

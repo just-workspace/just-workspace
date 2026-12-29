@@ -86,6 +86,10 @@ export function ApprovalExternalWarning({ req, compact, className }: { req: Appr
         {req.ask_reason === 'visible_after_untrusted' && (
           <span className="break-words">{t('approvals.external.visibleGate', '외부 내용을 읽은 뒤라 확인합니다. 다른 사람에게 표시되는 작업은 자동 수락·허용 규칙이 있어도 묻습니다.')}</span>
         )}
+        {/* 외부 내용을 읽은 뒤 확인되지 않은 외부 주소로 나가는 읽기(web_fetch) — 유출 관문(서버 ask_reason) */}
+        {req.ask_reason === 'egress_after_untrusted' && (
+          <span className="break-words">{t('approvals.external.egressGate', '외부 내용을 읽은 뒤 확인되지 않은 외부 주소로 나가는 요청이라 확인합니다. 주소(쿼리 포함)에 내 데이터가 포함되어 있지 않은지 확인하십시오.')}</span>
+        )}
         {(!!parts.length || at) && (
           <span className="break-words text-muted-foreground">
             {at && <span className="font-mono">{at}</span>}{at && !!parts.length && ' '}{parts.join(' · ')}

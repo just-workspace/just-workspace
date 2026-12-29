@@ -40,3 +40,5 @@
 .ai-md .ai-math-block .katex-display { margin: 0; }
 .ai-md .katex { font-size: 1.08em; }
 .ai-md code.ai-math-src, .ai-md pre.ai-math-src { opacity: 0.8; }
+/* 외부 주소의 이미지 — 자동으로 로드하지 않고 링크로 표시한다(utils/aiImage.ts) */
+.ai-md .ai-img-blocked { text-decoration-style: dashed; }

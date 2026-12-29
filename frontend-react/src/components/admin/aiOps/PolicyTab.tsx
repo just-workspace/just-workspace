@@ -14,12 +14,17 @@ import { UiTrans } from '~/components/ui/Trans'
 import { aiOpsApi, loadError, type Governance, type LoadError } from '~/utils/aiOps'
 import { OpsCard, OpsLoadFailed } from './parts'
 
-interface Form { mask_pii: boolean; mcp_write_enabled: boolean; rate: string; audit_retention_years: number; local_only: boolean }
+interface Form {
+  mask_pii: boolean; mcp_write_enabled: boolean; rate: string; audit_retention_years: number; local_only: boolean
+  web_fetch_gate: boolean; mcp_list_read_window: boolean
+}
 
 function toForm(g: Governance): Form {
   return {
     mask_pii: !!g.mask_pii, mcp_write_enabled: !!g.mcp_write_enabled, rate: String(g.mcp_rate_limit_per_min ?? 120),
     audit_retention_years: g.audit_retention_years || 1, local_only: !!g.local_only,
+    // 주입 방어 설정 — 서버 기본값이 활성화이므로 값이 없으면 활성화로 처리한다
+    web_fetch_gate: g.web_fetch_gate !== false, mcp_list_read_window: g.mcp_list_read_window !== false,
   }
 }
 
@@ -65,6 +70,8 @@ export function PolicyTab() {
     if (form.rate !== orig.rate) body.mcp_rate_limit_per_min = rate
     if (form.audit_retention_years !== orig.audit_retention_years) body.audit_retention_years = form.audit_retention_years
     if (form.local_only !== orig.local_only) body.local_only = form.local_only
+    if (form.web_fetch_gate !== orig.web_fetch_gate) body.web_fetch_gate = form.web_fetch_gate
+    if (form.mcp_list_read_window !== orig.mcp_list_read_window) body.mcp_list_read_window = form.mcp_list_read_window
     setSaving(true)
     try {
       const r = await aiOpsApi.saveGovernance(body)
@@ -85,6 +92,8 @@ export function PolicyTab() {
       <h2 className="m-0 text-[15px] font-semibold">{t('aiOps.policy.title')}</h2>
       <UiSwitch label={t('aiOps.policy.maskPii')} description={t('aiOps.policy.maskPiiDesc')} modelValue={form.mask_pii} onUpdateModelValue={v => set({ mask_pii: v })} />
       <UiSwitch label={t('aiOps.policy.mcpWrite')} description={t('aiOps.policy.mcpWriteDesc')} modelValue={form.mcp_write_enabled} onUpdateModelValue={v => set({ mcp_write_enabled: v })} />
+      <UiSwitch label={t('aiOps.policy.webFetchGate')} description={t('aiOps.policy.webFetchGateDesc')} modelValue={form.web_fetch_gate} onUpdateModelValue={v => set({ web_fetch_gate: v })} />
+      <UiSwitch label={t('aiOps.policy.mcpListWindow')} description={t('aiOps.policy.mcpListWindowDesc')} modelValue={form.mcp_list_read_window} onUpdateModelValue={v => set({ mcp_list_read_window: v })} />
       <div className="flex flex-wrap items-end gap-3">
         <div className="w-40">
           <UiInput

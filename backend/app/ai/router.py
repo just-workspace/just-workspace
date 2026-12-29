@@ -581,6 +581,8 @@ class GovernanceUpdate(BaseModel):
     local_only: bool | None = None               # 로컬 모델만 사용(외부 AI API 로 일절 전송하지 않음)
     code_run_enabled: bool | None = None         # 분석 샌드박스(code_run) 활성화
     code_run_mcp: bool | None = None             # code_run 을 외부 커넥터(MCP)에도 노출
+    web_fetch_gate: bool | None = None           # 외부 내용을 읽은 뒤 확인되지 않은 주소로 나가는 web_fetch 승인
+    mcp_list_read_window: bool | None = None     # 커넥터에서 목록·검색 미리보기를 읽은 뒤의 15분 창
 
 
 class ProbeModelsRequest(BaseModel):
@@ -959,6 +961,7 @@ async def put_governance(body: GovernanceUpdate, request: Request = None, user: 
             mcp_rate_limit_per_min=body.mcp_rate_limit_per_min,
             audit_retention_years=body.audit_retention_years, local_only=body.local_only,
             code_run_enabled=body.code_run_enabled, code_run_mcp=body.code_run_mcp,
+            web_fetch_gate=body.web_fetch_gate, mcp_list_read_window=body.mcp_list_read_window,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

@@ -155,7 +155,7 @@ async def revoke_token(
     if row.revoked_at is None:
         row.revoked_at = datetime.now(timezone.utc)
         await db.commit()
-    await revocation.mark(user.id, f"pat:{row.id}")   # 이미 열려 있는 연결(구 SSE)도 종료한다
+    await revocation.mark(user.id, f"pat:{row.id}")   # 이미 열려 있는 스트림 연결도 종료한다
     rejected = await _writes.reject_for_client(db, user, f"pat:{row.id}")
     return {"ok": True, "rejected": rejected}
 

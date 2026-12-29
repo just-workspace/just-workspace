@@ -58,6 +58,10 @@ export interface FeedbackSnapshot {
 export interface Governance {
   mask_pii: boolean; mcp_write_enabled: boolean; mcp_rate_limit_per_min: number
   audit_retention_years: number; local_only: boolean
+  /** 외부 내용을 읽은 뒤 확인되지 않은 주소로 나가는 web_fetch 승인(기본 활성화) */
+  web_fetch_gate?: boolean
+  /** 커넥터(MCP)에서 목록·검색 미리보기를 읽은 뒤의 15분 창(기본 활성화) */
+  mcp_list_read_window?: boolean
 }
 
 export const FEEDBACK_REASONS = ['inaccurate', 'wrong_source', 'ignored_instructions', 'too_long', 'too_short', 'other'] as const

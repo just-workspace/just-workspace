@@ -2,7 +2,7 @@
 
 Two ways to consume:
   - In-process (from a plugin): import `WORKSPACE_TOOLS`, call `execute_tool(name, args, user)` directly.
-  - Remote (Claude Desktop etc.): GET /api/mcp/sse with `Authorization: Bearer <api_key>`.
+  - Remote (claude.ai 커넥터·Claude Desktop 등): Streamable HTTP `/api/mcp`(app.mcp.http_server), OAuth Bearer 또는 개인 토큰.
 """
 
 from __future__ import annotations
@@ -57,9 +57,12 @@ class Tool:
     visible_to_others: bool = False
     visible_for: Callable[[dict, Any], Any] | None = None
     # 결과에 타인이 작성한 글 조각이 포함될 수 있는 도구(목록·검색 미리보기, 입력 파일을 읽는 코드 실행 등).
-    # untrusted_output 과 달리 결과를 래핑하지 않고 MCP 15분 창에도 반영하지 않는다 — 내장 AI 의 대화 단위 표시만
-    # 기록한다('타인 노출 쓰기' 관문용). 인자에 따라 달라지면 (args) -> bool.
+    # untrusted_output 과 달리 결과를 래핑하지 않는다. 내장 AI 는 대화 단위 표시를, MCP 는 15분 창을 기록한다.
+    # 인자에 따라 달라지면 (args) -> bool.
     conv_untrusted: Any = False
+    # 모델이 선택한 외부 주소로 서버가 요청을 전송하는 읽기 도구(web_fetch). 외부 내용을 읽은 대화·연결에서
+    # 확인된 주소가 아닌 URL 을 호출하면 실행하지 않고 승인 흐름으로 전달한다(데이터 유출 관문, app.mcp.egress).
+    egress: bool = False
 
 
 # ── Trust boundary ─────────────────────────────────────
@@ -155,14 +158,22 @@ async def _execute_tool_core(
     call_kwargs = dict(args or {})
     if tool.scope == "mcp:write" and user is not None:
         return await _request_write(tool, call_kwargs, user)
-    if tool.requires_user:
-        call_kwargs["user"] = user
+    bind_kwargs = {**call_kwargs, "user": user} if tool.requires_user else call_kwargs
     try:
         # 필수 인자 누락 등 — 모델이 수정 후 재호출할 수 있도록 invalid_argument 로 반환.
         # (도구 내부에서 발생한 TypeError 는 버그이므로 여기서 은폐하지 않는다)
-        inspect.signature(tool.handler).bind(**call_kwargs)
+        # 유출 관문보다 먼저 검사한다 — 인자가 잘못된 호출로 승인 요청을 생성하지 않는다.
+        inspect.signature(tool.handler).bind(**bind_kwargs)
     except TypeError as e:
         return fail("invalid_argument", f"bad arguments for '{name}': {e}")
+    if tool.egress and user is not None and scopes is not None:
+        from app.mcp import egress
+
+        gate = await egress.gate(tool, call_kwargs, user)
+        if gate:
+            return await _request_write(tool, call_kwargs, user, gate=gate)
+    if tool.requires_user:
+        call_kwargs["user"] = user
     try:
         result = await tool.handler(**call_kwargs)
     except Exception as e:
@@ -175,6 +186,13 @@ async def _execute_tool_core(
         code = result.get("error_code") or _infer_code(result["error"])
         extra = {k: v for k, v in result.items() if k not in ("error", "error_code")}
         return fail(code, result["error"], **extra)
+    if user is not None and name in ("web_search", "web_fetch"):
+        try:
+            from app.mcp import egress
+
+            await egress.note_result(name, result, user)
+        except Exception:  # noqa: BLE001 — 기록 실패 시 다음 호출에서 사용자 확인을 요청한다
+            logger.debug("[mcp] egress note failed", exc_info=True)
     if tool.untrusted_output:
         if user is not None:
             await _mark_untrusted(tool, user, result)
@@ -204,8 +222,9 @@ def _fit_result(name: str, result: Any) -> tuple[Any, dict | None]:
     return fitted, None
 
 
-async def _request_write(tool: "Tool", args: dict, user: User) -> dict:
-    """쓰기 도구 — 직접 실행하지 않고 승인 흐름(app.mcp.writes)으로 전달한다."""
+async def _request_write(tool: "Tool", args: dict, user: User, gate: dict | None = None) -> dict:
+    """쓰기 도구 — 직접 실행하지 않고 승인 흐름(app.mcp.writes)으로 전달한다.
+    gate: 유출 관문(app.mcp.egress)에 해당하는 읽기 도구. 권한 모드·허용 규칙과 무관하게 사용자 확인을 요청한다."""
     from app.mcp import writes
 
     idem = args.pop("idempotency_key", None)
@@ -215,7 +234,7 @@ async def _request_write(tool: "Tool", args: dict, user: User) -> dict:
         return fail("invalid_argument", f"bad arguments for '{tool.name}': {e}")
     async with writes.session() as db:
         out = await writes.request_write(db, user, tool.name, args,
-                                         idempotency_key=(str(idem) if idem else None))
+                                         idempotency_key=(str(idem) if idem else None), gate_hint=gate)
     if out.get("status") == "failed":
         extra = {k: v for k, v in out.items()
                  if k not in ("status", "error", "error_code", "retryable", "ok", "tool", "risk")}
@@ -224,7 +243,9 @@ async def _request_write(tool: "Tool", args: dict, user: User) -> dict:
 
 
 async def _mark_untrusted(tool: "Tool", user: User, result, *, window: bool = True, args: dict | None = None) -> None:
-    """window=False — conv_untrusted 도구: MCP 15분 창은 변경하지 않고 내장 AI 대화 표시만 기록."""
+    """window=False — conv_untrusted 도구(타인의 글 조각이 포함되는 목록·검색): 결과를 래핑하지 않는다.
+    내장 AI 는 대화 단위 표시만 기록하고, MCP 커넥터는 15분 창도 적용한다(관리자 설정 mcp.list_read_window, 기본 활성화).
+    MCP 에는 대화 단위 표시가 없으므로, 창을 적용하지 않으면 목록에 포함된 지시 직후의 low 쓰기가 승인 없이 실행된다."""
     try:
         from app.mcp import writes
 
@@ -232,6 +253,8 @@ async def _mark_untrusted(tool: "Tool", user: User, result, *, window: bool = Tr
             return
         ctx = writes.call_context.get()
         hint = writes.untrusted_hint(tool.name, result)
+        if not window and ctx is not None and ctx.source == "mcp":
+            window = await writes.list_read_window_enabled()
         if window:
             await writes.mark_untrusted_read(user.id, ctx.client_key if ctx else None, hint)
         if ctx is not None and ctx.source == "ai" and ctx.conversation_id:

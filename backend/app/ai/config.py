@@ -252,6 +252,10 @@ async def get_ai_config(db, *, reveal_key: bool = False, feature: str | None = N
             # 분석 샌드박스(code_run) — 활성화 여부(기본 활성화, 내장 AI), 외부 커넥터(MCP) 노출(기본 비활성화)
             "code_run_enabled": (await _get(db, "ai.gov.code_run_enabled", "true")) != "false",
             "code_run_mcp": (await _get(db, "ai.gov.code_run_mcp", "false")) == "true",
+            # 주입 방어(기본 활성화) — 외부 내용을 읽은 뒤 확인되지 않은 외부 주소로 나가는 web_fetch 는 승인을 요청한다
+            # (app.mcp.egress). 커넥터(MCP)에서 목록·검색 미리보기를 읽은 뒤 15분간 low 쓰기를 승인 대기함으로 전달한다
+            "web_fetch_gate": (await _get(db, "ai.gov.web_fetch_gate", "true")).strip().lower() not in ("false", "0", "off"),
+            "mcp_list_read_window": (await _get(db, "mcp.list_read_window", "true")).strip().lower() not in ("false", "0", "off"),
         },
         "available_tools": sorted(WORKSPACE_TOOLS.keys()),
         "data_tools": sorted(DATA_TOOLS),
@@ -327,7 +331,8 @@ async def set_ai_config(db, *, kind=None, model=None, base_url=None, api_key=Non
 async def set_governance(db, *, allowed_tools=None, external_allow_data=None, allow_user_keys=None,
                          daily_limit=None, retention_days=None, mask_pii=None, mcp_write_enabled=None,
                          mcp_rate_limit_per_min=None, audit_retention_years=None, local_only=None,
-                         code_run_enabled=None, code_run_mcp=None, user_provider_allowlist=None) -> None:
+                         code_run_enabled=None, code_run_mcp=None, user_provider_allowlist=None,
+                         web_fetch_gate=None, mcp_list_read_window=None) -> None:
     if user_provider_allowlist is not None:
         allowed = personal.normalize_allowlist(user_provider_allowlist)
         await _set(db, "ai.gov.user_provider_allowlist", json.dumps(allowed))
@@ -341,6 +346,10 @@ async def set_governance(db, *, allowed_tools=None, external_allow_data=None, al
         await _set(db, "ai.gov.code_run_enabled", "true" if code_run_enabled else "false")
     if code_run_mcp is not None:
         await _set(db, "ai.gov.code_run_mcp", "true" if code_run_mcp else "false")
+    if web_fetch_gate is not None:
+        await _set(db, "ai.gov.web_fetch_gate", "true" if web_fetch_gate else "false")
+    if mcp_list_read_window is not None:
+        await _set(db, "mcp.list_read_window", "true" if mcp_list_read_window else "false")
     if mask_pii is not None:
         await _set(db, "ai.gov.mask_pii", "true" if mask_pii else "false")
     if mcp_write_enabled is not None:
@@ -751,7 +760,7 @@ async def ai_execute_tool(db, name: str, args: dict, user: User, *, provider_ext
                                  scopes=frozenset({"mcp:read", "mcp:write"}) if write else frozenset({"mcp:read"}))
     finally:
         writes.call_context.reset(ctx_token)
-    if write and confirmed and res.get("ok"):
+    if (write or getattr(WORKSPACE_TOOLS.get(name), "egress", False)) and confirmed and res.get("ok"):
         rid = (res.get("result") or {}).get("request_id")
         if rid and (res["result"].get("status") in ("pending_confirmation", "pending_approval")):
             try:
@@ -760,7 +769,10 @@ async def ai_execute_tool(db, name: str, args: dict, user: User, *, provider_ext
                         **({} if req.status == "executed" else {"error": req.error or req.status})}
             except writes.WriteError as e:
                 return {"ok": False, "error": e.message, "error_code": e.code}
-    if write and res.get("ok") and (res.get("result") or {}).get("status") in ("pending_confirmation", "pending_approval"):
+    # 유출 관문(app.mcp.egress)에 걸린 읽기 도구(web_fetch)도 쓰기와 동일한 카드·대기함 흐름을 거친다
+    gated = write or bool(getattr(WORKSPACE_TOOLS.get(name), "egress", False))
+    pend = res.get("result") if res.get("ok") and isinstance(res.get("result"), dict) else {}
+    if gated and pend.get("request_id") and pend.get("status") in ("pending_confirmation", "pending_approval"):
         # 화면이 카드(또는 대기함 안내)를 렌더링하도록 표시. 모델에는 "실행하지 않았다"가 전달된다.
         res["needs_confirmation"] = True
         res["write_request_id"] = res["result"].get("request_id")

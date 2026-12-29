@@ -49,7 +49,7 @@ async def otp_user(db, monkeypatch):
 
 async def test_mail_and_ldap_share_web_otp_budget(db, redis, otp_user):
     user = otp_user
-    assert await _mail(db, user.email, PW + "000000") == (403, b"NO")
+    assert await _mail(db, user.email, PW + "000000") == (403, b"DENY")
     assert (await _ldap(db, user.username, PW + "123456")).ok
     # 성공하면 실패 횟수가 지워진다
     assert await security_policy.check_2fa_lock(user.id) == 0
@@ -58,10 +58,10 @@ async def test_mail_and_ldap_share_web_otp_budget(db, redis, otp_user):
         if i % 2:
             assert (await _ldap(db, user.username, PW + "000000")).reason == "totp_invalid"
         else:
-            assert await _mail(db, user.email, PW + "000000") == (403, b"NO")
+            assert await _mail(db, user.email, PW + "000000") == (403, b"DENY")
     assert await security_policy.check_2fa_lock(user.id)
     # 잠금 중에는 올바른 OTP 도 거부된다(메일·LDAP 공통)
-    assert await _mail(db, user.email, PW + "123456") == (403, b"NO")
+    assert await _mail(db, user.email, PW + "123456") == (429, b"TEMP")
     assert (await _ldap(db, user.username, PW + "123456")).reason == "locked"
 
 

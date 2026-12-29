@@ -53,6 +53,8 @@ async def seed_admin(
     """
     from sqlalchemy import func, select
 
+    from app.admin import audit
+    from app.auth import security_policy
     from app.auth.password import hash_password
     from app.db.models import Base, User
     from app.db.session import async_session, engine
@@ -79,6 +81,10 @@ async def seed_admin(
                      "(.env 의 ADMIN_USERNAME / ADMIN_PASSWORD 는 삭제해도 됩니다)")
                 return "skipped"
 
+        source = "startup" if only_if_empty else "cli"
+        first_admin = not (await session.execute(
+            select(func.count()).select_from(User).where(User.is_admin.is_(True))
+        )).scalar_one()
         user = (await session.execute(
             select(User).where(User.username == username)
         )).scalar_one_or_none()
@@ -92,12 +98,17 @@ async def seed_admin(
                      "(승격하려면 --promote)")
                 return "conflict"
             user.is_admin = True
+            audit.stage_action(session, None, "user.set_role", "user", user.id,
+                               {"username": username, "is_admin": True, "source": source})
+            if first_admin:
+                await security_policy.seed_install_defaults(session)
             await _drop_setup_token(session)
             await session.commit()
+            security_policy.invalidate_cache()
             _log(f"[SEED] User '{username}' promoted to admin")
             return "promoted"
 
-        session.add(User(
+        user = User(
             username=username,
             password_hash=hash_password(password),
             display_name=display_name or username,
@@ -105,9 +116,16 @@ async def seed_admin(
             is_admin=True,
             is_active=True,
             email_verified=True,
-        ))
+        )
+        session.add(user)
+        await session.flush()
+        audit.stage_action(session, None, "user.create", "user", user.id,
+                           {"username": username, "source": source, "is_admin": True})
+        if first_admin:
+            await security_policy.seed_install_defaults(session)      # 신규 설치 보안 기본값(연속 실패 잠금)
         await _drop_setup_token(session)
         await session.commit()
+        security_policy.invalidate_cache()
         _log(f"[SEED] Admin '{username}' created ({email})")
         return "created"
 

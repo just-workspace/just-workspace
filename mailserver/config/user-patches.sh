@@ -35,11 +35,13 @@ if [ -n "${INTERNAL_API_KEY:-}" ] && [ -f "$LUA_SRC" ]; then
   sed "s|__INTERNAL_KEY__|${INTERNAL_API_KEY}|" "$LUA_SRC" > /etc/dovecot/auth-workspace.lua
   chmod 600 /etc/dovecot/auth-workspace.lua
 
+  # 계정 파일로 넘기는 경우는 lua 가 NEXT 로 반환한다(백엔드 무응답, 워크스페이스 사용자가 아닌 사서함 등).
+  # 거부·일시 오류는 여기서 종료한다 — 계정 파일에도 동일 비밀번호가 있어 넘기면 정지·잠금이 우회된다.
   cat > /etc/dovecot/conf.d/auth-workspace.conf.ext <<'EOF'
 passdb lua {
   lua_file = /etc/dovecot/auth-workspace.lua
-  result_failure      = continue
-  result_internalfail = continue
+  result_failure      = return-fail
+  result_internalfail = return-fail
 }
 EOF
 

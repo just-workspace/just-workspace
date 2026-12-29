@@ -140,3 +140,33 @@ def test_reset_admin_command_prints_password_once(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert "TEMP-PASSWORD-VALUE" not in captured.out and "관리자 계정이 아닙니다" in captured.err
     assert calls == [("root1", True), ("alice", False)]
+
+
+async def test_install_defaults_only_for_first_admin(db):
+    """첫 관리자를 생성하는 신규 설치에만 연속 실패 잠금을 기록한다. 저장된 값과 기존 설치의 해석은 바꾸지 않는다."""
+    from app.auth import security_policy
+    from app.db.models import AuditLog, SystemSetting
+
+    key = "auth.lockout_enabled"
+
+    async def _value():
+        async with db() as s:
+            row = await s.get(SystemSetting, key)
+            return row.value if row else None
+
+    assert security_policy._parse({})["lockout_enabled"] is False      # 키가 없는 기존 설치
+    assert await cli.seed_admin("first", "first-password-123", only_if_empty=True) == "created"
+    assert await _value() == "true"
+    async with db() as s:
+        row = (await s.execute(select(AuditLog).where(AuditLog.action == "user.create"))).scalar_one()
+        assert '"source": "startup"' in row.details
+        (await s.get(SystemSetting, key)).value = "false"
+        await s.commit()
+    assert await cli.seed_admin("second", "second-password-123") == "created"
+    assert await _value() == "false"
+    async with db() as s:
+        await s.delete(await s.get(SystemSetting, key))
+        await s.commit()
+    assert await cli.seed_admin("third", "third-password-123") == "created"
+    assert await _value() is None
+    security_policy.invalidate_cache()

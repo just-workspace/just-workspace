@@ -5,6 +5,10 @@ SystemSetting(key/value)에 저장한다(별도 테이블 없음):
   auth.lockout_enabled      true | false         — 비밀번호 연속 오류 시 잠금
   auth.new_device_alert     true | false         — 기록에 없는 기기에서 로그인 시 메일 알림
   auth.idle_timeout_minutes 0(사용 안 함) | 분   — 해당 시간 동안 요청이 없던 세션은 종료한다
+  auth.protocol_ip_fail_limit     0(사용 안 함) | 회 — 메일(IMAP·SMTP) 로그인 실패가 한 접속 IP 에서 이 횟수에 도달하면
+                                  해당 IP 의 메일 로그인을 일시 차단한다(app/auth/protocol_guard.py)
+  auth.protocol_ip_block_minutes  분 — 위 차단의 유지 시간(한도 도달 시점부터)과 실패 집계 시간
+  auth.ldap_ip_fail_limit         0(사용 안 함, 기본) | 회 — LDAP bind 의 접속 IP 기준 실패 차단
 
 집행 위치
 - 잠금: /api/auth/login 이 비밀번호 검증 전에 check_lockout, 실패 시 record_failure.
@@ -34,6 +38,8 @@ logger = logging.getLogger(__name__)
 
 REQUIRE_2FA_VALUES = ("off", "admins", "all")
 IDLE_CHOICES = (0, 15, 30, 60, 120, 240, 480)  # 분
+PROTOCOL_IP_FAIL_CHOICES = (0, 10, 20, 50, 100)  # 회, 0 = 사용 안 함
+PROTOCOL_IP_BLOCK_CHOICES = (5, 15, 30, 60, 240)  # 분
 LOCKOUT_THRESHOLD = 5
 LOCKOUT_MINUTES = 10
 IP_FACTOR = 4
@@ -45,6 +51,9 @@ DEFAULTS = {
     "lockout_enabled": False,
     "new_device_alert": False,
     "idle_timeout_minutes": 0,
+    "protocol_ip_fail_limit": 20,
+    "protocol_ip_block_minutes": 15,
+    "ldap_ip_fail_limit": 0,
 }
 
 # 2단계 등록 전에도 사용할 수 있는 API — 인증 자체(me·2fa·logout·세션·비밀번호)와 개인 설정·공개 설정.
@@ -58,6 +67,14 @@ ALLOW_PREFIXES = (
 _cache: dict[str, tuple[float, dict]] = {}
 
 
+def _int(vals: dict[str, str], key: str, low: int = 0) -> int:
+    """auth.<key> 의 정수값. 값이 없거나 잘못되었으면 기본값."""
+    try:
+        return max(low, int(vals.get("auth." + key) or DEFAULTS[key]))
+    except ValueError:
+        return DEFAULTS[key]
+
+
 def _parse(vals: dict[str, str]) -> dict:
     req = vals.get("auth.require_2fa") or "off"
     try:
@@ -69,6 +86,9 @@ def _parse(vals: dict[str, str]) -> dict:
         "lockout_enabled": (vals.get("auth.lockout_enabled") or "false") == "true",
         "new_device_alert": (vals.get("auth.new_device_alert") or "false") == "true",
         "idle_timeout_minutes": max(0, idle),
+        "protocol_ip_fail_limit": _int(vals, "protocol_ip_fail_limit"),
+        "protocol_ip_block_minutes": _int(vals, "protocol_ip_block_minutes", 1),
+        "ldap_ip_fail_limit": _int(vals, "ldap_ip_fail_limit"),
     }
 
 
@@ -101,8 +121,27 @@ def invalidate_cache() -> None:
     _cache.clear()
 
 
+# 신규 설치에 기록하는 보안 기본값. 키가 없을 때의 해석(_parse: 잠금 비활성)은 기존 설치의 동작을 변경하지 않도록
+# 유지하고, 신규 설치(관리자 0명에서 첫 관리자를 생성하는 시점)에만 명시적으로 기록한다.
+INSTALL_DEFAULTS = {"auth.lockout_enabled": "true"}
+
+
+async def seed_install_defaults(db: AsyncSession) -> list[str]:
+    """INSTALL_DEFAULTS 중 저장되지 않은 키만 기록한다(커밋은 호출자). 기록한 키 목록을 반환한다."""
+    from app.db.models import SystemSetting
+
+    written: list[str] = []
+    for key, value in INSTALL_DEFAULTS.items():
+        if await db.get(SystemSetting, key) is None:
+            db.add(SystemSetting(key=key, value=value))
+            written.append(key)
+    return written
+
+
 async def set_policy(db: AsyncSession, *, require_2fa=None, lockout_enabled=None,
-                     new_device_alert=None, idle_timeout_minutes=None) -> dict:
+                     new_device_alert=None, idle_timeout_minutes=None,
+                     protocol_ip_fail_limit=None, protocol_ip_block_minutes=None,
+                     ldap_ip_fail_limit=None) -> dict:
     from app.admin.settings import set_setting
 
     if require_2fa is not None:
@@ -117,6 +156,16 @@ async def set_policy(db: AsyncSession, *, require_2fa=None, lockout_enabled=None
         if idle_timeout_minutes not in IDLE_CHOICES:
             raise ValueError(f"유휴 로그아웃은 {IDLE_CHOICES} 분 중 하나여야 합니다")
         await set_setting(db, "auth.idle_timeout_minutes", str(idle_timeout_minutes))
+    for key, value, choices in (
+        ("protocol_ip_fail_limit", protocol_ip_fail_limit, PROTOCOL_IP_FAIL_CHOICES),
+        ("protocol_ip_block_minutes", protocol_ip_block_minutes, PROTOCOL_IP_BLOCK_CHOICES),
+        ("ldap_ip_fail_limit", ldap_ip_fail_limit, PROTOCOL_IP_FAIL_CHOICES),
+    ):
+        if value is None:
+            continue
+        if value not in choices:
+            raise ValueError(f"{key} 는 {choices} 중 하나여야 합니다")
+        await set_setting(db, "auth." + key, str(value))
     invalidate_cache()
     return await get_policy(db)
 

@@ -39,10 +39,21 @@ function auth_passdb_lookup(req)
 
   local body = "email=" .. enc(req.user) .. "&password=" .. enc(req.password)
 
+  -- 실제 접속 IP·로그인 이름을 헤더로 전달한다. 백엔드는 이 값으로 속도 제한·접속 IP 실패 차단·계정 잠금을 집계한다
+  -- (backend/app/auth/protocol_guard.py). 2.4 는 req.remote_ip, 이전 이름은 req.rip.
+  local rip = tostring(req.remote_ip or req.rip or "")
+  if not rip:match("^[%x%.:]+$") then
+    rip = ""
+  end
+
   local ok, res = pcall(function()
     local hreq = client:request({ url = url, method = "POST" })
     hreq:add_header("Content-Type", "application/x-www-form-urlencoded")
     hreq:add_header("X-Internal-Key", key)
+    if rip ~= "" then
+      hreq:add_header("X-Auth-Client-IP", rip)
+    end
+    hreq:add_header("X-Auth-Login", enc(req.user))
     hreq:set_payload(body)
     return hreq:submit()
   end)
@@ -56,6 +67,17 @@ function auth_passdb_lookup(req)
     -- 2.4 는 두 번째 반환값으로 nil 또는 **테이블**만 허용한다(문자열이면
   -- "invalid return value (expected nil or table, got string)").
   return dovecot.auth.PASSDB_RESULT_OK, { nopassword = "y" }
+  end
+
+  -- 접속 IP 차단·계정 잠금 중(429) — 비밀번호 불일치가 아닌 일시 오류로 응답하여 메일 앱이 비밀번호를 다시 묻지 않게 한다.
+  if res:status() == 429 then
+    return dovecot.auth.PASSDB_RESULT_INTERNAL_FAILURE, nil
+  end
+
+  -- DENY 는 거부 확정(정지 계정·2단계 인증 미충족)이다. 계정 파일에 동일 비밀번호가 동기화되어 있으므로 넘기지 않는다.
+  -- NO 는 판단하지 않은 것이므로 다음 passdb(계정 파일)가 검증한다.
+  if res:payload() == "DENY" then
+    return dovecot.auth.PASSDB_RESULT_PASSWORD_MISMATCH, nil
   end
 
   return dovecot.auth.PASSDB_RESULT_NEXT, nil

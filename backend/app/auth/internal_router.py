@@ -29,7 +29,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import Depends
 
-from app.auth import security_policy
+from app.auth import protocol_guard, security_policy
 from app.auth.password import verify_and_upgrade
 from app.config import get_settings
 from app.db.models import User
@@ -77,7 +77,7 @@ class VerifyResponse(BaseModel):
 
 
 @router.post("/verify-credentials", response_model=VerifyResponse)
-@limiter.limit("30/minute")
+@limiter.limit("30/minute", key_func=protocol_guard.rate_limit_key)
 async def verify_credentials(
     request: Request,
     body: VerifyRequest,
@@ -86,6 +86,21 @@ async def verify_credentials(
 ) -> VerifyResponse:
     _require_internal_key(x_internal_key)
 
+    # 접속 IP 는 ws-ldap 이 전달한 LDAP 클라이언트 주소이다(대개 여러 사용자를 대리하는 응용 서버). 계정 잠금은
+    # 사용자 키만 사용하고, 접속 IP 기준 차단은 관리자가 활성화한 경우(auth.ldap_ip_fail_limit)에만 적용한다.
+    ip = protocol_guard.client_ip(request)
+    guarded = not protocol_guard.trusted(ip)
+    pol = await security_policy.get_policy_cached(db)
+    if guarded and (await protocol_guard.ip_blocked(pol, ip, "ldap")
+                    or await security_policy.check_lockout(pol, body.username, "")):
+        return VerifyResponse(ok=False, reason="locked")
+
+    async def _failed(reason: str) -> VerifyResponse:
+        if guarded:
+            await security_policy.record_failure(pol, body.username, "")
+            await protocol_guard.record_ip_failure(pol, ip, "ldap")
+        return VerifyResponse(ok=False, reason=reason)
+
     user = (
         await db.execute(
             select(User).where(User.username == body.username)
@@ -93,8 +108,10 @@ async def verify_credentials(
     ).scalar_one_or_none()
     # 사용자 없음/비활성/로컬 비밀번호 없음을 구분하여 응답하지 않는다(계정 존재 여부 유출 방지).
     # 외부 디렉터리(LDAP) 계정은 잔존하는 구 로컬 해시로 인증하지 않는다(로그인과 동일한 규칙).
-    if not user or not user.is_active or not user.password_hash or not await _local_password_allowed(db, user):
-        return VerifyResponse(ok=False, reason="invalid_credentials")
+    # 2단계 인증 필수 대상이면서 인증 앱이 없는 계정도 계정 비밀번호로 인증하지 않는다(protocol_guard).
+    if (not user or not user.is_active or not user.password_hash or not await _local_password_allowed(db, user)
+            or not protocol_guard.account_password_permitted(pol, user)):
+        return await _failed("invalid_credentials")
 
     secret = body.password
     otp = ""
@@ -107,7 +124,7 @@ async def verify_credentials(
     # argon2 는 의도적으로 느린 해시(수십 ms·19MiB)이므로 이벤트 루프를 차단하지 않도록 스레드에서 수행한다
     ok, new_hash = await asyncio.to_thread(verify_and_upgrade, secret, user.password_hash)
     if not ok:
-        return VerifyResponse(ok=False, reason="invalid_credentials")
+        return await _failed("invalid_credentials")
     if new_hash:
         user.password_hash = new_hash  # Argon2 재해시는 본 위치에서만 수행
         await db.commit()
@@ -122,9 +139,10 @@ async def verify_credentials(
 
         if not pyotp.TOTP(user.totp_secret).verify(otp, valid_window=1):
             await security_policy.record_2fa_failure(user.id)
-            return VerifyResponse(ok=False, reason="totp_invalid")
+            return await _failed("totp_invalid")
         await security_policy.clear_2fa_failures(user.id)
 
+    await security_policy.clear_failures(body.username)
     return VerifyResponse(
         ok=True,
         user_id=user.id,
@@ -135,8 +153,13 @@ async def verify_credentials(
     )
 
 
+def _temporary(wait: int) -> PlainTextResponse:
+    """일시 거부 — dovecot lua 는 429 를 내부 오류로 반환하여 메일 앱이 비밀번호를 다시 묻지 않게 한다."""
+    return PlainTextResponse("TEMP", status_code=429, headers={"Retry-After": str(max(1, int(wait)))})
+
+
 @router.post("/mail-auth")
-@limiter.limit("60/minute")
+@limiter.limit("60/minute", key_func=protocol_guard.rate_limit_key)
 async def mail_auth(
     request: Request,
     email: str = Form(...),
@@ -150,8 +173,14 @@ async def mail_auth(
     비밀번호를 직접 검증한다. 따라서 동기화 대상이 없다 — 비밀번호를 변경하면
     즉시 메일에도 새 비밀번호가 적용된다.
 
-    응답은 dovecot 의 lua 스크립트가 처리하기 쉽도록 최소한으로 유지한다(본문 OK/NO).
-    계정 존재 여부가 노출되지 않도록 실패 응답은 모두 동일한 형식으로 반환한다.
+    응답은 dovecot 의 lua 스크립트가 처리하기 쉽도록 최소한으로 유지한다.
+      200 OK    인증 성공
+      403 NO    판단하지 않음 — 다음 passdb(메일서버 계정 파일)가 이어서 검증한다. 워크스페이스 사용자가 아닌 공용·
+                시스템 사서함, 메일서버에 직접 지정한 비밀번호를 사용하는 사서함이 이에 해당한다
+      403 DENY  거부 확정 — 계정 파일로 넘기지 않는다. 정지된 계정, 비밀번호는 맞으나 OTP 가 없거나 틀린 경우,
+                2단계 인증 필수 정책에 해당하는 경우. 계정 파일에는 비밀번호 변경 시 동기화한 동일 비밀번호가 있으므로
+                넘기면 정지·2단계 인증이 메일에서 우회된다
+      429 TEMP  접속 IP 차단·계정 잠금 중 — 비밀번호를 검증하지 않는다(app/auth/protocol_guard.py)
     """
     _require_internal_key(x_internal_key)
 
@@ -159,22 +188,46 @@ async def mail_auth(
     # 백슬래시 이스케이프가 필요한데, 해당 백슬래시는 쉘 heredoc 을 여러 겹 거치면서
     # 소실되기 쉽다. 퍼센트 인코딩은 백슬래시를 사용하지 않아 해당 문제가 없다.
     email = (email or "").strip().lower()
-    fail = PlainTextResponse("NO", status_code=403)
+    undecided = PlainTextResponse("NO", status_code=403)
+    denied = PlainTextResponse("DENY", status_code=403)
     if not email or not password:
-        return fail
+        return undecided
 
-    user = (
-        await db.execute(select(User).where(func.lower(User.email) == email))
-    ).scalar_one_or_none()
-    if not user or not user.is_active:
-        return fail
+    # 내부 주소(backend 의 웹메일·시스템 메일)는 차단·잠금의 집계·판정에서 제외한다. 접속 IP 를 모르는 경우(이전 버전의
+    # lua)도 제외한다 — 웹메일 접속과 구분할 수 없어, 집계하면 웹메일을 사용하는 것만으로 계정이 잠긴다.
+    ip = protocol_guard.client_ip(request)
+    guarded = bool(ip) and not protocol_guard.trusted(ip)
+    pol = await security_policy.get_policy_cached(db)
+    if guarded and (wait := await protocol_guard.ip_blocked(pol, ip)):
+        return _temporary(wait)
+
+    rows = (
+        await db.execute(select(User).where(func.lower(User.email) == email).limit(2))
+    ).scalars().all()
+    if len(rows) > 1:
+        logger.warning("[mail-auth] 같은 메일 주소의 계정이 둘 이상이라 판정하지 않음: %s", email)
+    user = rows[0] if len(rows) == 1 else None
+    if user is None:
+        return undecided            # 공용·시스템 사서함 — 계정 파일이 검증하므로 실패로 집계하지 않는다
+    if guarded and (wait := await security_policy.check_lockout(pol, user.username, "")):
+        return _temporary(wait)
+
+    async def _failed(resp: PlainTextResponse) -> PlainTextResponse:
+        if guarded:
+            await security_policy.record_failure(pol, user.username, "")
+            await protocol_guard.record_ip_failure(pol, ip)
+        return resp
+
+    if not user.is_active:
+        return await _failed(denied)
 
     # 앱 비밀번호(설정 › 연결된 앱) — 메일 앱용 별도 비밀번호. 2단계 인증 사용자도 OTP 없이 사용한다.
     from app.auth.me_security import verify_app_password
     if await verify_app_password(db, user, password, "mail"):
+        await security_policy.clear_failures(user.username)
         return PlainTextResponse("OK")
-    if not user.password_hash or not await _local_password_allowed(db, user):
-        return fail
+    if not user.password_hash:
+        return undecided            # 외부 디렉터리 계정 등 — 메일서버에 직접 지정한 비밀번호를 사용할 수 있다
 
     secret = password
     otp = ""
@@ -185,23 +238,33 @@ async def mail_auth(
 
     # argon2 는 의도적으로 느린 해시(수십 ms·19MiB)이므로 이벤트 루프를 차단하지 않도록 스레드에서 수행한다
     ok, new_hash = await asyncio.to_thread(verify_and_upgrade, secret, user.password_hash)
+    if not ok and otp:
+        # 6자리 숫자로 끝나는 비밀번호를 OTP 없이 입력한 경우 — 비밀번호가 맞으면 아래에서 OTP 누락으로 거부한다
+        ok, new_hash = await asyncio.to_thread(verify_and_upgrade, password, user.password_hash)
+        otp = "" if ok else otp
+    # 외부 디렉터리(LDAP)로 전환된 계정의 이전 로컬 비밀번호는 허용하지 않는다(로그인과 동일한 규칙)
+    if not await _local_password_allowed(db, user):
+        return await _failed(denied) if ok else undecided
     if not ok:
-        return fail
+        return await _failed(undecided)
+    if not protocol_guard.account_password_permitted(pol, user):
+        return await _failed(denied)
     if new_hash:
         user.password_hash = new_hash
         await db.commit()
 
     if user.totp_secret:
         # 2단계 실패 횟수는 웹 로그인과 같은 계정 단위 예산을 쓴다(OTP 분산 대입 차단)
-        if await security_policy.check_2fa_lock(user.id):
-            return fail
+        if wait := await security_policy.check_2fa_lock(user.id):
+            return _temporary(wait)
         if not otp:
-            return fail
+            return await _failed(denied)
         import pyotp
 
         if not pyotp.TOTP(user.totp_secret).verify(otp, valid_window=1):
             await security_policy.record_2fa_failure(user.id)
-            return fail
+            return await _failed(denied)
         await security_policy.clear_2fa_failures(user.id)
 
+    await security_policy.clear_failures(user.username)
     return PlainTextResponse("OK")

@@ -46,8 +46,9 @@ async def authenticate_dav(
         await security_policy.clear_failures(username)
         return user
 
+    from app.auth.router import local_password_allowed
     if _account_password_allowed(pol, user) and user.password_hash \
-            and verify_password(password, user.password_hash):
+            and await local_password_allowed(db, user) and verify_password(password, user.password_hash):
         await security_policy.clear_failures(username)
         return user
 

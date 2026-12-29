@@ -35,6 +35,10 @@ class SecurityPolicyUpdate(BaseModel):
     lockout_enabled: bool | None = None
     new_device_alert: bool | None = None
     idle_timeout_minutes: int | None = None  # 0 | 15 | 30 | 60 | 120 | 240 | 480
+    # 메일·LDAP 로그인의 접속 IP 기준 실패 차단(app/auth/protocol_guard.py) — 0 = 사용 안 함
+    protocol_ip_fail_limit: int | None = None
+    protocol_ip_block_minutes: int | None = None
+    ldap_ip_fail_limit: int | None = None
 
 
 def _policy_out(pol: dict) -> dict:
@@ -43,6 +47,8 @@ def _policy_out(pol: dict) -> dict:
         "lockout_threshold": security_policy.LOCKOUT_THRESHOLD,
         "lockout_minutes": security_policy.LOCKOUT_MINUTES,
         "idle_choices": list(security_policy.IDLE_CHOICES),
+        "protocol_ip_fail_choices": list(security_policy.PROTOCOL_IP_FAIL_CHOICES),
+        "protocol_ip_block_choices": list(security_policy.PROTOCOL_IP_BLOCK_CHOICES),
     }
 
 
@@ -71,6 +77,9 @@ async def put_security_policy(
             lockout_enabled=body.lockout_enabled,
             new_device_alert=body.new_device_alert,
             idle_timeout_minutes=body.idle_timeout_minutes,
+            protocol_ip_fail_limit=body.protocol_ip_fail_limit,
+            protocol_ip_block_minutes=body.protocol_ip_block_minutes,
+            ldap_ip_fail_limit=body.ldap_ip_fail_limit,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

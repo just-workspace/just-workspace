@@ -23,6 +23,7 @@ import hmac
 import json
 import logging
 import sys
+import urllib.parse
 import urllib.request
 
 from ldaptor import interfaces as ldaptor_interfaces
@@ -43,15 +44,23 @@ logging.basicConfig(
 logger = logging.getLogger("ws-ldap")
 
 
-def _verify_credentials(username: str, password: str) -> dict:
-    """backend 내부 API 로 자격증명을 검증한다(블로킹 — 스레드에서 호출해야 한다)."""
+def _verify_credentials(username: str, password: str, client_ip: str = "") -> dict:
+    """backend 내부 API 로 자격증명을 검증한다(블로킹 — 스레드에서 호출해야 한다).
+
+    LDAP 클라이언트 주소와 로그인 이름을 헤더로 전달한다. backend 는 이 값으로 속도 제한·계정 잠금을 집계한다
+    (app/auth/protocol_guard.py). 전달하지 않으면 전체 사용자가 ws-ldap IP 의 한도 하나를 공유한다.
+    """
+    headers = {
+        "Content-Type": "application/json",
+        "X-Internal-Key": settings.internal_api_key,
+        "X-Auth-Login": urllib.parse.quote(username, safe="@._-+"),
+    }
+    if client_ip:
+        headers["X-Auth-Client-IP"] = client_ip
     req = urllib.request.Request(
         f"{settings.backend_url.rstrip('/')}/api/internal/verify-credentials",
         data=json.dumps({"username": username, "password": password}).encode(),
-        headers={
-            "Content-Type": "application/json",
-            "X-Internal-Key": settings.internal_api_key,
-        },
+        headers=headers,
         method="POST",
     )
     try:
@@ -87,6 +96,12 @@ class WorkspaceLDAPServer(ldapserver.LDAPServer):
                 if av.attributeType.lower() in ("uid", "cn"):
                     return av.value
         return None
+
+    def _peer_ip(self) -> str:
+        try:
+            return str(self.transport.getPeer().host or "")
+        except Exception:  # noqa: BLE001 — 주소를 알 수 없으면 전달하지 않는다
+            return ""
 
     def handle_LDAPBindRequest(self, request, controls, reply):
         # 익명 bind — 검색 허용 여부는 설정에 따른다.
@@ -125,11 +140,14 @@ class WorkspaceLDAPServer(ldapserver.LDAPServer):
             logger.info("bind 거부: dn=%r (사용자명/비번 없음)", dn_str)
             return defer.fail(ldaperrors.LDAPInvalidCredentials())
 
-        d = threads.deferToThread(_verify_credentials, username, password)
+        d = threads.deferToThread(_verify_credentials, username, password, self._peer_ip())
 
         def _done(result):
             if not result.get("ok"):
                 logger.info("bind 실패: user=%s reason=%s", username, result.get("reason"))
+                if result.get("reason") == "locked":
+                    # 계정 잠금·IP 차단(로그인 보호 정책) — 비밀번호 오류와 구분하여 일시 거부(busy)로 응답한다
+                    raise ldaperrors.LDAPBusy()
                 raise ldaperrors.LDAPInvalidCredentials()
             logger.info("bind 성공: user=%s", username)
             self.boundUser = username

@@ -124,7 +124,11 @@ async def create_first_admin(request: Request, body: AdminCreate, db: AsyncSessi
         email_verified=True,
     )
     db.add(user)
+    # 신규 설치 보안 기본값(연속 실패 잠금)
+    from app.auth import security_policy
+    await security_policy.seed_install_defaults(db)
     await db.commit()
+    security_policy.invalidate_cache()
     try:
         await audit.log_action(db, user.id, "setup.first_admin", "user", str(user.id)[:36], {"username": username}, _ip(request))
     except Exception:  # noqa: BLE001 — 기록 실패를 이유로 생성 완료된 계정을 실패로 응답하지 않음

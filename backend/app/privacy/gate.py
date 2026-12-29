@@ -124,6 +124,11 @@ async def set_pin(uid: str, new_pin: str) -> None:
     else:
         raise RuntimeError("PIN 을 저장하지 못했습니다")
     await _mirror_legacy(uid, new_hash)
+    # 계정 비밀번호를 확인하고 재설정하였으므로 누적 잠금도 해제한다
+    try:
+        await clear_fails(uid)
+    except Exception as e:  # noqa: BLE001 — Redis 장애가 PIN 저장을 실패시키지 않는다
+        logger.warning("[privacy] 실패 횟수를 초기화하지 못했습니다: %s", e)
 
 
 async def verify_pin(uid: str, pin: str) -> bool:
@@ -163,22 +168,75 @@ def is_unlocked(request: Request, user: User) -> bool:
     return _token_valid(tok, user.id)
 
 
-# ── Brute-force throttle (per-user, 60s window) ──
+# ── 대입 방지 ──
+# 1) 단기: 60초에 WINDOW_FAILS 회. 시도를 먼저 집계(INCR)한 뒤 PIN 을 확인하므로 동시 요청으로 한도를 초과하지 못한다.
+# 2) 누적: 마지막 실패로부터 24시간 이내에 DAILY_FAILS 회 실패하면 잠근다. 24시간이 경과하거나, 계정 비밀번호로 PIN 을
+#    재설정하거나, 해제 요청에 계정 비밀번호를 포함하면 해제된다.
+# 3) 계정 비밀번호 확인(PIN 재설정·누적 잠금 해제): PW_MAX_FAILS 회 실패하면 PW_LOCK_SECONDS 동안 확인을 거부한다.
+#    세션만 탈취한 사람이 이 경로로 계정 비밀번호를 대입하지 못하도록 로그인 잠금 정책과 무관하게 적용한다.
+WINDOW_SECONDS = 60
+WINDOW_FAILS = 5
+DAILY_SECONDS = 86400
+DAILY_FAILS = 10
+PW_MAX_FAILS = 5
+PW_LOCK_SECONDS = 900
 
-async def register_fail(uid: str) -> int:
+
+def _daily_key(uid: str) -> str:
+    return f"privacy:fail_day:{uid}"
+
+
+def _pw_fail_key(uid: str) -> str:
+    return f"privacy:pwfail:{uid}"
+
+
+async def reserve_attempt(uid: str) -> int:
+    """이번 시도를 단기 카운터에 먼저 집계하고 창 안의 시도 순번을 반환한다."""
     r = await get_redis()
     k = _fail_key(uid)
     n = await r.incr(k)
     if n == 1:
-        await r.expire(k, 60)
+        await r.expire(k, WINDOW_SECONDS)
+    return int(n)
+
+
+async def register_fail(uid: str) -> int:
+    """실패를 누적 카운터에 집계하고(마지막 실패로부터 24시간 유지) 누적 실패 수를 반환한다."""
+    r = await get_redis()
+    k = _daily_key(uid)
+    n = await r.incr(k)
+    await r.expire(k, DAILY_SECONDS)
     return int(n)
 
 
 async def fail_count(uid: str) -> int:
+    """단기 창 안의 시도 수."""
     r = await get_redis()
     return int(await r.get(_fail_key(uid)) or 0)
 
 
+async def daily_fail_count(uid: str) -> int:
+    r = await get_redis()
+    return int(await r.get(_daily_key(uid)) or 0)
+
+
 async def clear_fails(uid: str) -> None:
     r = await get_redis()
-    await r.delete(_fail_key(uid))
+    await r.delete(_fail_key(uid), _daily_key(uid))
+
+
+async def reserve_password_attempt(uid: str) -> int:
+    """계정 비밀번호 확인 1회를 먼저 집계한다. 한도를 초과했으면 남은 잠금 시간(초), 아니면 0."""
+    r = await get_redis()
+    k = _pw_fail_key(uid)
+    n = int(await r.incr(k))
+    ttl = int(await r.ttl(k))
+    if n == 1 or ttl < 0:
+        await r.expire(k, PW_LOCK_SECONDS)
+        ttl = PW_LOCK_SECONDS
+    return max(1, ttl) if n > PW_MAX_FAILS else 0
+
+
+async def clear_password_fails(uid: str) -> None:
+    r = await get_redis()
+    await r.delete(_pw_fail_key(uid))

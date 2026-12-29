@@ -118,8 +118,95 @@ async def _session_response(
 TEMP_TOKEN_MAX_AGE = 300  # 5 minutes for 2FA temp tokens
 
 
+async def _ldap_link_verdict(db: AsyncSession, user: User, dn: str | None) -> str | None:
+    """디렉터리 항목(dn)으로 인증한 사람을 기존 워크스페이스 계정 user 로 받을 수 있으면 None, 아니면 거부 사유.
+
+    - 관리자가 그 계정에 이 DN 을 지정해 둔 경우(external_id 일치) — 허용. 로컬 계정(관리자 포함)을 LDAP 로 전환하는
+      유일한 경로이며 서버에서 `python -m app.cli link-ldap` 으로 지정한다.
+    - 이미 LDAP 계정 — 연결된 DN 이 같거나 비어 있으면(DN 기록 이전 계정) 허용한다. 다르면 조직 단위 이동으로 확인된
+      경우(항목 이름이 같고 이전 DN 이 디렉터리에 더 이상 없음)에만 허용한다. 이전 DN 이 남아 있으면 다른 사람의 항목이다.
+    - 그 밖의 로컬 계정 — 거부한다. 사용자명만 같다는 사실은 같은 사람이라는 근거가 아니다. 허용하면 디렉터리에 같은 이름의
+      항목을 둔 사람이 로컬 계정을 넘겨받고, 반대로 이름을 선점해 가입한 사람이 디렉터리 사용자의 계정을 공유하게 된다.
+      이 배포판의 로컬 계정은 최초 관리자를 제외하면 전부 자가 가입 계정이므로 자동 연결 설정은 두지 않는다.
+    """
+    from app.auth import ldap_client
+
+    if ldap_client.same_dn(user.external_id, dn):
+        return None
+    if is_local_account(user):
+        return "local_account"
+    if not (user.external_id or "").strip() or not dn:
+        return None
+    if ldap_client.same_rdn(user.external_id, dn) and await ldap_client.dn_absent(db, user.external_id):
+        return None
+    return "dn_mismatch"
+
+
+async def _ldap_email_usable(db: AsyncSession, username: str, email: str, *, exclude_user_id: str | None) -> bool:
+    """디렉터리의 mail 값을 users.email 에 반영할 수 있는지 여부.
+
+    users.email 은 메일 로그인(mail-auth)이 사서함을 결정하는 값이고 OIDC 제공자가 email_verified=true 로 내보내는
+    값이다. 다른 사용자의 주소, 시스템 발송 주소, 이미 존재하는 다른 사서함(공용·보존 사서함)과 겹치면 반영하지 않는다.
+    자기 이름의 주소(<사용자명>@<기본 도메인>)는 관리자가 사서함을 미리 만들어 두는 절차가 있으므로 사서함이 있어도 허용한다.
+    """
+    from email.utils import parseaddr
+    from sqlalchemy import func
+
+    e = (email or "").strip().lower()
+    local, _, domain = e.partition("@")
+    if not local or not domain:
+        return False
+    q = select(User.id).where(func.lower(User.email) == e)
+    if exclude_user_id:
+        q = q.where(User.id != exclude_user_id)
+    if (await db.execute(q)).first() is not None:
+        return False
+    ours = domain == (settings.domain or "").strip().lower()
+    if ours and local in RESERVED_USERNAMES:
+        return False
+    try:
+        from app.admin.settings import get_smtp_config
+        cfg = await get_smtp_config(db)
+        if e in {parseaddr(v or "")[1].strip().lower() for v in (cfg.user, cfg.from_addr)}:
+            return False
+        if not (ours and local == username) and await builtin_mailserver_enabled(db):
+            from app.admin.router import mailbox_exists
+            return not await mailbox_exists(e)
+    except Exception as err:  # noqa: BLE001 — 확인할 수 없으면 반영하지 않는다(다음 로그인에서 다시 판정)
+        logger.warning("[ldap] 메일 주소 확인 실패(%s): %s", e, err)
+        return False
+    return True
+
+
+async def _find_ldap_user(db: AsyncSession, typed: str, dn: str | None) -> tuple[User | None, bool]:
+    """로그인 이름으로 기존 계정을 조회한다 — (계정, 모호함 여부).
+
+    디렉터리는 대소문자를 구분하지 않으므로 워크스페이스에서도 대소문자를 무시하고 조회한다. 이전 버전은 구분하여
+    조회했으므로 한 사람의 계정이 대소문자만 다르게 둘 이상 있을 수 있다. 우선순위는 DN 일치 → 입력한 이름과 정확히
+    일치 → 소문자 이름 → 후보가 하나뿐인 경우이며, 기존에 로그인하던 계정이 바뀌지 않도록 입력한 이름을 먼저 본다.
+    """
+    from sqlalchemy import func
+
+    from app.auth import ldap_client
+
+    uname = typed.lower()
+    rows = list((await db.execute(
+        select(User).where(func.lower(User.username) == uname).order_by(User.created_at)
+    )).scalars().all())
+    if not rows:
+        return None, False
+    rows.sort(key=lambda u: (u.username != typed, u.username != uname))      # 안정 정렬 — 나머지는 가입 순
+    for u in rows:
+        if ldap_client.same_dn(u.external_id, dn):
+            return u, False
+    if rows[0].username in (typed, uname) or len(rows) == 1:
+        return rows[0], False
+    return None, True
+
+
 async def _try_ldap_login(db: AsyncSession, username: str, password: str):
     """LDAP/AD 폴백 — 성공 시 User(find-or-create) 반환, 아니면 None. (로컬 인증 실패 시에만 호출)"""
+    from app.admin import audit
     from app.auth import ldap_client
     try:
         if not await ldap_client.is_enabled(db):
@@ -129,26 +216,56 @@ async def _try_ldap_login(db: AsyncSession, username: str, password: str):
         return None
     if not attrs:
         return None
-    user = (await db.execute(select(User).where(User.username == username))).scalar_one_or_none()
+    typed = (username or "").strip()
+    uname = typed.lower()
+    dn = attrs.get("dn")
+    user, ambiguous = await _find_ldap_user(db, typed, dn)
+    if ambiguous:
+        logger.warning("[ldap] 대소문자만 다른 계정이 여럿이라 연결하지 않음: %s", uname)
+        return None
+    email = str(attrs.get("email") or "").strip()
     if user is None:
         if not await ldap_client.auto_provision(db):
             return None
+        if email and not await _ldap_email_usable(db, uname, email, exclude_user_id=None):
+            logger.warning("[ldap] 디렉터리 이메일이 기존 주소와 겹쳐 반영하지 않음: %s", uname)
+            email = ""
         user = User(
-            username=username,
-            email=attrs.get("email") or f"{username}@ldap.local",
-            display_name=attrs.get("name") or username,
+            username=uname,
+            email=email or f"{uname}@ldap.local",
+            display_name=attrs.get("name") or uname,
             password_hash=None, auth_source="ldap",
-            external_id=attrs.get("dn"), is_active=True, email_verified=True,
+            external_id=dn, is_active=True, email_verified=True,
         )
         db.add(user)
         await db.flush()
-    else:
-        if attrs.get("email"):
-            user.email = attrs["email"]
-        if attrs.get("name"):
-            user.display_name = attrs["name"]
-        user.auth_source = "ldap"
-        user.external_id = attrs.get("dn") or user.external_id
+        # 계정 생성 기록 — 생성과 동일한 커밋(2단계 인증이 남은 로그인에서도 계정과 기록이 함께 남는다)
+        audit.stage_action(db, None, "user.create", "user", user.id,
+                           {"username": uname, "source": "ldap_jit", "dn": dn})
+        await db.commit()
+        return user
+
+    refused = await _ldap_link_verdict(db, user, dn)
+    if refused:
+        logger.warning("[ldap] 기존 계정 '%s' 에 연결하지 않음(%s) — 같은 사람이면 서버에서 "
+                       "python -m app.cli link-ldap 으로 DN 을 지정하십시오", user.username, refused)
+        await audit.log_action(db, None, "auth.ldap.link_refused", "user", user.id,
+                               {"username": user.username, "reason": refused, "dn": dn})
+        return None
+    if email and email.lower() != (user.email or "").strip().lower():
+        if await _ldap_email_usable(db, user.username.lower(), email, exclude_user_id=user.id):
+            user.email = email
+        else:
+            logger.warning("[ldap] 디렉터리 이메일이 다른 주소와 겹쳐 반영하지 않음: %s", user.username)
+    if attrs.get("name"):
+        user.display_name = attrs["name"]
+    if is_local_account(user) or not ldap_client.same_dn(user.external_id, dn):
+        audit.stage_action(db, None, "auth.ldap.link", "user", user.id,
+                           {"username": user.username, "dn": dn, "previous_dn": user.external_id,
+                            "converted": is_local_account(user)})
+    user.auth_source = "ldap"
+    user.external_id = dn or user.external_id
+    await db.commit()
     return user
 
 

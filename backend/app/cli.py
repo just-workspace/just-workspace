@@ -9,6 +9,7 @@ Usage:
     python -m app.cli check-secrets                     # 기동 검사와 동일한 판정(문제 발견 시 종료 코드 1)
     python -m app.cli seed-admin --username admin       # 관리자 계정 생성(비밀번호는 프롬프트로 입력)
     python -m app.cli reset-admin admin [--disable-2fa] # 관리자 임시 비밀번호 발급(1회만 출력)
+    python -m app.cli link-ldap kim --dn "CN=..."       # 기존 계정에 LDAP 항목(DN) 지정(로컬 계정 전환·DN 변경)
     python -m app.cli setup-token                       # 최초 관리자 생성용 설정 토큰 재발급(관리자가 없는 경우에만)
     python -m app.cli configure < settings.json         # DB 에 저장되는 설정 입력(설치 관리자용, 표준 입력 JSON)
     python -m app.cli migrate                           # DB 스키마 변경 단계 적용(실패 시 종료 코드 1)
@@ -208,6 +209,45 @@ async def reset_admin(username: str, *, disable_2fa: bool = False) -> str:
     return password
 
 
+class LinkRefused(Exception):
+    """link-ldap 거부 사유."""
+
+
+async def link_ldap(username: str, dn: str) -> str:
+    """기존 계정에 LDAP 항목의 DN 을 지정한다. 반환값: 계정의 현재 인증 소스(local | ldap).
+
+    로그인 시 사용자명만 같은 로컬 계정은 LDAP 계정으로 전환하지 않는다(app/auth/router._ldap_link_verdict).
+    같은 사람임을 관리자가 확인한 계정에 한하여 이 명령으로 DN 을 지정하면 다음 LDAP 로그인에서 연결된다.
+    로컬 비밀번호·세션·앱 비밀번호는 변경하지 않는다.
+    """
+    from sqlalchemy import select
+
+    from app.admin import audit
+    from app.auth.ldap_client import dn_key, same_dn
+    from app.db.models import User
+    from app.db.session import async_session
+
+    dn = (dn or "").strip()
+    key = dn_key(dn)
+    if not key or not isinstance(key[0], tuple) or len(dn) > 255:
+        raise LinkRefused("DN 형식이 올바르지 않습니다(예: CN=Kim,OU=Staff,DC=example,DC=com, 255자 이하)")
+    async with async_session() as session:
+        user = (await session.execute(select(User).where(User.username == username))).scalar_one_or_none()
+        if user is None:
+            raise LinkRefused(f"'{username}' 계정이 없습니다")
+        others = (await session.execute(
+            select(User).where(User.id != user.id, User.external_id.is_not(None))
+        )).scalars().all()
+        taken = next((u.username for u in others if same_dn(u.external_id, dn)), None)
+        if taken:
+            raise LinkRefused(f"이 DN 은 이미 '{taken}' 계정에 연결되어 있습니다")
+        previous, user.external_id = user.external_id, dn
+        audit.stage_action(session, None, "auth.ldap.link_assign", "user", user.id,
+                           {"username": username, "dn": dn, "previous_dn": previous, "source": "cli"})
+        await session.commit()
+        return user.auth_source or "local"
+
+
 # ─── 하위 명령 ───
 
 
@@ -287,6 +327,18 @@ def _cmd_reset_admin(args) -> int:
         return 1
     print(f"[RESET] '{args.username}' 의 임시 비밀번호(지금 한 번만 표시됩니다 — 로그인한 후 바로 변경하십시오):")
     print(password)
+    return 0
+
+
+def _cmd_link_ldap(args) -> int:
+    try:
+        source = asyncio.run(link_ldap(args.username, args.dn))
+    except LinkRefused as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    print(f"'{args.username}' 계정에 DN 을 지정했습니다"
+          + (" — 다음 LDAP 로그인에서 LDAP 계정으로 전환됩니다" if source == "local" else ""))
+    print("계정을 다른 사람이 쓰고 있었을 가능성이 있으면 관리 › 사용자에서 강제 로그아웃하십시오(앱 비밀번호도 폐기됩니다)")
     return 0
 
 
@@ -466,6 +518,11 @@ def build_parser() -> argparse.ArgumentParser:
     reset.add_argument("username", help="관리자 아이디")
     reset.add_argument("--disable-2fa", action="store_true", help="2단계 인증·복구 코드도 해제한다")
     reset.set_defaults(func=_cmd_reset_admin)
+
+    link = sub.add_parser("link-ldap", help="기존 계정에 LDAP 항목(DN)을 지정한다(로컬 계정 전환·DN 변경)")
+    link.add_argument("username", help="워크스페이스 아이디")
+    link.add_argument("--dn", required=True, help="디렉터리 항목의 DN")
+    link.set_defaults(func=_cmd_link_ldap)
 
     st = sub.add_parser("setup-token", help="첫 관리자 만들기용 설정 토큰을 다시 발급한다(관리자가 없을 때만)")
     st.set_defaults(func=_cmd_setup_token)

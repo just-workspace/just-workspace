@@ -52,6 +52,8 @@ async def get_config(db, *, reveal: bool = False) -> dict:
         "attr_email": await _get(db, "auth.ldap.attr_email", "mail"),
         "attr_name": await _get(db, "auth.ldap.attr_name", "displayName"),
         "auto_provision": (await _get(db, "auth.ldap.auto_provision", "true")) == "true",
+        # 디렉터리에서 삭제·비활성화된 LDAP 계정을 주기적으로 정지할지 여부(app/auth/ldap_sync.py). 기본 비활성.
+        "deprovision": (await _get(db, "auth.ldap.deprovision", "false")) == "true",
     }
 
 
@@ -63,6 +65,7 @@ async def set_config(db, body: dict) -> None:
         "bind_dn": str, "base_dn": str, "user_filter": str,
         "attr_email": str, "attr_name": str,
         "auto_provision": lambda v: "true" if v else "false",
+        "deprovision": lambda v: "true" if v else "false",
     }
     for k, conv in m.items():
         if body.get(k) is not None:
@@ -82,6 +85,67 @@ async def auto_provision(db) -> bool:
 
 class LdapUnavailable(Exception):
     """디렉터리 조회 불가(연결·서비스 계정·설정 문제) — "비밀번호가 틀렸다"와 구분된다."""
+
+
+def dn_key(dn: str | None) -> tuple | None:
+    """DN 비교용 정규형 — 대소문자와 구분자 주변 공백을 무시한다. 빈 값은 None."""
+    raw = (dn or "").strip()
+    if not raw:
+        return None
+    try:
+        from ldap3.utils.dn import parse_dn
+
+        return tuple((a.strip().lower(), v.strip().lower(), sep) for a, v, sep in parse_dn(raw, strip=True))
+    except Exception:  # noqa: BLE001 — DN 형식이 아닌 식별자는 문자열로 비교한다
+        return (raw.lower(),)
+
+
+def same_dn(a: str | None, b: str | None) -> bool:
+    ka = dn_key(a)
+    return ka is not None and ka == dn_key(b)
+
+
+def same_rdn(a: str | None, b: str | None) -> bool:
+    """두 DN 의 첫 구성 요소(항목 이름)가 같은지 — 조직 단위 이동은 이 값을 바꾸지 않는다."""
+    ka, kb = dn_key(a), dn_key(b)
+    return bool(ka and kb) and ka[0][:2] == kb[0][:2]
+
+
+def _connect_service(cfg: dict):
+    """서비스 계정으로 bind 한 ldap3 Connection(bind DN 이 없으면 익명)."""
+    from ldap3 import ALL, Connection, Server
+
+    server = Server(cfg["host"], port=cfg["port"], use_ssl=cfg["use_ssl"], get_info=ALL, connect_timeout=10)
+    if cfg.get("bind_dn"):
+        return Connection(server, user=cfg["bind_dn"], password=cfg["bind_password"], auto_bind=True,
+                          receive_timeout=10)
+    return Connection(server, auto_bind=True, receive_timeout=10)
+
+
+def _dn_absent_sync(cfg: dict, dn: str) -> bool:
+    from ldap3 import BASE
+
+    conn = _connect_service(cfg)
+    try:
+        conn.search(dn, "(objectClass=*)", search_scope=BASE, attributes=[])
+        return (conn.result or {}).get("result") == 32      # noSuchObject
+    finally:
+        try:
+            conn.unbind()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def dn_absent(db, dn: str) -> bool:
+    """그 DN 의 항목이 디렉터리에 더 이상 없음이 확인되면 True. 존재하거나 확인할 수 없으면 False."""
+    cfg = await get_config(db, reveal=True)
+    if not cfg["enabled"] or not cfg["host"]:
+        return False
+    try:
+        return await asyncio.get_event_loop().run_in_executor(None, _dn_absent_sync, cfg, dn)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[ldap] DN 확인 실패(%s): %s", dn, e)
+        return False
 
 
 def _authenticate_sync(cfg: dict, username: str, password: str, strict: bool = False) -> dict | None:

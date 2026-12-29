@@ -33,6 +33,15 @@ def _verify_signature(body: bytes, signature: str) -> bool:
     return hmac.compare_digest(expected, signature)
 
 
+def _is_public_event(payload: dict) -> bool:
+    repo = payload.get("repository") if isinstance(payload, dict) else None
+    if not isinstance(repo, dict) or not repo.get("full_name"):
+        return False
+    from app.git.gitea import _is_public_repo
+
+    return _is_public_repo(repo)
+
+
 def _parse_event(event_type: str, payload: dict) -> str | None:
     """Parse Gitea event into a human-readable message. Returns None to skip."""
     repo_name = payload.get("repository", {}).get("full_name", "")
@@ -153,6 +162,11 @@ async def gitea_webhook(request: Request):
         payload = await request.json()
     except (json.JSONDecodeError, ValueError):
         raise HTTPException(400, "Invalid JSON")
+
+    # 알림 채널은 공개 채널이므로 저장소 권한과 무관하게 열람된다 — 공개 저장소의 이벤트만 게시한다.
+    # 비공개·내부 저장소, 비공개 소유자(조직·사용자)의 저장소, 저장소 정보가 없는 이벤트는 건너뛴다.
+    if not _is_public_event(payload):
+        return {"ok": True, "skipped": "non-public repository"}
 
     content = _parse_event(event_type, payload)
     if not content:

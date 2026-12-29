@@ -76,6 +76,9 @@ class User(Base):
     # 채팅 프로필 팝아웃(chat22) — 소개(디스코드 190자)·시간대(IANA 이름, 예: Asia/Seoul). NULL = 없음.
     bio: Mapped[str | None] = mapped_column(String(190), nullable=True)
     timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 연결된 Gitea 계정 login(app/git/identity.py) — 관리자가 지정한 명시 연결. NULL 이면 OIDC 자동 가입 계정
+    # (login_name = 이 사용자 id)만 연결로 판정한다. 사용자명이 같다는 이유만으로는 연결하지 않는다.
+    gitea_login: Mapped[str | None] = mapped_column(String(150), nullable=True)
 
 
 class MailSignature(Base):

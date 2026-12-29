@@ -1,6 +1,7 @@
 """Git (Gitea) API router."""
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -8,11 +9,15 @@ from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
 from app.config import get_settings
-from app.db.models import User
+from app.db.models import SystemSetting, User
+from app.db.session import get_db
 from app.git import gitea
+from app.git import identity as git_identity_mod
 from app.git.schemas import (
     Branch,
     Commit,
@@ -44,46 +49,69 @@ logger = logging.getLogger(__name__)
 
 # ─── 요청별 사용자 권한 적용 ───
 # Gitea 호출 토큰은 관리자 토큰이다. 사용자 요청은 반드시 해당 사용자 권한(Sudo)으로만 대행한다.
-# Gitea 계정이 없는 사용자는 공개 저장소 읽기만 허용한다 — 쓰기는 403, 비공개·내부 저장소는 404.
+# 권한 주체는 사용자명이 아니라 연결(명시 연결 users.gitea_login 또는 OIDC 자동 가입 계정)로 정한다
+# (app/git/identity.py). 연결이 없는 사용자는 공개 저장소 읽기만 허용한다 — 쓰기는 403, 비공개·내부 저장소는 404.
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
-_ACCOUNT_TTL = 60.0
-_account_cache: dict[str, tuple[float, bool]] = {}
 
 
-async def _has_gitea_account(username: str) -> bool:
-    now = time.monotonic()
-    hit = _account_cache.get(username)
-    if hit and now - hit[0] < _ACCOUNT_TTL:
-        return hit[1]
-    with gitea.system_call():
-        ok = await gitea.user_exists(username)
-    _account_cache[username] = (now, ok)
-    return ok
+async def _module_allowed(db: AsyncSession, user: User) -> None:
+    """모듈 끄기·그룹 권한(grant) — require_module 과 같은 규칙(DB 값이 권위, 권한 시스템 오류는 막지 않음)."""
+    from app.modules import registry
+
+    enabled = registry.is_module_enabled("git")
+    try:
+        raw = await db.scalar(select(SystemSetting.value).where(SystemSetting.key == registry._module_key("git")))
+        if raw is not None:
+            enabled = bool(json.loads(raw))
+    except Exception:  # noqa: BLE001 — 읽지 못하면 워커 메모리 값으로 판정
+        await _safe_rollback(db)
+    if not enabled:
+        raise HTTPException(status_code=403, detail="이 기능은 비활성화되어 있습니다")
+    if getattr(user, "is_admin", False):
+        return
+    try:
+        from app.groups import service as group_service
+
+        allowed = await group_service.user_can_access(db, user.id, "git", False)
+    except Exception:  # noqa: BLE001
+        await _safe_rollback(db)
+        allowed = True
+    if not allowed:
+        raise HTTPException(status_code=403, detail="이 기능에 대한 접근 권한이 없습니다")
 
 
-async def git_identity(request: Request, user: User = Depends(get_current_user)) -> str | None:
-    """이 요청의 Gitea 권한 주체. 연결된 계정이면 그 이름(Sudo), 없으면 None(공개 읽기 전용)."""
+async def _safe_rollback(db: AsyncSession) -> None:
+    try:
+        await db.rollback()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def git_identity(
+    request: Request, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+) -> str | None:
+    """이 요청의 Gitea 권한 주체. 연결된 계정이면 그 login(Sudo), 없으면 None(공개 읽기 전용)."""
     owner = request.path_params.get("owner")
     repo = request.path_params.get("repo")
     for v in (owner, repo):
         if v is not None and (not _NAME_RE.match(v) or v in (".", "..")):
             raise HTTPException(status_code=404, detail="Repository not found")
-    username = (getattr(user, "username", "") or "").strip()
+    await _module_allowed(db, user)
     try:
-        connected = bool(username) and await _has_gitea_account(username)
+        login = await git_identity_mod.resolve(user)
     except Exception as e:
-        logger.warning("Git 계정 확인 실패 (%s): %s", username, e)
+        logger.warning("Git 계정 확인 실패 (%s): %s", getattr(user, "id", "?"), e)
         raise HTTPException(status_code=502, detail="Git 서버에 연결하지 못했습니다")
-    if connected:
-        gitea.act_as(username)
-        request.state.git_user = username
-        return username
+    if login:
+        gitea.act_as(login)
+        request.state.git_user = login
+        return login
 
     gitea.act_as(None)
     request.state.git_user = None
     if request.method not in ("GET", "HEAD"):
-        raise HTTPException(status_code=403, detail="Git 계정이 연결된 사용자만 할 수 있습니다")
+        raise HTTPException(status_code=403, detail="Git 계정이 연결된 사용자만 할 수 있습니다. 관리자에게 Git 계정 연결을 요청하십시오")
     if owner and repo:
         try:
             with gitea.system_call():
@@ -312,16 +340,14 @@ def _commit_groups(commits: list[RecentCommit]) -> list[dict]:
 
 @router.get("/activity")
 async def git_activity(
+    request: Request,
     scope: str = Query("mine", pattern="^(mine|all)$"),
     limit: int = Query(5, ge=1, le=20),
     user: User = Depends(get_current_user),
 ):
-    try:
-        connected = await gitea.user_exists(user.username)
-    except Exception as e:
-        logger.warning("Git 계정 확인 실패 (%s): %s", user.username, e)
-        raise HTTPException(status_code=502, detail="Git 서버에 연결하지 못했습니다")
-    if not connected:
+    # 연결 판정은 라우터 의존성(git_identity)이 수행한다 — 사용자명이 아니라 연결된 Gitea login 을 사용한다
+    login = getattr(request.state, "git_user", None)
+    if not login:
         # 계정이 없으면 "내 것"은 비어 있고, "전체"는 공개 저장소 활동만 포함(카드는 [전체] 하나로 표시)
         if scope != "all":
             return {"connected": False, "scope": scope, "items": []}
@@ -339,12 +365,12 @@ async def git_activity(
     items: list[dict] = []
     if scope == "mine":
         async def _one(reason: str, extra: dict) -> list[tuple[str, dict]]:
-            rows = await gitea.search_issues_as(user.username, {"state": "open", "limit": limit, **extra})
+            rows = await gitea.search_issues_as(login, {"state": "open", "limit": limit, **extra})
             return [(reason, r) for r in rows]
         try:
             batches = await asyncio.gather(*[_one(r, f) for r, f in _MINE_FILTERS])
         except Exception as e:
-            logger.warning("Git 활동(mine) 조회 실패 (%s): %s", user.username, e)
+            logger.warning("Git 활동(mine) 조회 실패 (%s): %s", login, e)
             raise HTTPException(status_code=502, detail="Git 활동을 불러오지 못했습니다")
         seen: set[tuple[str, int]] = set()
         # 선순위 사유 우선: 리뷰 요청 > 배정 > 멘션
@@ -357,14 +383,14 @@ async def git_activity(
                 items.append(_activity_from_issue(it, reason))
     else:
         try:
-            rows = await gitea.search_issues_as(user.username, {"state": "all", "limit": limit})
+            rows = await gitea.search_issues_as(login, {"state": "all", "limit": limit})
         except Exception as e:
-            logger.warning("Git 활동(all) 조회 실패 (%s): %s", user.username, e)
+            logger.warning("Git 활동(all) 조회 실패 (%s): %s", login, e)
             raise HTTPException(status_code=502, detail="Git 활동을 불러오지 못했습니다")
         items = [_activity_from_issue(it, None) for it in rows]
         # 커밋 캐시는 관리자 토큰으로 수집한 것이므로 해당 사용자가 열람 가능한 저장소만 유지
         try:
-            visible = await gitea.visible_repo_names(user.username)
+            visible = await gitea.visible_repo_names(login)
         except Exception:
             visible = set()
         items += [g for g in _commit_groups(await _cached_recent_commits()) if g["repo_full_name"] in visible]
@@ -509,21 +535,28 @@ async def repo_stats(
 async def get_star(
     owner: str,
     repo: str,
+    request: Request,
     user: User = Depends(get_current_user),
 ):
+    login = getattr(request.state, "git_user", None)
+    if not login:
+        # 연결이 없으면 스타도 없다 — 이름이 같은 다른 사람의 Gitea 계정으로 조회하지 않는다
+        return StarState(starred=False)
     try:
-        starred = await gitea.is_starred(owner, repo, user.username)
+        starred = await gitea.is_starred(owner, repo, login)
     except Exception as e:
-        logger.warning("star 조회 실패 %s/%s (%s): %s", owner, repo, user.username, e)
+        logger.warning("star 조회 실패 %s/%s (%s): %s", owner, repo, login, e)
         raise HTTPException(status_code=409, detail="Gitea 계정을 찾을 수 없어 스타를 볼 수 없습니다")
     return StarState(starred=starred)
 
 
-async def _set_star(owner: str, repo: str, user: User, starred: bool) -> StarState:
+async def _set_star(owner: str, repo: str, login: str | None, starred: bool) -> StarState:
+    if not login:
+        raise HTTPException(status_code=403, detail="Git 계정이 연결된 사용자만 할 수 있습니다. 관리자에게 Git 계정 연결을 요청하십시오")
     try:
-        await gitea.set_star(owner, repo, user.username, starred)
+        await gitea.set_star(owner, repo, login, starred)
     except Exception as e:
-        logger.warning("star 변경 실패 %s/%s (%s): %s", owner, repo, user.username, e)
+        logger.warning("star 변경 실패 %s/%s (%s): %s", owner, repo, login, e)
         raise HTTPException(status_code=409, detail="Gitea 계정을 찾을 수 없어 스타를 변경할 수 없습니다")
     count = None
     try:
@@ -534,14 +567,14 @@ async def _set_star(owner: str, repo: str, user: User, starred: bool) -> StarSta
 
 
 @router.put("/repos/{owner}/{repo}/star", response_model=StarState)
-async def star_repo(owner: str, repo: str, user: User = Depends(get_current_user)):
+async def star_repo(owner: str, repo: str, request: Request, user: User = Depends(get_current_user)):
     """스타 설정 — 사용자별(Gitea Sudo 로 해당 사용자 이름으로 수행)."""
-    return await _set_star(owner, repo, user, True)
+    return await _set_star(owner, repo, getattr(request.state, "git_user", None), True)
 
 
 @router.delete("/repos/{owner}/{repo}/star", response_model=StarState)
-async def unstar_repo(owner: str, repo: str, user: User = Depends(get_current_user)):
-    return await _set_star(owner, repo, user, False)
+async def unstar_repo(owner: str, repo: str, request: Request, user: User = Depends(get_current_user)):
+    return await _set_star(owner, repo, getattr(request.state, "git_user", None), False)
 
 
 @router.get("/repos/{owner}/{repo}/file", response_model=FileContent)

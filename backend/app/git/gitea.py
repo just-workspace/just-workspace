@@ -3,6 +3,7 @@
 import base64
 import contextlib
 import contextvars
+import time
 from urllib.parse import quote
 
 import httpx
@@ -508,16 +509,166 @@ async def repo_counts(owner: str, repo: str, default_branch: str | None = None) 
 # ─── 대시보드 Git 활동 ───
 
 
-async def user_exists(username: str) -> bool:
-    """해당 사용자의 Gitea 존재 여부(연결된 계정). Sudo 로 /user 를 호출하여 확인한다."""
-    client = _client()
-    resp = await client.get("/user", headers=_sudo(username))
-    if resp.status_code == 200:
-        return True
-    if resp.status_code in (401, 403, 404, 422):
-        return False
+# ─── 관리자 API(계정 연결 판정·정지 반영) ───
+# 아래 함수는 모두 관리자 토큰 그대로(Sudo 없이) 부른다. 사용자 요청 경로의 Sudo 문맥이 남아 있어도
+# 섞이지 않도록 _get_client() 를 직접 쓴다.
+#
+# 필요한 토큰 범위: read:user(사용자 조회·토큰 주인), read:admin(login_name 검색·전체 목록),
+# write:admin(로그인 금지·SSH 키 삭제). 토큰에 범위가 없거나 토큰 주인이 사이트 관리자가 아니면 Gitea 는
+# 401·403 을 준다. 이 경우는 연결 실패(502)와 구별해 GiteaPermissionError 로 올린다.
+
+#: 연동이 기대하는 관리 토큰 범위(문서·경고 표시용)
+REQUIRED_ADMIN_SCOPES = ("read:user", "read:admin", "write:admin")
+
+
+class GiteaPermissionError(Exception):
+    """관리 토큰의 범위·권한 부족(Gitea 401·403). 네트워크 실패와 달리 다시 시도해도 풀리지 않는다."""
+
+    def __init__(self, status: int, message: str = ""):
+        super().__init__(f"Gitea {status}: {message[:200]}")
+        self.status = status
+        self.message = message
+
+
+def _check_admin(resp: httpx.Response) -> None:
+    if resp.status_code in (401, 403):
+        try:
+            msg = str((resp.json() or {}).get("message") or "")
+        except Exception:  # noqa: BLE001
+            msg = resp.text[:300]
+        raise GiteaPermissionError(resp.status_code, msg)
     resp.raise_for_status()
-    return False
+
+
+#: 범위 점검 결과 캐시 (시각, 빠진 범위 목록)
+_scope_cache: tuple[float, list[str]] | None = None
+_SCOPE_TTL = 600.0
+#: 범위 점검용 — 존재할 수 없는 계정 이름(키 id 0 도 없다). DELETE 가 범위 검사를 통과하면 404 로 끝난다.
+_SCOPE_PROBE_LOGIN = "ws-scope-probe-nonexistent-0"
+
+
+def reset_scope_cache() -> None:
+    global _scope_cache
+    _scope_cache = None
+
+
+def note_permission_error(err: GiteaPermissionError) -> None:
+    """실제 호출에서 범위 부족을 만났는데 캐시는 "모두 있음"이면 다음 점검을 앞당긴다(캐시를 비운다)."""
+    if _scope_cache is not None and not _scope_cache[1]:
+        reset_scope_cache()
+
+
+async def missing_admin_scopes(force: bool = False) -> list[str] | None:
+    """관리 토큰에 빠진 범위 목록(빈 목록이면 모두 있음). Gitea 에 닿지 못하면 None.
+
+    Gitea 는 토큰 범위를 알려 주는 API 가 없으므로 범위별로 부작용 없는 요청을 보내 401·403 여부로 판정한다.
+      read:user   GET /user
+      read:admin  GET /admin/users?limit=1
+      write:admin DELETE /admin/users/<없는 계정>/keys/0 — 범위가 있으면 404(대상 없음), 없으면 403
+    토큰 주인이 사이트 관리자가 아니어도 admin 두 항목이 빠진 것으로 나온다."""
+    global _scope_cache
+    now = time.monotonic()
+    if not force and _scope_cache and now - _scope_cache[0] < _SCOPE_TTL:
+        return list(_scope_cache[1])
+    if not settings.gitea_token:
+        return list(REQUIRED_ADMIN_SCOPES)
+    c = _get_client()
+    missing: list[str] = []
+    try:
+        probes = (
+            ("read:user", lambda: c.get("/user")),
+            ("read:admin", lambda: c.get("/admin/users", params={"limit": 1})),
+            ("write:admin", lambda: c.delete(f"/admin/users/{_SCOPE_PROBE_LOGIN}/keys/0")),
+        )
+        for scope, call in probes:
+            r = await call()
+            if r.status_code in (401, 403):
+                missing.append(scope)
+    except httpx.HTTPError:
+        return None
+    _scope_cache = (now, missing)
+    return list(missing)
+
+
+def scope_warning(missing: list[str] | None) -> str | None:
+    if not missing:
+        return None
+    return ("Gitea 관리 토큰(GITEA_TOKEN)에 범위 " + ", ".join(missing) + " 이(가) 없습니다. "
+            "계정 연결 판정·정지 반영이 동작하지 않으며 모든 사용자가 공개 저장소 읽기 전용으로 동작합니다. "
+            "사이트 관리자 계정으로 read:user, read:admin, write:admin(및 write:repository, write:issue) "
+            "범위의 토큰을 다시 발급해 GITEA_TOKEN 을 바꾸십시오.")
+
+
+async def admin_get_user(login: str) -> dict | None:
+    """Gitea 사용자 한 명(관리자 시야 — login_name·source_id·prohibit_login 포함). 없으면 None."""
+    resp = await _get_client().get(f"/users/{_seg(login)}")
+    if resp.status_code == 404:
+        return None
+    _check_admin(resp)
+    data = resp.json()
+    return data if isinstance(data, dict) else None
+
+
+async def admin_find_by_login_name(login_name: str) -> list[dict]:
+    """외부 인증 원본의 식별자(login_name)로 Gitea 사용자를 찾는다.
+
+    워크스페이스 OIDC 로 자동 가입한 계정은 login_name 이 워크스페이스 사용자 id(sub)이다. 서버가
+    login_name 필터를 모르는 판이어도 결과를 다시 대조하므로 오판하지 않는다."""
+    resp = await _get_client().get("/admin/users", params={"login_name": login_name, "limit": 50})
+    _check_admin(resp)
+    rows = resp.json()
+    if not isinstance(rows, list):
+        return []
+    return [r for r in rows if isinstance(r, dict) and str(r.get("login_name") or "") == login_name]
+
+
+async def admin_list_users(page: int, limit: int = 50) -> list[dict]:
+    resp = await _get_client().get("/admin/users", params={"page": page, "limit": limit})
+    _check_admin(resp)
+    rows = resp.json()
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
+async def admin_token_owner() -> str | None:
+    """관리자 토큰의 주인 login. 이 계정은 로그인 금지로 바꾸지 않는다(바꾸면 연동 전체가 멈춘다)."""
+    resp = await _get_client().get("/user")
+    _check_admin(resp)
+    data = resp.json()
+    return (data.get("login") or None) if isinstance(data, dict) else None
+
+
+async def admin_set_prohibit_login(info: dict, prohibit: bool) -> None:
+    """로그인 금지 설정. Gitea 는 이 값을 웹 세션·API 토큰·HTTP 기본 인증·SSH 모두에서 매 요청 검사한다.
+
+    판에 따라 source_id·login_name 을 함께 요구하므로 현재 값을 그대로 실어 보낸다(인증 원본은 바뀌지 않는다)."""
+    login = str(info.get("login") or "")
+    body = {
+        "prohibit_login": bool(prohibit),
+        "source_id": int(info.get("source_id") or 0),
+        "login_name": str(info.get("login_name") or login),
+    }
+    resp = await _get_client().patch(f"/admin/users/{_seg(login)}", json=body)
+    _check_admin(resp)
+
+
+async def admin_delete_ssh_keys(login: str) -> int:
+    """그 사용자의 SSH 공개키를 모두 지운다. 지운 개수."""
+    client = _get_client()
+    resp = await client.get(f"/users/{_seg(login)}/keys", params={"limit": 50})
+    if resp.status_code == 404:
+        return 0
+    _check_admin(resp)
+    rows = resp.json() if isinstance(resp.json(), list) else []
+    n = 0
+    for k in rows:
+        kid = k.get("id") if isinstance(k, dict) else None
+        if kid is None:
+            continue
+        d = await client.delete(f"/admin/users/{_seg(login)}/keys/{int(kid)}")
+        if d.status_code not in (204, 404):
+            _check_admin(d)
+        n += 1
+    return n
 
 
 async def search_issues_as(username: str, params: dict) -> list[dict]:

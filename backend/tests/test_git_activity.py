@@ -15,6 +15,11 @@ from app.git.schemas import RecentCommit
 USER = SimpleNamespace(id="u1", username="minji", is_admin=False)
 
 
+def _req(login):
+    """라우터 의존성(git_identity)이 판정한 연결 결과."""
+    return SimpleNamespace(state=SimpleNamespace(git_user=login))
+
+
 def _issue(n, title, repo="o/r", pr=None, state="open", at="2026-10-15T10:00:00Z"):
     return {"number": n, "title": title, "state": state, "pull_request": pr, "updated_at": at,
             "user": {"login": "a"}, "repository": {"full_name": repo, "name": repo.split("/")[1]}}
@@ -60,7 +65,7 @@ def fake(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_mine_merges_reasons_with_priority(fake):
-    res = await git_router.git_activity(scope="mine", limit=5, user=USER)
+    res = await git_router.git_activity(_req("minji"), scope="mine", limit=5, user=USER)
     assert res["connected"] is True
     kinds = [(i["kind"], i["number"]) for i in res["items"]]
     assert kinds == [("review", 482), ("assigned", 91), ("mention", 7)]
@@ -72,7 +77,7 @@ async def test_mine_merges_reasons_with_priority(fake):
 
 @pytest.mark.asyncio
 async def test_all_has_issue_states_and_visible_commit_groups(fake):
-    res = await git_router.git_activity(scope="all", limit=10, user=USER)
+    res = await git_router.git_activity(_req("minji"), scope="all", limit=10, user=USER)
     by = {(i["kind"], i["repo_full_name"]): i for i in res["items"]}
     assert ("pr_merged", "o/r") in by and ("issue_closed", "o/r") in by
     g = by[("commits", "o/r")]
@@ -86,7 +91,7 @@ async def test_all_has_issue_states_and_visible_commit_groups(fake):
 @pytest.mark.asyncio
 async def test_unconnected_user_hides_card(fake):
     ghost = SimpleNamespace(id="x", username="ghost", is_admin=False)
-    res = await git_router.git_activity(scope="mine", limit=5, user=ghost)
+    res = await git_router.git_activity(_req(None), scope="mine", limit=5, user=ghost)
     assert res == {"connected": False, "scope": "mine", "items": []}
     assert not any(c[0] == "/repos/issues/search" for c in fake.calls)
 
@@ -122,7 +127,7 @@ async def test_unconnected_user_all_scope_shows_public_only(monkeypatch):
     monkeypatch.setattr(git_router, "_cached_recent_commits", cached)
 
     ghost = SimpleNamespace(id="x", username="ghost", is_admin=False)
-    res = await git_router.git_activity(scope="all", limit=5, user=ghost)
+    res = await git_router.git_activity(_req(None), scope="all", limit=5, user=ghost)
     assert res["connected"] is False
     assert {(i["kind"], i["repo_full_name"]) for i in res["items"]} == {("issue_open", "o/pub"), ("commits", "o/pub")}
     # 타 사용자 권한(Sudo)으로 조회하지 않음

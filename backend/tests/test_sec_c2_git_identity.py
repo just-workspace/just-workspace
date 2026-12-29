@@ -18,8 +18,9 @@ from app.git import gitea
 from app.git import router as git_router
 from app.git.schemas import RecentCommit
 
-MEMBER = SimpleNamespace(id="u1", username="minji", is_admin=False)
-NOACCT = SimpleNamespace(id="u2", username="guest", is_admin=False)
+# 연결은 사용자명이 아니라 명시 연결(gitea_login)·OIDC 자동 가입 계정으로 판정한다(app/git/identity.py)
+MEMBER = SimpleNamespace(id="u1", username="minji", is_admin=False, gitea_login="minji")
+NOACCT = SimpleNamespace(id="u2", username="guest", is_admin=False, gitea_login=None)
 
 PUBLIC = {"full_name": "pub/site", "name": "site", "private": False, "owner": {"login": "pub", "visibility": "public"}}
 PRIVATE = {"full_name": "corp/secret", "name": "secret", "private": True, "owner": {"login": "corp", "visibility": "private"}}
@@ -35,6 +36,10 @@ def gitea_mock(monkeypatch):
         calls.append((req.method, path, sudo, dict(req.url.params)))
         if path == "/user":
             return httpx.Response(200 if sudo == "minji" else 404, json={"login": sudo})
+        if path == "/users/minji" and sudo is None:
+            return httpx.Response(200, json={"login": "minji", "login_name": "", "source_id": 0, "prohibit_login": False})
+        if path == "/admin/users" and sudo is None:
+            return httpx.Response(200, json=[])
         if path == "/repos/corp/secret":
             # Gitea 측 권한 판정 모사: 관리자(Sudo 없음)만 조회 가능
             return httpx.Response(200 if sudo is None else 404, json=PRIVATE)
@@ -58,7 +63,8 @@ def gitea_mock(monkeypatch):
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://gitea/api/v1",
                                headers={"Authorization": "token admin"})
     monkeypatch.setattr(gitea, "_get_client", lambda: client)
-    git_router._account_cache.clear()
+    from app.git import identity
+    identity.invalidate()
 
     async def cached():
         return [

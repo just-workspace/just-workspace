@@ -74,8 +74,8 @@ export function nextSort(cur: { key: UserSortKey; dir: 1 | -1 }, k: UserSortKey)
   return { key: k, dir: k === 'last' ? -1 : 1 }
 }
 
-/** 행 ⋮ 메뉴 — 상태·본인 여부·이메일 확인 여부에 따라 구성 */
-export function userMenuItems(u: AdminUser, meId: string | undefined, t: T): UiMenuItem[] {
+/** 행 ⋮ 메뉴 — 상태·본인 여부·이메일 확인 여부·Git 구역 설치 여부에 따라 구성 */
+export function userMenuItems(u: AdminUser, meId: string | undefined, t: T, gitOn = false): UiMenuItem[] {
   const st = statusOf(u)
   const me = u.id === meId
   const items: UiMenuItem[] = []
@@ -87,6 +87,8 @@ export function userMenuItems(u: AdminUser, meId: string | undefined, t: T): UiM
   if (st === 'active') {
     if (!me) items.push({ key: 'role', label: u.is_admin ? t('admin.users.revokeAdmin') : t('admin.users.makeAdmin'), icon: 'shield' })
     items.push({ key: 'sessions', label: t('admin.users.viewSessions'), icon: 'monitor' }, { key: 'logout', label: t('admin.users.logoutEverywhere'), icon: 'log-out' })
+    // Git 구역이 설치된 경우에만 — 연결은 사용자명이 아니라 명시 연결·SSO 자동 가입 계정으로 판정한다
+    if (gitOn) items.push({ key: 'git', label: t('admin.users.git.menu'), icon: 'git-branch' })
   }
   items.push({ key: 'reset', label: t('admin.users.resetLink'), icon: 'link' })
   // 인증 앱과 복구 코드를 모두 분실한 사용자의 복구 수단(본인은 코드가 있어야만 비활성화 가능)

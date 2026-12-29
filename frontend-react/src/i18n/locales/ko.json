@@ -999,6 +999,22 @@
       "sessionsHint": "IP·호스트·기기별로 원격 로그아웃합니다.",
       "sessionsLoadError": "세션을 불러오지 못했습니다",
       "noSessions": "활성 세션이 없습니다",
+      "git": {
+        "loadError": "Git 계정 연결 상태를 불러오지 못했습니다",
+        "saved": "Git 계정 연결을 저장했습니다",
+        "saveFailed": "Git 계정 연결을 저장하지 못했습니다",
+        "viaExplicit": "관리자 지정",
+        "viaOidc": "SSO 자동 가입 계정",
+        "unlink": "연결 해제",
+        "title": "{name} — Git 계정 연결",
+        "notConfigured": "Gitea 연동(GITEA_TOKEN)이 설정되지 않았습니다",
+        "lead": "사용자명이 같다는 이유만으로는 연결하지 않습니다. SSO 로 자동 가입한 Gitea 계정은 자동으로 연결되며, 그 밖의 계정은 여기서 지정합니다. 같은 사람의 계정임을 확인한 후 지정하십시오.",
+        "current": "현재 연결",
+        "none": "연결 없음 — 공개 저장소 읽기만 할 수 있습니다",
+        "loginLabel": "Gitea 계정 이름(명시 연결)",
+        "loginHint": "비워 두면 SSO 자동 가입 계정만 연결로 판정합니다. 지정한 계정의 권한으로 Git 화면이 동작합니다.",
+        "menu": "Git 계정 연결"
+      },
       "delete": {
         "menu": "삭제…",
         "title": "{name} 삭제",

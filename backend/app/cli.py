@@ -10,6 +10,8 @@ Usage:
     python -m app.cli seed-admin --username admin       # 관리자 계정 생성(비밀번호는 프롬프트로 입력)
     python -m app.cli reset-admin admin [--disable-2fa] # 관리자 임시 비밀번호 발급(1회만 출력)
     python -m app.cli link-ldap kim --dn "CN=..."       # 기존 계정에 LDAP 항목(DN) 지정(로컬 계정 전환·DN 변경)
+    python -m app.cli gitea-links                       # 사용자별 Git(Gitea) 계정 연결 상태(연결되지 않은 같은 이름의 계정 표시)
+    python -m app.cli link-gitea kim --login kim-dev    # 기존 계정에 Gitea 계정 지정(--unlink: 해제)
     python -m app.cli setup-token                       # 최초 관리자 생성용 설정 토큰 재발급(관리자가 없는 경우에만)
     python -m app.cli configure < settings.json         # DB 에 저장되는 설정 입력(설치 관리자용, 표준 입력 JSON)
     python -m app.cli migrate                           # DB 스키마 변경 단계 적용(실패 시 종료 코드 1)
@@ -268,6 +270,65 @@ async def link_ldap(username: str, dn: str) -> str:
         return user.auth_source or "local"
 
 
+async def gitea_links() -> list[dict]:
+    """활성 사용자별 Gitea 계정 연결 상태.
+
+    연결은 사용자명이 아니라 명시 연결(users.gitea_login)·OIDC 자동 가입 계정으로만 판정한다(app/git/identity.py).
+    연결이 없는 사용자에 대해서는 이름이 같은 Gitea 계정이 있는지를 함께 반환한다 — 같은 사람인지는 관리자가 확인한다.
+    """
+    from sqlalchemy import select
+
+    from app.config import get_settings
+    from app.db.models import User
+    from app.db.session import async_session
+    from app.git import gitea, identity
+
+    if not get_settings().gitea_token:
+        raise LinkRefused("Gitea 연동(GITEA_TOKEN)이 설정되지 않았습니다")
+    missing = await gitea.missing_admin_scopes(force=True)
+    if missing is None:
+        raise LinkRefused("Git 서버에 연결하지 못했습니다")
+    if missing:
+        raise LinkRefused(gitea.scope_warning(missing))
+    async with async_session() as session:
+        users = (await session.execute(
+            select(User).where(User.is_active.is_(True)).order_by(User.username)
+        )).scalars().all()
+    out = []
+    for u in users:
+        login, via = await identity.lookup(u)
+        same = None
+        if login is None and identity.LOGIN_RE.match(u.username) and u.username not in (".", ".."):
+            same = await gitea.admin_get_user(u.username)
+        out.append({"username": u.username, "login": login, "via": via, "assigned": u.gitea_login,
+                    "same_name": (same or {}).get("login"), "same_name_admin": bool((same or {}).get("is_admin"))})
+    return out
+
+
+async def link_gitea(username: str, login: str | None) -> tuple[str | None, str | None]:
+    """기존 계정에 Gitea 계정을 지정하거나 해제한다. 반환값: (이전 값, 새 값). 관리 화면과 같은 검증을 적용한다."""
+    from fastapi import HTTPException
+    from sqlalchemy import select
+
+    from app.admin import audit
+    from app.db.models import User
+    from app.db.session import async_session
+    from app.git.admin_router import assign_link
+
+    async with async_session() as session:
+        user = (await session.execute(select(User).where(User.username == username))).scalar_one_or_none()
+        if user is None:
+            raise LinkRefused(f"'{username}' 계정이 없습니다")
+        try:
+            old, new = await assign_link(session, user, login)
+        except HTTPException as e:
+            raise LinkRefused(str(e.detail)) from None
+        audit.stage_action(session, None, "user.gitea_link", "user", user.id,
+                           {"username": username, "from": old, "to": new, "source": "cli"})
+        await session.commit()
+        return old, new
+
+
 # ─── 하위 명령 ───
 
 
@@ -362,6 +423,40 @@ def _cmd_link_ldap(args) -> int:
     return 0
 
 
+def _cmd_gitea_links(args) -> int:
+    try:
+        rows = asyncio.run(gitea_links())
+    except LinkRefused as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False))
+        return 0
+    via = {"explicit": "관리자 지정", "oidc": "SSO 자동 가입 계정"}
+    for r in rows:
+        if r["login"]:
+            print(f"{r['username']}: {r['login']} ({via.get(r['via'], r['via'])})")
+        elif r["assigned"]:
+            print(f"{r['username']}: 연결 없음 — 지정된 Gitea 계정 '{r['assigned']}' 이(가) 없거나 로그인 금지 상태")
+        elif r["same_name"]:
+            print(f"{r['username']}: 연결 없음 — 이름이 같은 Gitea 계정 '{r['same_name']}' 있음"
+                  + (" [Gitea 사이트 관리자]" if r["same_name_admin"] else ""))
+        else:
+            print(f"{r['username']}: 연결 없음")
+    print("같은 사람의 계정임을 확인한 후 link-gitea <아이디> --login <Gitea 계정> 으로 지정하십시오", file=sys.stderr)
+    return 0
+
+
+def _cmd_link_gitea(args) -> int:
+    try:
+        old, new = asyncio.run(link_gitea(args.username, None if args.unlink else args.login))
+    except LinkRefused as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    print(f"'{args.username}' 계정의 Gitea 연결: {old or '(없음)'} → {new or '(없음)'} — 최대 60초 후 반영됩니다")
+    return 0
+
+
 def _cmd_setup_token(args) -> int:
     try:
         token = asyncio.run(issue_setup_token())
@@ -374,7 +469,7 @@ def _cmd_setup_token(args) -> int:
 
 
 # 설치 관리자가 입력할 수 있는 설정 키(그 외는 거부)
-CONFIGURE_SETTINGS = {"smtp.security": ("starttls", "ssl", "none")}
+CONFIGURE_SETTINGS = {"smtp.security": ("starttls", "ssl", "none"), "git.account_sync": ("on", "off")}
 
 
 async def configure(payload: dict) -> list[str]:
@@ -543,6 +638,17 @@ def build_parser() -> argparse.ArgumentParser:
     link.add_argument("username", help="워크스페이스 아이디")
     link.add_argument("--dn", required=True, help="디렉터리 항목의 DN")
     link.set_defaults(func=_cmd_link_ldap)
+
+    gl = sub.add_parser("gitea-links", help="사용자별 Gitea 계정 연결 상태를 표시한다(변경하지 않음)")
+    gl.add_argument("--json", action="store_true", help="JSON 으로 출력")
+    gl.set_defaults(func=_cmd_gitea_links)
+
+    lg = sub.add_parser("link-gitea", help="기존 계정에 Gitea 계정을 지정하거나 해제한다")
+    lg.add_argument("username", help="워크스페이스 아이디")
+    which = lg.add_mutually_exclusive_group(required=True)
+    which.add_argument("--login", help="Gitea 계정 이름")
+    which.add_argument("--unlink", action="store_true", help="명시 연결 해제")
+    lg.set_defaults(func=_cmd_link_gitea)
 
     st = sub.add_parser("setup-token", help="첫 관리자 만들기용 설정 토큰을 다시 발급한다(관리자가 없을 때만)")
     st.set_defaults(func=_cmd_setup_token)

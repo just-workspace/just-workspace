@@ -152,6 +152,7 @@ ROUTERS: list[tuple[str, str]] = [
     ("core", "app.system.update_router:internal_router"),  # 설치 관리자가 사전 공지·점검 모드를 통지하는 경로(키 필수)
     ("core", "app.setup.router:router"),
     ("git", "app.git.router:router"),
+    ("git", "app.git.admin_router:router"),          # 관리 › 사용자 › Git 계정 연결
     ("core", "app.dashboard.router:router"),
     ("core", "app.dashboard.checklist:router"),      # 시작 체크리스트
     ("mail", "app.mail.sender:router"),              # 메일 발신자 카드
@@ -212,6 +213,7 @@ LOOPS: list[tuple[str, str]] = [
     ("rbi", "app.rbi.service:run_reaper"),                   # 격리 브라우저 세션 정리
     ("ai", "app.ai.ops_retention:run_ai_retention"),         # AI 감사 기록·피드백 스냅샷 정리
     ("core", "app.scim_push.engine:run_scim_loop"),          # SCIM 내보내기 — 변경 훅 설치 + 15분 대조(한 워커만)
+    ("git", "app.git.account_sync:run_loop"),                # 정지·삭제·재활성화 → Gitea 계정 로그인 금지(변경 훅 + 재시도·15분 대조)
     ("ai", "app.ai.wif:run_workload_token_writer"),          # 다른 워크로드용 Anthropic ID 토큰 파일(JW_WIF_WORKLOADS 미지정 시 즉시 종료)
 ]
 

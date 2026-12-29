@@ -37,6 +37,9 @@ describe('adminUsers', () => {
     expect(userMenuItems({ ...base, status: 'pending', email_verified: false }, 'me', t).map(i => i.key)).toEqual(['approve', 'reject', 'resend'])
     expect(userMenuItems({ ...base, status: 'active' }, 'other', t).map(i => i.key)).toEqual(['role', 'sessions', 'logout', 'reset', 'suspend', 'delete'])
     expect(userMenuItems({ ...base, status: 'active' }, 'u1', t).map(i => i.key)).toEqual(['sessions', 'logout', 'reset'])
+    // Git 계정 연결 — Git 구역이 설치된 경우에만
+    expect(userMenuItems({ ...base, status: 'active' }, 'other', t, true).map(i => i.key)).toEqual(['role', 'sessions', 'logout', 'git', 'reset', 'suspend', 'delete'])
+    expect(userMenuItems({ ...base, status: 'active' }, 'u1', t, true).map(i => i.key)).toEqual(['sessions', 'logout', 'git', 'reset'])
     expect(userMenuItems({ ...base, status: 'suspended' }, 'other', t).map(i => i.key)).toEqual(['reset', 'approve', 'delete'])
     // 2단계 인증을 활성화한 사용자에게만 초기화 메뉴 표시(승인 대기는 제외)
     expect(userMenuItems({ ...base, status: 'active', has_2fa: true }, 'other', t).map(i => i.key)).toEqual(['role', 'sessions', 'logout', 'reset', 'reset2fa', 'suspend', 'delete'])

@@ -10,6 +10,7 @@ import uuid
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -326,3 +327,25 @@ async def test_step8_drops_log_foreign_keys_and_keeps_rows(eng):
     async with eng.begin() as conn:
         await conn.execute(text("DELETE FROM users WHERE id = 'u1'"))
     assert await scalar(eng, "SELECT actor_id FROM audit_logs WHERE id = 'a1'") == "u1"
+
+
+async def test_step9_adds_gitea_login_without_filling_it(eng):
+    """단계 9 — 기존 사용자는 연결 없음으로 남고(사용자명으로 채우지 않는다), 같은 계정은 대소문자와 무관하게 한 번만 지정된다."""
+    await mg.migrate(eng, log=quiet)
+    async with eng.begin() as conn:
+        for sql in (
+            "ALTER TABLE users DROP COLUMN gitea_login",
+            "DELETE FROM schema_migrations WHERE version >= 9",
+            "INSERT INTO users (id, username, email_verified, is_admin, is_active, created_at, updated_at) VALUES "
+            "('u1', 'kim', true, false, true, now(), now()), ('u2', 'lee', true, false, true, now(), now())",
+        ):
+            await conn.execute(text(sql))
+    result = await mg.migrate(eng, log=quiet)
+    assert [v for v, _ in result.applied] == [v for v, _ in mg.all_steps() if v >= 9]
+    assert (await mg.migrate(eng, log=quiet)).applied == []
+    assert await scalar(eng, "SELECT count(*) FROM users WHERE gitea_login IS NOT NULL") == 0
+    async with eng.begin() as conn:
+        await conn.execute(text("UPDATE users SET gitea_login = 'Kim' WHERE id = 'u1'"))
+    with pytest.raises(IntegrityError):
+        async with eng.begin() as conn:
+            await conn.execute(text("UPDATE users SET gitea_login = 'kim' WHERE id = 'u2'"))

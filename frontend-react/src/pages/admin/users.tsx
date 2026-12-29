@@ -16,7 +16,7 @@ import { useI18n } from '~/i18n'
 import { useHead } from '~/lib/head'
 import { $fetch } from '~/lib/api'
 import { navigateTo, useRoute } from '~/lib/router'
-import { useSiteConfig } from '~/composables/useSiteConfig'
+import { useSiteConfig, useZoneInstalled } from '~/composables/useSiteConfig'
 import { useAuth } from '~/composables/useAuth'
 import { addToast } from '~/composables/useToast'
 import { alertBox, confirmBox } from '~/composables/useDialog'
@@ -28,6 +28,7 @@ import { AdminUsersBulkBar } from '~/components/admin/AdminUsersBulkBar'
 import { AdminUserCard } from '~/components/admin/AdminUserCard'
 import { AdminUserSessionsModal } from '~/components/admin/AdminUserSessionsModal'
 import { AdminUserDeleteModal } from '~/components/admin/AdminUserDeleteModal'
+import { AdminUserGitModal } from '~/components/admin/AdminUserGitModal'
 import { AdminInviteModal } from '~/components/admin/AdminInviteModal'
 import {
   PAGE_SIZE, deviceHint, nameOf, nextSort, rangeText, serverSort, statusOf, userListParams, userMenuItems,
@@ -265,15 +266,18 @@ export default function AdminUsersPage() {
   const [deleting, setDeleting] = useState<AdminUser | null>(null)
   async function onDeleted() { setDeleting(null); await reloadAll() }
   const [inviteOpen, setInviteOpen] = useState(false)
+  const [gitLinking, setGitLinking] = useState<AdminUser | null>(null)
+  const gitOn = useZoneInstalled('git')
 
   function onMenu(u: AdminUser, key: string) {
     ({
       approve: () => approveOne(u), reject: () => rejectOne(u), resend: () => resendVerification(u),
       role: () => toggleAdmin(u), sessions: () => openSessions(u), logout: () => logoutUser(u),
       reset: () => issueResetLink(u), reset2fa: () => reset2fa(u), suspend: () => suspend(u), delete: () => { setDeleting(u) },
+      git: () => { setGitLinking(u) },
     } as Record<string, () => unknown>)[key]?.()
   }
-  const menuItems = (u: AdminUser) => userMenuItems(u, user?.id, t)
+  const menuItems = (u: AdminUser) => userMenuItems(u, user?.id, t, gitOn)
 
   // ── 세션 모달 ──
   const [sessionModal, setSessionModal] = useState<SessionModalState>({ open: false, user: null, sessions: [], loading: false, error: false })
@@ -396,6 +400,7 @@ export default function AdminUsersPage() {
 
       {/* 사용자 삭제 · 초대 */}
       {deleting && <AdminUserDeleteModal user={deleting} onClose={() => setDeleting(null)} onDeleted={onDeleted} />}
+      {gitLinking && <AdminUserGitModal user={gitLinking} onClose={() => setGitLinking(null)} />}
       {inviteOpen && <AdminInviteModal groups={groups} onClose={() => setInviteOpen(false)} onChanged={() => void refreshOps()} />}
 
       {/* 그룹에 추가 */}

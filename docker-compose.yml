@@ -376,7 +376,8 @@ services:
       GITEA__service__SHOW_REGISTRATION_BUTTON: "false"
       GITEA__openid__ENABLE_OPENID_SIGNIN: "false"
       GITEA__oauth2_client__ENABLE_AUTO_REGISTRATION: "true"
-      GITEA__oauth2_client__ACCOUNT_LINKING: "auto"
+      # 이름·이메일이 같다는 이유만으로 기존 Gitea 계정에 자동 연결하지 않는다(login = 해당 계정의 비밀번호 확인 후 연결)
+      GITEA__oauth2_client__ACCOUNT_LINKING: ${GITEA_ACCOUNT_LINKING:-login}
       GITEA__oauth2_client__UPDATE_AVATAR: "true"
       GITEA__oauth2_client__OPENID_CONNECT_SCOPES: "openid email profile"
     deploy:

@@ -104,17 +104,28 @@ async def test_contents_with_last_commit(fake):
 
 @pytest.mark.asyncio
 async def test_star_is_per_user_via_sudo(fake):
-    assert (await git_router.get_star("o", "r", user=USER)).starred is False
-    res = await git_router.star_repo("o", "r", user=USER)
+    # 라우터 의존성(git_identity)이 정한 연결 login 으로 Sudo 한다(사용자명이 아니라 연결)
+    req = SimpleNamespace(state=SimpleNamespace(git_user="minji"))
+    assert (await git_router.get_star("o", "r", req, user=USER)).starred is False
+    res = await git_router.star_repo("o", "r", req, user=USER)
     assert res.starred is True and res.stars_count == 3
-    assert (await git_router.get_star("o", "r", user=USER)).starred is True
+    assert (await git_router.get_star("o", "r", req, user=USER)).starred is True
     assert all(c[3] == "minji" for c in fake.calls if c[1] == "/user/starred/o/r")
-    res = await git_router.unstar_repo("o", "r", user=USER)
+    res = await git_router.unstar_repo("o", "r", req, user=USER)
     assert res.starred is False
-    # Gitea 에 없는 사용자 → 409
-    ghost = SimpleNamespace(id="x", username="ghost", is_admin=False)
+    # 연결된 Gitea 계정이 없으면 스타는 거짓, 바꾸기는 403 — 이름이 같은 남의 계정으로 묻지 않는다
+    ghost = SimpleNamespace(id="x", username="minji", is_admin=False)
+    none_req = SimpleNamespace(state=SimpleNamespace(git_user=None))
+    n = len(fake.calls)
+    assert (await git_router.get_star("o", "r", none_req, user=ghost)).starred is False
     with pytest.raises(HTTPException) as e:
-        await git_router.star_repo("o", "r", user=ghost)
+        await git_router.star_repo("o", "r", none_req, user=ghost)
+    assert e.value.status_code == 403
+    assert len(fake.calls) == n
+    # Gitea 가 거절하면 409
+    bad_req = SimpleNamespace(state=SimpleNamespace(git_user="ghost"))
+    with pytest.raises(HTTPException) as e:
+        await git_router.star_repo("o", "r", bad_req, user=ghost)
     assert e.value.status_code == 409
 
 

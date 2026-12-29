@@ -999,6 +999,22 @@
       "sessionsHint": "Sign out remotely by IP, host, or device.",
       "sessionsLoadError": "Couldn't load sessions",
       "noSessions": "No active sessions",
+      "git": {
+        "loadError": "Could not load the Git account link",
+        "saved": "Git account link saved",
+        "saveFailed": "Could not save the Git account link",
+        "viaExplicit": "set by an administrator",
+        "viaOidc": "account created by SSO sign-in",
+        "unlink": "Unlink",
+        "title": "{name} — Git account",
+        "notConfigured": "Gitea integration (GITEA_TOKEN) is not configured",
+        "lead": "An identical username is not enough to link accounts. Gitea accounts created by SSO sign-in are linked automatically; set any other account here. Confirm that the account belongs to the same person first.",
+        "current": "Current link",
+        "none": "Not linked — public repositories only, read-only",
+        "loginLabel": "Gitea account name (explicit link)",
+        "loginHint": "Leave empty to link only the account created by SSO sign-in. The Git page acts with the permissions of the linked account.",
+        "menu": "Git account"
+      },
       "delete": {
         "menu": "Delete…",
         "title": "Delete {name}",

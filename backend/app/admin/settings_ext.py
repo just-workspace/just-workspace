@@ -1,10 +1,11 @@
-"""관리 › 보안·SSL "로그인 보호·세션" 정책, 관리 › 저장소·백업 "저장소" 요약·사용자 기본 할당.
+"""관리 › 로그인·보안 › 로그인 정책, 관리 › 인프라 › 저장소·백업의 저장소 요약·사용자 기본 할당·구성 요소별 사용량.
 
 - GET/PUT /api/admin/settings/security-policy — app/auth/security_policy.py 가 집행한다.
   2단계 필수 활성화 시, 대상에 포함되는 관리자 본인이 2단계를 아직 활성화하지 않았으면 거부한다
   (활성화 직후 본인이 등록 화면에서 벗어나지 못하는 상황을 방지한다).
 - GET /api/admin/storage/summary — 저장소 디스크 사용량, 사용자 기본 할당, 휴지통 보관 일수.
 - PUT /api/admin/storage/quota — 사용자 기본 할당(GB, 0 = 제한 없음). app/files/quota.py 가 업로드에서 집행.
+- GET /api/admin/storage/usage — 구성 요소별 사용량(app/admin/storage_usage.py). ?refresh=1 은 다시 측정한다.
 - GET/PUT /api/admin/ops/livekit-cert — 회의 서버의 TURN/TLS 인증서 자동 반영. app/meetings/turn_cert.py 가 수행한다.
 """
 
@@ -17,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.admin import audit
+from app.admin import audit, storage_usage
 from app.admin.router import _client_ip, require_admin
 from app.admin.settings import get_setting, set_setting
 from app.auth import security_policy
@@ -144,6 +145,11 @@ async def storage_summary(admin: User = Depends(require_admin), db: AsyncSession
         "user_quota_gb": await file_quota.get_user_quota_gb(db),
         "trash_retention_days": int(trash) if trash and trash.isdigit() else retention.DEFAULT_TRASH_DAYS,
     }
+
+
+@router.get("/storage/usage")
+async def get_storage_usage(refresh: bool = False, admin: User = Depends(require_admin)):
+    return await storage_usage.get_usage(refresh=refresh)
 
 
 @router.put("/storage/quota")

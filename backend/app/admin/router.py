@@ -302,6 +302,16 @@ async def list_users(
     linked = set((await db.execute(
         select(ExternalIdentity.user_id).where(ExternalIdentity.user_id.in_([u.id for u in users])))).scalars().all())
     rows = [_user_row(u, groups.get(u.id), u.id in linked) for u in users]
+    # 로그인 방식과 2단계 인증 열은 보조 정보이므로 계산에 실패해도 목록은 반환한다
+    try:
+        from app.admin import user_login_info
+
+        logins = await user_login_info.login_methods(db, list(users))
+        mfas = await user_login_info.mfa_summary(db, list(users))
+        for r in rows:
+            r.update(login_methods=logins[r["id"]], **mfas[r["id"]])
+    except Exception:  # noqa: BLE001
+        logger.exception("[admin] 사용자의 로그인 방식·2단계 인증을 확인하지 못했습니다")
     if paged:
         return {"users": rows, "total": total, "page": page, "size": size}
     return rows
@@ -1716,7 +1726,7 @@ async def test_smtp(
     msg["From"] = cfg.from_addr
     msg["To"] = body.to_email
 
-    # 마지막 시험 결과를 기록한다(관리 › 메일 발송 카드 푸터 "마지막 시험 MM/DD HH:MM · 성공")
+    # 마지막 시험 결과를 기록한다(관리 › 인프라 › 메일 발송 카드 푸터 "마지막 시험 MM/DD HH:MM · 성공")
     async def _record(ok: bool) -> None:
         try:
             await set_setting(db, "smtp.last_test_at", datetime.now(timezone.utc).isoformat())

@@ -439,6 +439,8 @@ stage_u6() {
   check "backend 준비" wait_ready ws-backend 180
   ws_login
   expect "버전" "$base" "$(health_version)"
+  # 작업이 완료로 표시된 뒤에 백업과 이전 이미지를 삭제하고 채널을 변경한다 — 반영될 때까지 잠시 기다린다
+  for _ in $(seq 1 30); do [ "$(upd GET /settings | json_get 'd["channel"]')" = stable ] && break; sleep 2; done
   expect "채널은 stable 이 됐다" "stable None" "$(upd GET /settings | json_get 'd["channel"]+" "+str(d["beta"]["restore_point"])')"
   check_data "U6 뒤"
   case "$(ws_api GET "/api/chat/channels/$SEED_CH/messages")" in

@@ -834,7 +834,10 @@
         "trashRetentionDays": "휴지통 자동 삭제",
         "trashRetentionHint": "휴지통에 들어간 뒤 이 일수가 지나면 영구 삭제합니다. 0이면 자동 삭제하지 않습니다.",
         "versionsMaxAgeDays": "파일 버전 보존 상한",
-        "versionsMaxAgeHint": "이 일수보다 오래된 이전 버전은 삭제합니다. 0이면 상한 없이 간격표(1시간 내 2초, 하루 내 1분, 일주 내 1시간, 한 달 내 1일, 이후 1주)만 적용합니다."
+        "versionsMaxAgeHint": "이 일수보다 오래된 이전 버전은 삭제합니다. 0이면 상한 없이 간격표(1시간 내 2초, 하루 내 1분, 일주 내 1시간, 한 달 내 1일, 이후 1주)만 적용합니다.",
+        "officeSnapshotInterval": "편집기 저장 버전 간격",
+        "officeSnapshotHint": "문서 편집기(OnlyOffice)가 저장할 때 마지막 이전 버전이 이 시간보다 오래되었으면 저장 직전 내용을 버전으로 남깁니다. 0이면 저장할 때마다 남깁니다.",
+        "minutes": "분"
       },
       "branding": {
         "title": "브랜딩",
@@ -5802,7 +5805,8 @@
       "other": "{who} 님의 활동",
       "comment": "{who} 님이 댓글을 남겼습니다",
       "unshare_user": "{who} 님이 공유를 해제했습니다",
-      "share_link_email": "{who} 님이 공유 링크를 메일로 보냈습니다"
+      "share_link_email": "{who} 님이 공유 링크를 메일로 보냈습니다",
+      "zip_download": "{who} 님이 zip으로 다운로드했습니다"
     },
     "comments": {
       "loadError": "댓글을 불러오지 못했습니다",

@@ -199,7 +199,9 @@ async def test_download_blocked_link_allows_inline_preview_only(env):
         await fr.download_shared(token=link.token, request=Req(), access=None, inline=False, db=db)
     assert e.value.status_code == 403
     res = await fr.download_shared(token=link.token, request=Req(), access=None, inline=True, db=db)
-    assert res["type"] == "text" and "hello" in res["content"]
+    # 손님 화면은 새 탭으로 연다 — JSON 이 아니라 글자 그대로(text/plain, inline, no-store)
+    assert res.media_type.startswith("text/plain") and b"hello" in res.body
+    assert res.headers["cache-control"] == "no-store" and res.headers["x-content-type-options"] == "nosniff"
 
 
 @pytest.mark.asyncio

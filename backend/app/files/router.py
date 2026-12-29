@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+import re
 import secrets
 import shutil
 from datetime import datetime, timedelta, timezone
@@ -26,6 +27,8 @@ from app.files import preview as pv
 from app.files import indexer
 from app.files import search as fsearch
 from app.files import service as fs
+from app.files import download_audit
+from app.files import trash_meta
 from app.files import upload_sessions as us
 from app.files.schemas import (
     ChannelShareRequest,
@@ -159,6 +162,9 @@ async def list_files(
         fs.ensure_shared_dir()
 
     real = _check_path(vp, user)
+    if vp.startswith("users/"):
+        # 관리자의 "전체 사용자" 탐색 — 반복해 열어도 일정 시간에 한 번만 기록한다
+        await download_audit.record_admin_list(db, user, vp)
     if not real.exists():
         # 루트(my/, shared/)는 앞에서 ensure_*_dir 로 이미 보장했다.
         # 그 하위 경로까지 자동 생성하면, 이름이 불일치한 요청 한 번으로
@@ -297,9 +303,13 @@ async def download_file(
     db: AsyncSession = Depends(get_db),
 ):
     """내려받기. 공유받은 경로(shared-with-me/..)는 보기 권한 이상."""
-    real = (await acc.resolve(db, user, path, "view")).real
+    a = await acc.resolve(db, user, path, "view")
+    real = a.real
     if not real.is_file():
         raise HTTPException(status_code=404, detail="File not found")
+    # 관리자가 다른 사용자의 개인 영역(users/<id>/..)을 다운로드하면 감사에 기록한다(이어받기 구간 요청 제외)
+    if not _range_continuation(request):
+        await download_audit.record_admin_access(db, user, a, "download", request)
 
     return _file_response(real, request, filename=real.name)
 
@@ -371,12 +381,16 @@ def _stream_zip(entries):
 @router.get("/download-zip")
 async def download_zip(
     path: str = Query(...),
+    request: Request = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    real = (await acc.resolve(db, user, path, "view")).real
+    a = await acc.resolve(db, user, path, "view")
+    real = a.real
     if not real.is_dir():
         raise HTTPException(status_code=400, detail="Not a directory")
+    # 폴더 단위 다운로드는 대량 반출에 해당하므로 감사에 기록한다
+    await download_audit.record(db, user, "files.zip.download", [a], request, extra={"kind": "folder"})
 
     from urllib.parse import quote
 
@@ -400,30 +414,47 @@ async def download_zip(
 # ─── Download multiple selected files/folders as a single ZIP ───
 
 
+def _top_names(reals: list[Path]) -> list[str]:
+    """선택 항목이 zip 루트에서 사용할 이름. 중복되면(다른 폴더의 같은 이름) " (2)" 를 붙인다."""
+    used: set[str] = set()
+    out: list[str] = []
+    for r in reals:
+        name = r.name or "item"
+        stem, ext = os.path.splitext(name) if r.is_file() else (name, "")
+        cand, n = name, 2
+        while cand.lower() in used:
+            cand = f"{stem} ({n}){ext}"
+            n += 1
+        used.add(cand.lower())
+        out.append(cand)
+    return out
+
+
 @router.post("/download-multi")
 async def download_multi(
     body: MultiDownloadRequest,
+    request: Request = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     if not body.paths:
         raise HTTPException(status_code=400, detail="No paths given")
     # 권한은 스트리밍 전에 전부 확인(공유받은 경로는 보기 이상)
-    reals = [(await acc.resolve(db, user, vp, "view")).real for vp in body.paths]
+    accs = [await acc.resolve(db, user, vp, "view") for vp in body.paths]
+    await download_audit.record(db, user, "files.zip.download", accs, request, extra={"kind": "multi"})
 
-    # 선택 항목들을 하나의 zip 아카이브로 스트리밍. 각 항목의 arcname은 최상위 이름
-    # 기준(폴더는 하위 트리 보존)이므로 여러 항목이 zip 루트에 병렬로 포함된다.
+    # 선택 항목들을 하나의 zip 아카이브로 스트리밍. 각 항목은 zip 루트에 최상위 이름으로 포함된다(폴더는 하위 트리 보존).
+    # 다른 폴더의 같은 이름은 " (2)" 를 붙여 구분한다 — 같은 이름이 두 번 포함되면 압축 해제 시 한쪽이 덮어써진다.
+    live = [a.real for a in accs if a.real.exists()]
+
     def _collect():
-        for real in reals:
-            if not real.exists():
-                continue
+        for real, top in zip(live, _top_names(live)):
             if real.is_file():
-                yield (real, real.name)
+                yield (real, top)
             elif real.is_dir():
-                base = real.parent
                 for p in sorted(real.rglob("*")):
                     if p.is_file():
-                        yield (p, str(p.relative_to(base)))
+                        yield (p, f"{top}/{p.relative_to(real).as_posix()}")
 
     from urllib.parse import quote
 
@@ -857,20 +888,49 @@ def _trash_meta_path(user: "User | str") -> Path:
 
 
 def _load_trash_meta(user: "User | str") -> dict:
-    import json
-    meta_path = _trash_meta_path(user)
-    if meta_path.exists():
-        try:
-            return json.loads(meta_path.read_text(encoding="utf-8"))
-        except Exception:
-            return {}
-    return {}
+    """읽기 전용 사본. 변경은 _update_trash_meta 로 한다(잠금 안에서 다시 읽고 기록한다 — files/trash_meta.py)."""
+    return trash_meta.read(_trash_meta_path(user))
 
 
-def _save_trash_meta(user: "User | str", meta: dict) -> None:
-    import json
-    meta_path = _trash_meta_path(user)
-    meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+def _update_trash_meta(user: "User | str", fn):
+    return trash_meta.update(_trash_meta_path(user), fn)
+
+
+def _restored_owner_rel(user: User, restored_vp: str) -> tuple[str | None, str | None]:
+    """복원된 가상경로 → (버전 소유자, 버전 상대경로). my/ 는 본인, users/<id>/.. 는 그 사용자(관리자 복원)."""
+    vp = restored_vp.strip("/")
+    if vp.startswith("my/"):
+        return user.id, vp[len("my/"):]
+    if vp.startswith("users/"):
+        parts = vp.split("/", 2)
+        if len(parts) == 3 and parts[2]:
+            return parts[1], parts[2]
+    return None, None
+
+
+def _drop_trash_versions(user: User, info: dict) -> None:
+    """휴지통 항목을 영구 삭제할 때 해당 항목의 버전 스냅샷만 삭제한다.
+
+    소프트 삭제 시 휴지통 키로 이동한 항목(info["versions"])은 그 키만 삭제한다. 이전 버전에서 휴지통으로 이동한
+    항목은 스냅샷이 원래 경로에 남아 있다 — 그 경로에 현재 파일·폴더가 있으면 그 파일의 버전이므로 삭제하지 않고,
+    비어 있을 때만 삭제한다.
+    """
+    if not isinstance(info, dict):
+        return
+    v = info.get("versions")
+    if isinstance(v, dict) and v.get("owner") and v.get("rel"):
+        fs.drop_version_rel(str(v["owner"]), str(v["rel"]))
+        return
+    orig = (info.get("original_path") or "").strip("/")
+    rel = fs.owner_relpath_from_my(orig) if orig else None
+    if not rel:
+        return
+    try:
+        if fs.resolve_path(orig, user).exists():
+            return
+    except (fs.PathSecurityError, fs.AccessDeniedError):
+        return
+    fs.drop_versions(user.id, orig)
 
 
 _ROOTS = {"my", "shared", "users"}
@@ -901,6 +961,9 @@ async def delete_file(
     link_at = acc.link_scope(a)       # 이 항목에 설정된 공유 링크(생성자, 경로)
 
     if permanent:
+        if a.via_share:
+            # 공동 소유자의 삭제는 원 소유자의 휴지통으로만 이동한다(access.py) — 원 소유자의 복구 수단을 유지한다
+            raise HTTPException(status_code=403, detail="공유받은 항목은 원 소유자의 휴지통으로만 삭제할 수 있습니다")
         fs.delete_path(real)
         fs.invalidate_cache(real.parent)
         indexer.schedule_quick_index(forget=[real])
@@ -912,30 +975,41 @@ async def delete_file(
         return {"ok": True}
 
     # Soft delete: move to .trash/
-    import json
     trash = _trash_dir(trash_owner)
-    # Create unique trash name to avoid collisions
-    ts = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-    trash_name = f"{ts}_{real.name}"
+    now = datetime.now(timezone.utc)
+    ts = now.strftime("%Y%m%d%H%M%S")
+    owner_rel = a.owner_rel            # 버전 스냅샷 대상(소유자 my/ 아래)이면 상대경로
+
+    def _reserve(meta: dict) -> str:
+        # 휴지통 이름 선정과 메타 기록을 한 잠금 안에서 수행한다 — 같은 초에 같은 이름을 삭제해도 충돌하지 않는다.
+        # 이름은 255바이트 이내로 줄인다(원래 이름은 메타의 original_path 로 표시한다).
+        n = 0
+        while True:
+            name = trash_meta.trash_name_for(ts, real.name, n)
+            if name not in meta and not (trash / name).exists() and not (trash / name).is_symlink():
+                break
+            n += 1
+        entry = {"original_path": original, "trashed_at": now.isoformat(), "deleted_by": user.id}
+        if a.owner_id and owner_rel:
+            entry["versions"] = {"owner": a.owner_id, "rel": trash_meta.versions_trash_rel(trash_owner, name)}
+        meta[name] = entry
+        return name
+
+    trash_name = await asyncio.to_thread(_update_trash_meta, trash_owner, _reserve)
     target = trash / trash_name
+    try:
+        await asyncio.to_thread(shutil.move, str(real), str(target))
+    except Exception:
+        def _unreserve(meta: dict) -> None:
+            meta.pop(trash_name, None)
+        await asyncio.to_thread(_update_trash_meta, trash_owner, _unreserve)
+        raise
 
-    # Avoid collision (unlikely but safe)
-    counter = 1
-    while target.exists():
-        trash_name = f"{ts}_{counter}_{real.name}"
-        target = trash / trash_name
-        counter += 1
-
-    await asyncio.to_thread(shutil.move, str(real), str(target))
-
-    # Save metadata (original virtual path + trashed_at + 삭제 실행자)
-    meta = await asyncio.to_thread(_load_trash_meta, trash_owner)
-    meta[trash_name] = {
-        "original_path": original,
-        "trashed_at": datetime.now(timezone.utc).isoformat(),
-        "deleted_by": user.id,
-    }
-    await asyncio.to_thread(_save_trash_meta, trash_owner, meta)
+    # 버전 스냅샷도 휴지통 키로 이동한다 — 같은 이름으로 새로 만든 파일의 버전과 섞이지 않고, 영구 삭제·자동 만료 시
+    # 그 키만 삭제한다. 복원하면 원위치한다.
+    if a.owner_id and owner_rel:
+        await asyncio.to_thread(fs.move_version_rel, a.owner_id, owner_rel,
+                                trash_meta.versions_trash_rel(trash_owner, trash_name))
 
     # 공유·댓글은 휴지통 위치(trash/<이름>)로 이전해 둔다 — 동일 이름의 새 파일에 연결되지 않으며, 복원 시 원위치된다
     if a.owner_id == trash_owner:
@@ -1036,8 +1110,20 @@ async def restore_from_trash(
     await asyncio.to_thread(shutil.move, str(source), str(dest))
 
     # Remove from meta
-    meta.pop(body.trash_name, None)
-    await asyncio.to_thread(_save_trash_meta, user, meta)
+    def _pop(m: dict) -> None:
+        m.pop(body.trash_name, None)
+    await asyncio.to_thread(_update_trash_meta, user, _pop)
+
+    # 휴지통 키로 이동한 버전 스냅샷을 복원된 경로(이름이 변경되었으면 변경된 이름)로 되돌린다
+    vinfo = info.get("versions") if isinstance(info, dict) else None
+    if isinstance(vinfo, dict) and vinfo.get("owner") and vinfo.get("rel"):
+        ov0 = original_vpath.strip("/")
+        restored_vp = (ov0.rsplit("/", 1)[0] + "/" + dest.name) if "/" in ov0 else ov0
+        r_owner, r_rel = _restored_owner_rel(user, restored_vp)
+        if r_owner == vinfo["owner"] and r_rel:
+            await asyncio.to_thread(fs.move_version_rel, r_owner, vinfo["rel"], r_rel)
+        else:
+            await asyncio.to_thread(fs.drop_version_rel, str(vinfo["owner"]), str(vinfo["rel"]))
 
     # 휴지통 위치로 이전해 둔 공유·댓글을 복원된 경로(이름이 변경되었으면 변경된 이름)로 복원한다
     ov = original_vpath.strip("/")
@@ -1057,25 +1143,52 @@ async def restore_from_trash(
 # ─── Trash: empty (permanent delete all) ───
 
 
+TRASH_META_GRACE_SECONDS = 600
+
+
+def _trash_entry_recent(entry, now: datetime) -> bool:
+    """방금 기록된 휴지통 메타 항목인지 판정한다(본체 이동이 끝나지 않았을 수 있다)."""
+    raw = entry.get("trashed_at") if isinstance(entry, dict) else None
+    try:
+        when = datetime.fromisoformat(str(raw)) if raw else None
+    except ValueError:
+        when = None
+    if when is None:
+        return False
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return (now - when).total_seconds() < TRASH_META_GRACE_SECONDS
+
+
 @router.delete("/trash/empty")
 async def empty_trash(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     trash = _trash_dir(user)
-    # 휴지통 항목들의 원래 경로 버전 스냅샷도 삭제한다
-    for info in (await asyncio.to_thread(_load_trash_meta, user)).values():
-        if isinstance(info, dict) and info.get("original_path"):
-            await asyncio.to_thread(fs.drop_versions, user.id, info["original_path"])
+    meta = await asyncio.to_thread(_load_trash_meta, user)
+    removed: set[str] = set()
     if trash.exists():
-        for entry in trash.iterdir():
-            if entry.is_dir():
+        for entry in list(trash.iterdir()):
+            if entry.is_dir() and not entry.is_symlink():
                 await asyncio.to_thread(shutil.rmtree, str(entry))
             else:
                 await asyncio.to_thread(entry.unlink)
+            removed.add(entry.name)
+            # 해당 항목의 버전 스냅샷만 삭제한다(같은 이름으로 새로 만든 파일의 버전은 유지한다)
+            await asyncio.to_thread(_drop_trash_versions, user, meta.get(entry.name) or {})
 
-    # Clear meta
-    await asyncio.to_thread(_save_trash_meta, user, {})
+    # 삭제한 항목과 본체가 없는 항목만 메타에서 제거한다. 삭제(delete_file)는 메타를 먼저 기록하고 본체를 이동하므로,
+    # 그 사이에 비우기가 실행되면 본체가 아직 없다 — 방금 기록된 항목(TRASH_META_GRACE_SECONDS 이내)은 유지한다.
+    # 제거하면 이동을 마친 항목의 원래 경로를 알 수 없어 복원할 수 없다.
+    def _prune(m: dict) -> None:
+        now_ts = datetime.now(timezone.utc)
+        for k in list(m.keys()):
+            if k in removed:
+                m.pop(k, None)
+            elif not ((trash / k).exists() or (trash / k).is_symlink()) and not _trash_entry_recent(m.get(k), now_ts):
+                m.pop(k, None)
+    await asyncio.to_thread(_update_trash_meta, user, _prune)
     await acc.purge(db, user.id, acc.TRASH_PREFIX)     # 휴지통 위치로 이전해 둔 공유·댓글도 삭제
     await acc.purge_links(db, None, f"{acc.TRASH_PREFIX}/{user.id}")   # 공유 링크도 삭제
     return {"ok": True}
@@ -1231,9 +1344,11 @@ async def preview_file(
     db: AsyncSession = Depends(get_db),
 ):
     """미리보기. 공유받은 경로(shared-with-me/..)는 보기 권한 이상."""
-    real = (await acc.resolve(db, user, path, "view")).real
+    a = await acc.resolve(db, user, path, "view")
+    real = a.real
     if not real.is_file():
         raise HTTPException(status_code=404, detail="File not found")
+    await download_audit.record_admin_access(db, user, a, "preview", request)
 
     ptype = pv.can_preview(real)
     if not ptype and real.suffix.lower() in pv.OFFICE_TEXT_EXTENSIONS:
@@ -2230,8 +2345,100 @@ async def _password_gate(link: ShareLink, request: Request | None, access: str |
     return False
 
 
+# ─── 공개 링크 이어받기(Range) ───
+# 횟수 제한 링크는 처음부터 받는 요청(Range 없음·bytes=0-)을 집계하고, 그 응답에 서명 쿠키(이어받기 키)를 설정한다.
+# 같은 브라우저가 이어받기 구간 요청을 보내면 키를 확인하여 집계하지 않는다. 키가 없는 구간 요청은 새 다운로드로
+# 집계한다("Range: bytes=1-" 로 횟수를 우회하지 못하게 한다). 횟수 제한이 없는 링크는 구간 요청을 집계하지 않는다.
+# - 서명에 토큰·비밀번호 해시·하위 경로·파일 크기·수정 시각·만료 시각을 포함한다. 다른 파일이나 변경된 파일에는 무효이다.
+# - 파일 응답에만 적용한다. zip 은 Range 를 무시하고 전체를 전송하므로 키가 있어도 집계한다.
+# - 시작점이 0 보다 큰 단일 구간(bytes=N-, bytes=N-M)만 인정한다. bytes=-N 과 다중 구간은 전체를 다시 받을 수 있다.
+
+SHARE_RESUME_COOKIE = "ws_share_resume"
+SHARE_RESUME_TTL = 6 * 3600
+
+
+def _range_continuation(request: Request | None) -> bool:
+    """처음부터 받는 요청이 아니면(이어받기·구간·다중 구간) True."""
+    headers = getattr(request, "headers", None) or {}
+    rng = (headers.get("range") or "").replace(" ", "").lower()
+    if not rng:
+        return False
+    return not (rng.startswith("bytes=0-") and "," not in rng)
+
+
+def _resume_range_ok(request: Request | None) -> bool:
+    """이어받기 키로 집계를 생략할 수 있는 구간 요청인지 판정한다(시작점이 0 보다 큰 단일 구간)."""
+    headers = getattr(request, "headers", None) or {}
+    m = re.fullmatch(r"bytes=([0-9]+)-([0-9]*)", (headers.get("range") or "").replace(" ", "").lower())
+    if not m or int(m.group(1)) <= 0:
+        return False
+    return not m.group(2) or int(m.group(2)) >= int(m.group(1))
+
+
+def resume_scope(sub: str | None, real: Path) -> str:
+    """이어받기 키의 대상 — 하위 경로와 파일의 크기·수정 시각."""
+    try:
+        st = real.stat()
+        size, mtime = st.st_size, st.st_mtime_ns
+    except OSError:
+        size, mtime = -1, 0
+    return f"{sub or ''}|{size}|{mtime}"
+
+
+def resume_cookie_name(sub: str | None) -> str:
+    """폴더 링크 내부 파일은 파일마다 다른 쿠키 이름을 사용한다(여러 파일을 동시에 받아도 덮어쓰지 않는다)."""
+    if not sub:
+        return SHARE_RESUME_COOKIE
+    import hashlib
+    return f"{SHARE_RESUME_COOKIE}_{hashlib.sha256(sub.encode('utf-8', 'surrogatepass')).hexdigest()[:12]}"
+
+
+def _resume_sig(link: ShareLink, scope: str, exp: int) -> str:
+    import hashlib
+    import hmac
+    msg = f"share-resume:{link.token}:{exp}:{link.password_hash or ''}:{scope}".encode("utf-8", "surrogatepass")
+    return hmac.new(settings.secret_key.encode(), msg, hashlib.sha256).hexdigest()[:32]
+
+
+def make_resume_key(link: ShareLink, scope: str = "", ttl: int = SHARE_RESUME_TTL) -> str:
+    import time as _t
+    exp = int(_t.time()) + ttl
+    return f"{exp}.{_resume_sig(link, scope, exp)}"
+
+
+def resume_key_ok(link: ShareLink, key: str | None, scope: str = "") -> bool:
+    import hmac
+    import time as _t
+    exp_s, _, sig = (key or "").partition(".")
+    if not (exp_s.isascii() and exp_s.isdigit() and sig.isascii()):
+        return False
+    if not _t.time() <= int(exp_s) <= _t.time() + SHARE_RESUME_TTL + 60:
+        return False
+    return hmac.compare_digest(sig, _resume_sig(link, scope, int(exp_s)))
+
+
+def _attach_resume_cookie(resp: Response, link: ShareLink, sub: str | None, real: Path) -> Response:
+    """집계한 파일 다운로드 응답에 이어받기 키를 설정한다(쿠키 경로는 이 링크, 서명은 이 파일로 한정)."""
+    resp.set_cookie(
+        resume_cookie_name(sub), make_resume_key(link, resume_scope(sub, real)), max_age=SHARE_RESUME_TTL,
+        path=f"/api/files/shared/{link.token}", httponly=True,
+        secure=(settings.app_url or "").startswith("https://"), samesite="lax",
+    )
+    return resp
+
+
+async def link_creator_active(db: AsyncSession, link: ShareLink) -> bool:
+    """링크 생성자가 활성 상태인지 판정한다. 없거나 정지되었으면 False.
+
+    정지 시 링크를 삭제하지 않고 조회 시점에 차단한다 — 재활성화하면 기존 링크가 다시 열린다.
+    공개 다운로드·목록·해제와 편집기 열기·정보(wopi/share.py)가 모두 이 판정을 사용한다.
+    """
+    owner = await db.get(User, link.created_by) if link.created_by else None
+    return owner is not None and bool(getattr(owner, "is_active", True))
+
+
 async def load_public_link(db: AsyncSession, token: str) -> ShareLink:
-    """토큰 → 유효한 링크(만료이면 404). 횟수·비밀번호는 호출부가 확인한다."""
+    """토큰 → 유효한 링크(만료·생성자 정지이면 404). 횟수·비밀번호는 호출부가 확인한다."""
     link = (await db.execute(select(ShareLink).where(ShareLink.token == token))).scalar_one_or_none()
     if not link:
         raise HTTPException(status_code=404, detail="Link not found or expired")
@@ -2240,6 +2447,9 @@ async def load_public_link(db: AsyncSession, token: str) -> ShareLink:
         exp = exp.replace(tzinfo=timezone.utc)
     if exp and datetime.now(timezone.utc) > exp:
         raise HTTPException(status_code=404, detail="Link expired")
+    if not await link_creator_active(db, link):
+        # 링크의 존재 여부를 노출하지 않도록 없는 링크와 동일하게 응답한다
+        raise HTTPException(status_code=404, detail="Link not found or expired")
     return link
 
 
@@ -2484,8 +2694,8 @@ async def download_shared(
     if blocked and not inline:
         raise HTTPException(status_code=403, detail="이 링크는 다운로드가 막혀 있습니다(미리보기만 가능)")
 
-    # Check download limit
-    if link.max_downloads and link.download_count >= link.max_downloads:
+    # Check download limit — 이어받기 키는 대상 파일이 정해진 뒤 확인한다. 여기서는 이어받기일 수 없는 요청만 거부한다
+    if (link.max_downloads and link.download_count >= link.max_downloads and not _resume_range_ok(request)):
         raise HTTPException(status_code=410, detail="다운로드 횟수를 초과했습니다")
 
     folder = link_folder_root(link)
@@ -2526,18 +2736,27 @@ async def download_shared(
         if not real.is_file():
             raise HTTPException(status_code=404, detail="File no longer exists")
         if blocked:
-            # 미리보기는 텍스트(JSON)이거나 브라우저 내에서 열어도 안전한 형식(이미지·PDF)만 허용 — svg·html 등은 불가
+            # 미리보기는 텍스트(text/plain)이거나 브라우저 내에서 열어도 안전한 형식(이미지·PDF)만 허용 — svg·html 등은 불가
             if _preview_kind(real) is None:
                 raise HTTPException(status_code=403, detail="이 형식은 미리 볼 수 없고 다운로드가 막혀 있습니다")
+
+    resume_ok = False
+    if real is not None and link.max_downloads and _resume_range_ok(request):
+        cookies = getattr(request, "cookies", None) or {}
+        resume_ok = resume_key_ok(link, cookies.get(resume_cookie_name(sub)), resume_scope(sub, real))
+    skip_count = resume_ok if link.max_downloads else (real is not None and _range_continuation(request))
+    if link.max_downloads and link.download_count >= link.max_downloads and not resume_ok:
+        raise HTTPException(status_code=410, detail="다운로드 횟수를 초과했습니다")
 
     # 다운로드 횟수 원자적 증가 (TOCTOU 방지 — 동시요청 한도 우회 차단)
     # 폴더 링크 내부 파일 미리보기는 내려받기가 아니므로 집계하지 않는다(탐색만으로 1회 링크가 소진되지 않도록 함).
     # 단 미리보기 형식(_preview_kind: 이미지·PDF·텍스트)만 — 그 밖의 형식에 inline=1 을 붙이면 원본이 그대로
     # 나가므로 일반 내려받기로 집계한다(SEC-01: 횟수 제한 폴더 링크 무제한 우회).
     from sqlalchemy import update as _sa_update
+    counted = False
     preview_free = (target is not None and inline and real is not None
                     and (not link.max_downloads or _preview_kind(real) is not None))
-    if preview_free:
+    if skip_count or preview_free:
         pass
     elif link.max_downloads:
         res = await db.execute(
@@ -2549,6 +2768,7 @@ async def download_shared(
         await db.commit()
         if res.rowcount == 0:
             raise HTTPException(status_code=410, detail="다운로드 횟수를 초과했습니다")
+        counted = True
     else:
         await db.execute(
             _sa_update(ShareLink).where(ShareLink.token == token)
@@ -2557,7 +2777,7 @@ async def download_shared(
         await db.commit()
 
     owner = await db.get(User, link.created_by)
-    if owner is not None:
+    if owner is not None and not skip_count:
         vp_key = f"{link.file_path.rstrip('/')}/{sub}" if sub else link.file_path
         await act.record(act.canonical_key(vp_key, owner), None, "link_download",
                          {"link_id": link.id}, actor_name="공유 링크")
@@ -2567,16 +2787,16 @@ async def download_shared(
         fence = folder.resolve() if folder is not None else None
 
         def _entries():
-            for r in entries_src:
+            for r, top in zip(entries_src, _top_names(entries_src)):
                 if r.is_file():
-                    yield r, r.name
+                    yield r, top
                 else:
                     for p in sorted(r.rglob("*")):
                         if not p.is_file() or any(fs._is_hidden(part) for part in p.relative_to(r).parts):
                             continue
                         if fence is not None and not p.resolve().is_relative_to(fence):   # 심볼릭 링크를 통한 범위 이탈
                             continue
-                        yield p, f"{r.name}/{p.relative_to(r)}"
+                        yield p, f"{top}/{p.relative_to(r)}"
 
         if zip_name is None:
             zip_name = link.display_name if link.display_name.endswith(".zip") else link.display_name + ".zip"
@@ -2586,15 +2806,25 @@ async def download_shared(
             headers={"Content-Disposition": f"attachment; filename=\"shared.zip\"; filename*=UTF-8''{quote(zip_name)}"},
         )
 
+    def _done(resp: Response) -> Response:
+        # 집계한 다운로드이면 이어받기 키를 설정한다(이후의 구간 요청을 다시 집계하지 않는다)
+        return _attach_resume_cookie(resp, link, sub, real) if counted else resp
+
     if blocked:
         # 내려받기 차단 — 브라우저 내에서만 표시(inline + no-store). 완전한 복제 방지는 아니다.
         ptype = pv.can_preview(real)
         if ptype == "text":
+            # 공유 화면은 새 탭으로 연다. JSON 이면 원문이 그대로 표시되므로 텍스트로 반환한다.
             text = await asyncio.to_thread(pv.get_text_preview, real)
-            return {"type": "text", "content": text, "name": real.name if target is not None else link.display_name}
+            return Response(content=text or "", media_type="text/plain; charset=utf-8", headers={
+                "Content-Disposition": "inline",
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "sandbox; default-src 'none'",
+            })
         media, headers = serve_safety.safe_file_headers(real.name, inline=True)
         headers["Cache-Control"] = "no-store"
-        return FileResponse(path=str(real), media_type=media, headers=headers)
+        return _done(FileResponse(path=str(real), media_type=media, headers=headers))
 
     if preview_free and link.max_downloads and _preview_kind(real) == "text":
         # 횟수 제한 링크의 집계하지 않는 텍스트 미리보기는 원본 전체가 아니라 앞부분 발췌만 반환한다
@@ -2608,7 +2838,8 @@ async def download_shared(
 
     # 횟수 차감 이후이므로 304 를 반환해도 1회로 집계한다 — 공유 링크는 캐시 재검증보다 한도를 우선한다.
     # inline=1 이어도 안전한 형식만 inline(나머지는 내려받기) — serve_safety
-    return _file_response(real, request, filename=real.name if target is not None else link.display_name, inline=inline)
+    return _done(_file_response(real, request, filename=real.name if target is not None else link.display_name,
+                                inline=inline))
 
 
 # ─── 버전: 이전 버전 내려받기 ───
@@ -2660,11 +2891,10 @@ async def delete_trash_item(
         await asyncio.to_thread(shutil.rmtree, str(target))
     else:
         await asyncio.to_thread(target.unlink)
-    meta = await asyncio.to_thread(_load_trash_meta, user)
-    info = meta.pop(trash_name, {})
-    await asyncio.to_thread(_save_trash_meta, user, meta)
-    if info.get("original_path"):
-        await asyncio.to_thread(fs.drop_versions, user.id, info["original_path"])
+    def _pop(m: dict) -> dict:
+        return m.pop(trash_name, None) or {}
+    info = await asyncio.to_thread(_update_trash_meta, user, _pop)
+    await asyncio.to_thread(_drop_trash_versions, user, info)
     await acc.purge(db, user.id, acc.trash_key(trash_name))
     await acc.purge_links(db, None, acc.link_trash_key(user.id, trash_name))
     if info.get("original_path"):

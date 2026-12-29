@@ -183,22 +183,42 @@ def move_versions(owner_id: str | None, old_owner_vpath: str | None, new_owner_v
     old_rel, new_rel = _rel_of(old_owner_vpath), _rel_of(new_owner_vpath)
     if not old_rel:
         return
+    if not new_rel:
+        drop_version_rel(owner_id, old_rel)
+        return
+    move_version_rel(owner_id, old_rel, new_rel)
+
+
+def move_version_rel(owner_id: str, src_rel: str, dst_rel: str) -> bool:
+    """`.versions/<owner>/<src_rel>` 를 `<dst_rel>` 로 이동한다(폴더이면 하위 전체). 이동했으면 True.
+
+    대상 경로에 남은 이전 스냅샷은 삭제한다. 휴지통 이동·복원에도 사용한다(files/trash_meta.py).
+    """
     try:
-        src = _version_dir(owner_id, old_rel)
+        src = _version_dir(owner_id, src_rel)
         if not src.exists():
-            return
-        if not new_rel:
-            shutil.rmtree(src, ignore_errors=True)
-            return
-        dst = _version_dir(owner_id, new_rel)
+            return False
+        dst = _version_dir(owner_id, dst_rel)
         if dst == src:
-            return
+            return False
         if dst.exists():
             shutil.rmtree(dst, ignore_errors=True)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(src), str(dst))
+        return True
     except (OSError, PathSecurityError):
-        logger.warning("[files] 버전 스냅샷 이동 실패: %s → %s", old_owner_vpath, new_owner_vpath, exc_info=True)
+        logger.warning("[files] 버전 스냅샷 이동 실패: %s/%s → %s", owner_id, src_rel, dst_rel, exc_info=True)
+        return False
+
+
+def drop_version_rel(owner_id: str, rel: str) -> None:
+    """`.versions/<owner>/<rel>` 를 삭제한다(없으면 무시)."""
+    try:
+        d = _version_dir(owner_id, rel)
+        if d.exists() and d != (VERSIONS_ROOT / owner_id).resolve():
+            shutil.rmtree(d, ignore_errors=True)
+    except (OSError, PathSecurityError):
+        logger.warning("[files] 버전 스냅샷 삭제 실패: %s/%s", owner_id, rel, exc_info=True)
 
 
 def drop_versions(owner_id: str | None, owner_vpath: str | None) -> None:
@@ -206,12 +226,7 @@ def drop_versions(owner_id: str | None, owner_vpath: str | None) -> None:
     rel = _rel_of(owner_vpath)
     if not owner_id or not rel:
         return
-    try:
-        d = _version_dir(owner_id, rel)
-        if d.exists():
-            shutil.rmtree(d, ignore_errors=True)
-    except (OSError, PathSecurityError):
-        logger.warning("[files] 버전 스냅샷 삭제 실패: %s", owner_vpath, exc_info=True)
+    drop_version_rel(owner_id, rel)
 
 
 def snapshot_version(real_file: Path, owner_id: str, relpath: str) -> None:
@@ -319,6 +334,11 @@ def validate_name(raw: str | None) -> str:
     if "/" in name or "\\" in name:
         raise InvalidNameError("이름에 / 또는 \\ 는 사용할 수 없습니다")
     if any(ord(ch) < 32 or ch == "\x7f" for ch in name):
+        raise InvalidNameError("이름에 사용할 수 없는 문자가 있습니다")
+    try:
+        # 짝이 없는 서로게이트는 UTF-8 로 변환할 수 없어 색인·DB 기록에서 묶음 전체를 실패시킨다
+        name.encode("utf-8")
+    except UnicodeEncodeError:
         raise InvalidNameError("이름에 사용할 수 없는 문자가 있습니다")
     if is_system_name(name):
         raise InvalidNameError(f"'{name}' 은(는) 저장 장치가 사용하는 이름이라 사용할 수 없습니다(목록에 표시되지 않습니다)")

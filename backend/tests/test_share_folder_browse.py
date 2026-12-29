@@ -123,7 +123,8 @@ async def test_blocked_folder_preview_only(env):
     top = await fr.list_shared_link_folder(token=link.token, request=Req(), sub="", access=None, db=env.db)
     assert top["allow_download"] is False
     res = await fr.download_shared(token=link.token, request=Req(), access=None, inline=True, sub="sub/b.txt", db=env.db)
-    assert res["type"] == "text" and "world" in res["content"] and res["name"] == "b.txt"
+    # 글자 그대로(text/plain) — 손님 화면 폴더 보기는 본문을 그대로 받아 그린다
+    assert res.media_type.startswith("text/plain") and b"world" in res.body
     for kw in ({"sub": "a.txt", "inline": False}, {"sub": "sub", "inline": True}, {"sub": None, "inline": False}):
         with pytest.raises(HTTPException) as e:
             await fr.download_shared(token=link.token, request=Req(), access=None, db=env.db, **kw)

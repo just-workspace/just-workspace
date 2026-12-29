@@ -198,6 +198,16 @@ def extract_content(path: Path, ext: str, size: int) -> str:
     return text[:MAX_CONTENT]
 
 
+def _utf8_ok(s: str) -> bool:
+    """UTF-8 로 변환할 수 있는 문자열인지 판정한다. 파일시스템의 이름이 UTF-8 이 아니면(cp949 zip 을 해제한 파일 등)
+    파이썬은 짝이 없는 서로게이트로 반환하며, 한 행이라도 포함되면 DB 기록에서 묶음·주기 전체가 실패한다."""
+    try:
+        s.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
 def _scan_scope(root: Path, scope: str, known: dict[str, str]) -> tuple[list[dict], set[str]]:
     """한 scope 를 순회하여 (갱신할 항목의 메타, 존재하는 rel_path 집합) 을 생성한다.
 
@@ -217,6 +227,7 @@ def _scan_scope(root: Path, scope: str, known: dict[str, str]) -> tuple[list[dic
     # READDIRPLUS 로 수신한 속성 캐시를 그대로 사용한다. 판정 규칙과 stamp 형식은 변경하지 않는다
     # (stamp 가 변경되면 전체 재색인이 발생한다).
     stack: list[tuple[str, str]] = [(str(root), "")]
+    bad_names = 0
     while stack:
         dirpath, rel_dir = stack.pop()
         try:
@@ -235,6 +246,13 @@ def _scan_scope(root: Path, scope: str, known: dict[str, str]) -> tuple[list[dic
                 continue
             # 숨김 판정은 service.is_hidden_name 으로 단일화 — 과거에는 "." 만 확인하여 NAS 휴지통(@Recycle) 내부까지 색인되었다
             if is_hidden_name(name):
+                continue
+            if not _utf8_ok(name):
+                # 색인할 수 없는 이름 — 제외하고(폴더이면 하위 포함) 나머지는 그대로 색인한다
+                bad_names += 1
+                if bad_names <= 5:
+                    logger.warning("색인 건너뜀(UTF-8 이 아닌 이름): scope=%s %r",
+                                   scope, os.path.join(rel_dir, name).encode("utf-8", "surrogateescape"))
                 continue
             rel = f"{rel_dir}/{name}" if rel_dir else name
             alive.add(rel)
@@ -265,6 +283,8 @@ def _scan_scope(root: Path, scope: str, known: dict[str, str]) -> tuple[list[dic
                 "_path": p,
                 "_ext": ext,
             })
+    if bad_names > 5:
+        logger.warning("색인 건너뜀(UTF-8 이 아닌 이름): scope=%s 외 %d건", scope, bad_names - 5)
     return rows, alive
 
 
@@ -416,6 +436,8 @@ def _quick_rows(real: Path) -> list[dict]:
         rel = p.relative_to(root).as_posix()
         if not rel or rel == "." or any(is_hidden_name(part) for part in rel.split("/")):
             return
+        if not _utf8_ok(rel):
+            return
         is_dir = p.is_dir()
         parent = rel.rsplit("/", 1)[0] if "/" in rel else ""
         out.append({
@@ -461,7 +483,7 @@ async def quick_index(db: AsyncSession, add: list[Path] | tuple = (), forget: li
             rel = real.resolve().relative_to(root).as_posix()
         except ValueError:
             continue
-        if not rel or rel == ".":
+        if not rel or rel == "." or not _utf8_ok(rel):
             continue
         await db.execute(delete(FileIndex).where(
             FileIndex.scope == scope,

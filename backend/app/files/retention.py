@@ -290,16 +290,31 @@ def expire_trash_for_user(user_dir: Path, retention_days: int,
         entries.append((entry.name, when))
 
     drop = plan_trash_expiry(entries, now, retention_days)
+    gone: list[str] = []
+    versions_root = user_dir.parent.parent / ".versions"
     for name in drop:
         target = trash / name
         if dry_run:
             stats.note_removed(target, 0)
             continue
         remove_within(target, trash, stats)
-        meta.pop(name, None)
-    if drop and not dry_run:
+        if not (target.exists() or target.is_symlink()):
+            gone.append(name)
+            # 소프트 삭제 시 휴지통 키로 이동한 버전 스냅샷도 함께 삭제한다(files/trash_meta.py)
+            v = (meta.get(name) or {}).get("versions") if isinstance(meta.get(name), dict) else None
+            if isinstance(v, dict) and v.get("owner") and v.get("rel"):
+                vdir = versions_root / str(v["owner"]) / str(v["rel"])
+                if vdir.exists() or vdir.is_symlink():
+                    remove_within(vdir, versions_root, Stats())
+    if gone and not dry_run:
+        # 잠금 안에서 다시 읽어 삭제한 항목만 제거한다 — 정리하는 동안 추가된 항목을 유지한다
+        from app.files import trash_meta
+
+        def _pop(m: dict) -> None:
+            for name in gone:
+                m.pop(name, None)
         try:
-            meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+            trash_meta.update(meta_path, _pop)
         except OSError as e:
             logger.warning("[retention] trash meta 갱신 실패 %s: %s", meta_path, e)
     return stats

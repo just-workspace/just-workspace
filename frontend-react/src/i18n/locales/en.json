@@ -821,7 +821,10 @@
         "trashRetentionDays": "Auto-empty trash after",
         "trashRetentionHint": "Items are permanently deleted this many days after being trashed. 0 disables auto-deletion.",
         "versionsMaxAgeDays": "Max age of file versions",
-        "versionsMaxAgeHint": "Older versions beyond this age are removed. 0 keeps only the thinning schedule (2s within 1h, 1min within 1d, 1h within 1w, 1d within 30d, then weekly)."
+        "versionsMaxAgeHint": "Older versions beyond this age are removed. 0 keeps only the thinning schedule (2s within 1h, 1min within 1d, 1h within 1w, 1d within 30d, then weekly).",
+        "officeSnapshotInterval": "Editor save version interval",
+        "officeSnapshotHint": "When the document editor (OnlyOffice) saves, the previous content is kept as a version if the latest version is older than this many minutes. 0 keeps one on every save.",
+        "minutes": "min"
       },
       "branding": {
         "title": "Branding",
@@ -5802,7 +5805,8 @@
       "other": "Activity by {who}",
       "comment": "{who} commented",
       "unshare_user": "{who} removed a share",
-      "share_link_email": "{who} emailed a share link"
+      "share_link_email": "{who} emailed a share link",
+      "zip_download": "{who} downloaded it as a zip"
     },
     "comments": {
       "loadError": "Couldn't load comments",

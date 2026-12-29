@@ -199,7 +199,7 @@ export function shareUrl(origin: string, token: string, canEdit: boolean, opts: 
 /** 활동 기록 action → i18n 키(files.activity.*). 미지의 action 은 other. */
 const ACTIVITY_ACTIONS = new Set([
   'upload', 'create', 'mkdir', 'copy', 'edit', 'view', 'rename', 'move', 'delete', 'restore', 'purge',
-  'share_link', 'share_link_email', 'share_user', 'share_channel', 'link_download', 'version_restore', 'unshare_user', 'comment',
+  'share_link', 'share_link_email', 'share_user', 'share_channel', 'link_download', 'version_restore', 'unshare_user', 'comment', 'zip_download',
 ])
 export function activityKey(action: string): string {
   return `files.activity.${ACTIVITY_ACTIONS.has(action) ? action : 'other'}`

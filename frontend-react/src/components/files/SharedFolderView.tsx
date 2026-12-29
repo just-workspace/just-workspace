@@ -117,7 +117,7 @@ export function SharedFolderView({ token, access, meta, onBlocked, onLocked }: S
       const r = await fetch(fileHref(item.path, true), { credentials: 'same-origin' })
       if (!r.ok) throw new Error(String(r.status))
       const ct = r.headers.get('content-type') || ''
-      // 내려받기 막힌 링크는 {type:'text', content} JSON, 아니면 파일 본문 그대로
+      // 본문 그대로(text/plain). 이전 버전의 서버는 내려받기가 막힌 링크에 {type:'text', content} JSON 을 반환한다
       const text = ct.includes('application/json') ? String((await r.json())?.content ?? '') : await r.text()
       setPreview({ item, text })
     } catch {

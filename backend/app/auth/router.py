@@ -81,18 +81,22 @@ async def _session_response(
     body: dict | None = None,
     max_age: int = SESSION_MAX_AGE_DEFAULT,
     response: Response | None = None,
+    *,
+    amr: list[str] | None = None,
+    mfa_at: int | None = None,
 ) -> Response:
     """세션을 발급하고 쿠키를 설정한 응답을 반환한다. response 를 지정하면(리다이렉트 등) 그 응답에 쿠키만 설정한다."""
     from app.auth import sessions as sess_mod
     ip = sess_mod.client_ip(request)
     hostname = await sess_mod.resolve_hostname(ip)
     ua = request.headers.get("user-agent", "")
-    sid = await sess_mod.create_session(user.id, ip, hostname, ua, max_age)
-    session_data = sign_value({"user_id": user.id, "tv": user.token_version, "sid": sid})
+    sid = await sess_mod.create_session(user.id, ip, hostname, ua, max_age, amr=amr, mfa_at=mfa_at)
+    session_data = sign_value(session_cookie_payload(user, sid, amr, mfa_at))
     # 접속 로그(AccessLogMiddleware)는 요청 쿠키에서 사용자를 조회하는데, 로그인 요청에는 아직 쿠키가 없다.
     # 방금 세션이 발급된 사용자를 요청 상태에 기록하여 관리 대시보드 "최근 로그인"이 누락되지 않게 한다.
     try:
         request.state.login_user_id = user.id
+        request.state.login_sid = sid
     except Exception:  # noqa: BLE001 — 테스트용 가짜 요청 등 state 가 없는 경우
         pass
     if response is None:
@@ -102,6 +106,19 @@ async def _session_response(
         if not _is_web_origin(request):
             out["token"] = session_data
         response = JSONResponse(content=out)
+    set_session_cookie(response, session_data, max_age)
+    return response
+
+
+def session_cookie_payload(user: User, sid: str, amr: list[str] | None = None, mfa_at: int | None = None) -> dict:
+    """서명 세션값의 내용. amr(인증 방식)·mt(마지막 2단계 인증 시각)가 없는 이전 쿠키는 ["pwd"]·0 으로 해석한다."""
+    data = {"user_id": user.id, "tv": user.token_version, "sid": sid, "amr": list(amr or ["pwd"])}
+    if mfa_at:
+        data["mt"] = int(mfa_at)
+    return data
+
+
+def set_session_cookie(response: Response, session_data: str, max_age: int) -> None:
     is_https = settings.app_url.startswith("https://")
     response.set_cookie(
         SESSION_COOKIE,
@@ -112,7 +129,36 @@ async def _session_response(
         max_age=max_age,
         path="/",
     )
-    return response
+
+
+async def finalize_login(
+    request: Request, db: AsyncSession, user: User, *, remember_me: bool, amr: list[str], details: dict | None = None,
+    break_glass: bool = False, notice: str | None = None, response: Response | None = None,
+) -> Response:
+    """1·2차 인증을 마친 사용자에게 세션을 발급한다. 비밀번호·OTP 앱·Duo 로그인이 모두 이 함수로 끝난다.
+
+    notice 는 로그인 직후 한 번 표시할 안내(duo_failopen·break_glass)이며 응답 본문에 포함한다.
+    """
+    import time
+
+    from app.auth import mfa, security_policy
+    from app.auth import sessions as sess_mod
+
+    user.last_login_at = datetime.now(timezone.utc)
+    # 로그인 성공 기록 — 로그인 시각 갱신과 동일한 커밋
+    _stage_self_audit(db, request, user, "auth.login", {"amr": amr, **(details or {})})
+    await db.commit()
+    ip = sess_mod.client_ip(request)
+    await security_policy.note_login_device(
+        await security_policy.get_policy_cached(db), user, request.headers.get("user-agent", ""), ip)
+    max_age = await (get_session_max_age_remember if remember_me else get_session_max_age_default)(db)
+    resp = await _session_response(
+        request, user, {"status": "ok", "notice": notice} if notice else None, max_age, response,
+        amr=amr, mfa_at=int(time.time()) if mfa.is_mfa(amr) else None,
+    )
+    if break_glass:
+        await mfa.record_break_glass_session(user, request.state.login_sid, ip)
+    return resp
 
 
 # ── POST /api/auth/login ─────────────────────────────────────
@@ -429,29 +475,45 @@ async def login_post(request: Request, body: LoginRequest, db: AsyncSession = De
             },
         )
 
-    # If 2FA is enabled, return a temp token instead of session cookie
-    if user.totp_secret:
-        temp_token = sign_value({
-            "user_id": user.id,
-            "purpose": "2fa",
-            "remember_me": body.remember_me,
+    # 2단계 인증(OTP 앱·Duo, app/auth/mfa.py) — 필요하면 세션 대신 임시 토큰을 반환한다
+    from app.admin import audit
+    from app.auth import mfa
+
+    plan = await mfa.plan_second_factor(db, user)
+
+    async def _record(action: str) -> None:
+        await audit.log_action(db, user.id, action, "user", user.id,
+                               {"username": user.username, "methods": plan["methods"]}, client or None)
+
+    if plan["break_glass"]:
+        await _record("auth.duo.break_glass")
+        mfa.notify_break_glass(user, client)
+    if plan["failclosed"]:
+        await _record("auth.duo.failclosed")
+        return JSONResponse(status_code=503, content={
+            "detail": "2단계 인증 서비스(Duo)에 연결할 수 없어 로그인할 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 문의하십시오.",
+            "code": "duo_unavailable",
         })
+    if plan["methods"]:
         return JSONResponse(content={
             "requires_2fa": True,
-            "temp_token": temp_token,
+            "temp_token": sign_value({
+                "user_id": user.id,
+                "purpose": "2fa",
+                "remember_me": body.remember_me,
+                "amr": [mfa.AMR_PWD],
+                "methods": plan["methods"],
+                "break_glass": plan["break_glass"],
+            }),
+            "methods": plan["methods"],
+            "default": plan["default"],
         })
-
-    user.last_login_at = datetime.now(timezone.utc)
-    # 로그인 성공 기록 — 로그인 시각 갱신과 동일한 커밋
-    _stage_self_audit(db, request, user, "auth.login", {"amr": ["pwd"]})
-    await db.commit()
-    await security_policy.note_login_device(pol, user, request.headers.get("user-agent", ""), client)
-
-    if body.remember_me:
-        max_age = await get_session_max_age_remember(db)
-    else:
-        max_age = await get_session_max_age_default(db)
-    return await _session_response(request, user, max_age=max_age)
+    if plan["failopen"]:
+        await _record("auth.duo.failopen")
+    return await finalize_login(
+        request, db, user, remember_me=body.remember_me, amr=[mfa.AMR_PWD], break_glass=plan["break_glass"],
+        notice="break_glass" if plan["break_glass"] else "duo_failopen" if plan["failopen"] else None,
+    )
 
 
 # ── GET /api/auth/me ─────────────────────────────────────────
@@ -459,6 +521,7 @@ async def login_post(request: Request, body: LoginRequest, db: AsyncSession = De
 
 @router.get("/me", response_model=UserResponse)
 async def me(
+    request: Request = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -466,8 +529,9 @@ async def me(
     from app.auth import security_policy
     resp = UserResponse.from_user(user)
     # 관리자 정책상 2단계 인증이 필수이나 미등록 상태이면 프런트엔드가 설정 › 보안으로 이동시킨다
-    resp.totp_setup_required = security_policy.totp_setup_required(
-        await security_policy.get_policy_cached(db), user
+    resp.totp_setup_required = security_policy.mfa_setup_required(
+        await security_policy.get_policy_cached(db), user,
+        getattr(request.state, "session_amr", None) if request is not None else None,
     )
     # 주사용(default) 메일계정 주소 — 외부 IMAP/Exchange 연동 시 compose From·프로필 표시용
     try:
@@ -885,6 +949,10 @@ async def change_password(
     db: AsyncSession = Depends(get_db),
 ):  # noqa: E501
     """Change password (requires current password verification)."""
+    from app.auth import sessions as _sess
+    from app.auth.stepup import current_sid, require_recent_mfa_for
+
+    await require_recent_mfa_for(request, db, user)
     if not user.password_hash or not verify_password(body.current_password, user.password_hash):
         raise HTTPException(
             status_code=400, detail="현재 비밀번호가 올바르지 않습니다"
@@ -908,8 +976,13 @@ async def change_password(
         revoked = await revoke_user_app_credentials(db, user.id)
     _stage_self_audit(db, request, user, "auth.password.change", revoked)
     await db.commit()
+    # 현재 세션의 인증 방식은 아래에서 재발급하는 세션으로 이전한다 — 비밀번호 변경이 2단계 인증 기록을 삭제하지 않는다
     try:
-        from app.auth import sessions as _sess
+        sid = current_sid(request)
+        prev = await _sess.get_session(sid) if sid else None
+    except Exception:  # noqa: BLE001 — Redis 장애 시 비밀번호 세션으로 재발급한다
+        prev = None
+    try:
         await _sess.revoke_user_sessions(user.id)
     except Exception as e:
         logger.warning("Failed to revoke sessions after password change for %s: %s", user.username, e)
@@ -927,7 +1000,8 @@ async def change_password(
     return await _session_response(
         request, user, {"message": "비밀번호가 변경되었습니다. 다른 기기의 세션은 모두 로그아웃되었습니다",
                         "app_passwords_revoked": revoked["app_passwords"],
-                        "mcp_tokens_revoked": revoked["mcp_tokens"]}
+                        "mcp_tokens_revoked": revoked["mcp_tokens"]},
+        amr=_sess.session_amr(prev), mfa_at=(prev or {}).get("mfa_at"),
     )
 
 
@@ -1196,11 +1270,16 @@ async def list_workspace_users(
 
 @router.post("/2fa/setup")
 async def setup_2fa(
+    request: Request,
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """Generate a new TOTP secret and return the otpauth URI for QR code display."""
     if user.totp_secret:
         raise HTTPException(status_code=400, detail="2단계 인증이 이미 활성화되어 있습니다")
+    # 등록에도 재인증을 적용한다. 적용하지 않으면 세션을 탈취한 사람이 자신의 OTP 앱을 등록하여 이후의 재인증을 통과한다
+    from app.auth.stepup import require_recent_mfa_for
+    await require_recent_mfa_for(request, db, user)
 
     secret = pyotp.random_base32()
     totp = pyotp.TOTP(secret)
@@ -1234,6 +1313,10 @@ async def enable_2fa(
     """Verify a TOTP code against the pending secret and enable 2FA."""
     if user.totp_secret:
         raise HTTPException(status_code=400, detail="2단계 인증이 이미 활성화되어 있습니다")
+    from app.auth import sessions as _sess
+    from app.auth.stepup import current_sid, require_recent_mfa_for
+    if request is not None:
+        await require_recent_mfa_for(request, db, user)
 
     # Validate the code against the secret provided during setup
     totp = pyotp.TOTP(body.secret)
@@ -1247,6 +1330,12 @@ async def enable_2fa(
     codes = two_factor.issue_new_codes(user)
     _stage_self_audit(db, request, user, "auth.2fa.enable", {"method": "totp"})
     await db.commit()
+    if request is not None and (sid := current_sid(request)):
+        # 방금 OTP 앱 코드를 확인했으므로 이 세션의 재인증으로 인정한다(등록 직후의 작업에서 코드를 다시 요구하지 않는다)
+        try:
+            await _sess.update_session(sid, amr_add=["otp", "mfa"])
+        except Exception:  # noqa: BLE001 — 기록하지 못하면 다음 보호 대상 작업에서 코드를 요구한다
+            pass
     return {"message": "2단계 인증이 활성화되었습니다", "recovery_codes": codes}
 
 
@@ -1258,12 +1347,14 @@ async def disable_2fa(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """2단계 인증 비활성화 — 인증 앱 코드 또는 복구 코드로 본인 확인(휴대폰 분실 시에도 비활성화 가능하도록)."""
+    """2단계 인증 비활성화 — OTP 앱 코드 또는 복구 코드로 본인 확인(휴대폰 분실 시에도 비활성화 가능하도록)."""
     if not user.totp_secret:
         raise HTTPException(status_code=400, detail="2단계 인증이 활성화되어 있지 않습니다")
 
     from app.auth import security_policy, two_factor
+    from app.auth.stepup import require_recent_mfa_for
     await two_factor.raise_if_2fa_locked(user.id)
+    await require_recent_mfa_for(request, db, user)
     # 정책 검사를 선행 — 비활성화가 불가한 계정이면 복구 코드를 소모하지 않는다
     if security_policy.totp_required_for(await security_policy.get_policy_cached(db), user):
         raise HTTPException(status_code=400, detail="관리자 정책상 2단계 인증을 비활성화할 수 없습니다")
@@ -1284,6 +1375,17 @@ async def disable_2fa(
     return {"message": "2단계 인증이 비활성화되었습니다"}
 
 
+async def load_temp_token(db: AsyncSession, token: str) -> tuple[dict, User]:
+    """로그인 1차 인증이 발급한 임시 토큰 → (내용, 사용자). 만료·위조·정지된 사용자는 401."""
+    data = unsign_value(token, max_age=TEMP_TOKEN_MAX_AGE)
+    if not data or data.get("purpose") != "2fa" or "user_id" not in data:
+        raise HTTPException(status_code=401, detail="유효하지 않거나 만료된 임시 토큰입니다")
+    user = await db.get(User, data["user_id"])
+    if not user or not user.is_active:
+        raise HTTPException(status_code=401, detail="유효하지 않은 사용자입니다")
+    return data, user
+
+
 @router.post("/2fa/verify")
 @limiter.limit("3/minute")
 async def verify_2fa(
@@ -1292,16 +1394,13 @@ async def verify_2fa(
     db: AsyncSession = Depends(get_db),
 ):
     """Verify TOTP code during login flow using the temp_token."""
-    data = unsign_value(body.temp_token, max_age=TEMP_TOKEN_MAX_AGE)
-    if not data or data.get("purpose") != "2fa" or "user_id" not in data:
-        raise HTTPException(status_code=401, detail="유효하지 않거나 만료된 임시 토큰입니다")
-
-    user = await db.get(User, data["user_id"])
-    if not user or not user.is_active:
-        raise HTTPException(status_code=401, detail="유효하지 않은 사용자입니다")
-
-    if not user.totp_secret:
-        raise HTTPException(status_code=400, detail="2단계 인증이 설정되어 있지 않습니다")
+    data, user = await load_temp_token(db, body.temp_token)
+    # 허용 수단은 임시 토큰에 기록되어 있다. Duo 필수 정책의 대상은 복구 코드만 사용할 수 있다.
+    # methods 가 없는 토큰은 업데이트 직전에 이전 버전이 발급한 것이므로 이전과 같이 처리한다
+    methods = data.get("methods", ["totp", "recovery"])
+    allow_totp = "totp" in methods and bool(user.totp_secret)
+    if not allow_totp and "recovery" not in methods:
+        raise HTTPException(status_code=400, detail="이 로그인에는 코드를 사용할 수 없습니다")
 
     # 코드 대입 방지 — 계정 기준으로 연속 실패를 집계한다(IP 한도만으로는 IP 를 변경하며 대입할 수 있다)
     from app.auth import security_policy
@@ -1314,32 +1413,22 @@ async def verify_2fa(
             headers={"Retry-After": str(wait)},
         )
 
-    totp = pyotp.TOTP(user.totp_secret)
-    second = "otp"
-    if not totp.verify((body.code or "").replace(" ", ""), valid_window=1):
-        # 인증 앱 분실 시 — 복구 코드(xxxx-xxxx)를 1회 사용할 수 있다
+    second = "totp"
+    if not (allow_totp and pyotp.TOTP(user.totp_secret).verify((body.code or "").replace(" ", ""), valid_window=1)):
+        # OTP 앱·Duo 를 사용할 수 없는 경우 — 복구 코드(xxxx-xxxx)를 1회 사용할 수 있다
         from app.auth import two_factor
         if not two_factor.consume(user, body.code):
             await security_policy.record_2fa_failure(user.id)
-            raise HTTPException(status_code=401, detail="인증 코드가 올바르지 않습니다")
+            raise await security_policy.two_factor_failed(user.id, "인증 코드가 올바르지 않습니다")
         second = "recovery"
     await security_policy.clear_2fa_failures(user.id)
 
-    user.last_login_at = datetime.now(timezone.utc)
-    _stage_self_audit(db, request, user, "auth.login", {"amr": ["pwd", second]})
-    await db.commit()
-    from app.auth import sessions as _sess_mod
-    await security_policy.note_login_device(
-        await security_policy.get_policy_cached(db), user,
-        request.headers.get("user-agent", ""), _sess_mod.client_ip(request),
+    from app.auth import mfa
+    broke_glass = bool(data.get("break_glass"))
+    return await finalize_login(
+        request, db, user, remember_me=bool(data.get("remember_me")), amr=mfa.login_amr(data.get("amr"), "totp"),
+        details={"method": second}, break_glass=broke_glass, notice="break_glass" if broke_glass else None,
     )
-
-    remember_me = data.get("remember_me", False)
-    if remember_me:
-        max_age = await get_session_max_age_remember(db)
-    else:
-        max_age = await get_session_max_age_default(db)
-    return await _session_response(request, user, max_age=max_age)
 
 
 # ── Email helpers ────────────────────────────────────────────

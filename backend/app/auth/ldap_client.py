@@ -54,7 +54,26 @@ async def get_config(db, *, reveal: bool = False) -> dict:
         "auto_provision": (await _get(db, "auth.ldap.auto_provision", "true")) == "true",
         # 디렉터리에서 삭제·비활성화된 LDAP 계정을 주기적으로 정지할지 여부(app/auth/ldap_sync.py). 기본 비활성.
         "deprovision": (await _get(db, "auth.ldap.deprovision", "false")) == "true",
+        "timeout": clamp_timeout(await _get(db, "auth.ldap.timeout", str(DEFAULT_TIMEOUT))),
     }
+
+
+# 응답 대기 시간(초). 푸시 승인을 기다리는 인증 프록시(Duo Authentication Proxy 등)를 거치면 bind 응답이 지연된다
+DEFAULT_TIMEOUT = 10
+MAX_TIMEOUT = 120
+
+
+def clamp_timeout(v) -> int:
+    try:
+        return min(MAX_TIMEOUT, max(1, int(v)))
+    except (TypeError, ValueError):
+        return DEFAULT_TIMEOUT
+
+
+def _timeout_value(v) -> str:
+    if not 1 <= int(v) <= MAX_TIMEOUT:
+        raise ValueError(f"응답 대기 시간은 1~{MAX_TIMEOUT}초입니다")
+    return str(int(v))
 
 
 async def set_config(db, body: dict) -> None:
@@ -66,6 +85,7 @@ async def set_config(db, body: dict) -> None:
         "attr_email": str, "attr_name": str,
         "auto_provision": lambda v: "true" if v else "false",
         "deprovision": lambda v: "true" if v else "false",
+        "timeout": _timeout_value,
     }
     for k, conv in m.items():
         if body.get(k) is not None:
@@ -159,12 +179,14 @@ def _authenticate_sync(cfg: dict, username: str, password: str, strict: bool = F
     if not password:  # 익명 bind 방지
         return None
     try:
-        server = Server(cfg["host"], port=cfg["port"], use_ssl=cfg["use_ssl"], get_info=ALL, connect_timeout=10)
+        # 연결 수립은 최대 10초, 응답(bind 결과)은 설정한 시간까지 기다린다
+        wait = clamp_timeout(cfg.get("timeout"))
+        server = Server(cfg["host"], port=cfg["port"], use_ssl=cfg["use_ssl"], get_info=ALL, connect_timeout=min(10, wait))
         # 서비스 계정으로 bind(없으면 익명 검색 시도)
         if cfg["bind_dn"]:
-            conn = Connection(server, user=cfg["bind_dn"], password=cfg["bind_password"], auto_bind=True, receive_timeout=10)
+            conn = Connection(server, user=cfg["bind_dn"], password=cfg["bind_password"], auto_bind=True, receive_timeout=wait)
         else:
-            conn = Connection(server, auto_bind=True, receive_timeout=10)
+            conn = Connection(server, auto_bind=True, receive_timeout=wait)
         flt = cfg["user_filter"].replace("{username}", escape_filter_chars(username))
         conn.search(cfg["base_dn"], flt, search_scope=SUBTREE,
                     attributes=[cfg["attr_email"], cfg["attr_name"]])
@@ -185,7 +207,7 @@ def _authenticate_sync(cfg: dict, username: str, password: str, strict: bool = F
         name = _attr(cfg["attr_name"])
         conn.unbind()
         # 사용자 DN으로 재bind = 비밀번호 검증
-        user_conn = Connection(server, user=dn, password=password, receive_timeout=10)
+        user_conn = Connection(server, user=dn, password=password, receive_timeout=wait)
         if not user_conn.bind():
             return None
         user_conn.unbind()

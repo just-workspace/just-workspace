@@ -5,17 +5,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin import audit
 from app.auth import ldap_client
+from app.auth.admin_guard import require_admin
 from app.auth.sessions import client_ip
-from app.auth.deps import get_current_user
+from app.auth.stepup import require_recent_mfa_for
 from app.db.models import User
 from app.db.session import get_db
 
 router = APIRouter(prefix="/api/admin/auth/ldap", tags=["ldap"])
-
-
-def _admin(user: User) -> None:
-    if not getattr(user, "is_admin", False):
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
 
 
 class LdapConfig(BaseModel):
@@ -31,6 +27,7 @@ class LdapConfig(BaseModel):
     attr_name: str | None = None
     auto_provision: bool | None = None
     deprovision: bool | None = None   # 디렉터리에서 삭제·비활성화된 계정의 주기 정지(기본 비활성)
+    timeout: int | None = None        # 응답 대기 시간(초, 1~120, 기본 10)
 
 
 class LdapTest(BaseModel):
@@ -39,8 +36,7 @@ class LdapTest(BaseModel):
 
 
 @router.get("")
-async def get_ldap(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _admin(user)
+async def get_ldap(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     return await ldap_client.get_config(db)
 
 
@@ -48,12 +44,17 @@ async def get_ldap(user: User = Depends(get_current_user), db: AsyncSession = De
 async def put_ldap(
     body: LdapConfig,
     request: Request = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    _admin(user)
+    if request is not None:
+        await require_recent_mfa_for(request, db, user)
     changed = body.model_dump(exclude_none=True)
-    await ldap_client.set_config(db, changed)
+    try:
+        await ldap_client.set_config(db, changed)
+    except ValueError as e:
+        await db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
     # 로그인 경로를 변경하는 설정(서버 주소·검색 필터·자동 가입) — 값은 기록하지 않고 변경된 항목만 기록
     await audit.log_action(
         db, user.id, "settings.ldap.update", "settings", "ldap",
@@ -64,8 +65,7 @@ async def put_ldap(
 
 
 @router.post("/test")
-async def test_ldap(body: LdapTest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _admin(user)
+async def test_ldap(body: LdapTest, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     attrs = await ldap_client.authenticate(db, body.username, body.password)
     if not attrs:
         return {"ok": False, "message": "인증 실패 — 설정/자격증명 확인"}
@@ -81,11 +81,10 @@ class LdapSync(BaseModel):
 async def sync_ldap(
     body: LdapSync,
     request: Request = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """디렉터리에서 삭제·비활성화된 LDAP 계정 대조(관리자). 자동 대조(auth.ldap.deprovision)와 동일한 규칙."""
-    _admin(user)
     from app.auth import ldap_sync
 
     ip = (client_ip(request) or None) if request is not None else None

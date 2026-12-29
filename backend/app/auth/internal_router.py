@@ -108,9 +108,9 @@ async def verify_credentials(
     ).scalar_one_or_none()
     # 사용자 없음/비활성/로컬 비밀번호 없음을 구분하여 응답하지 않는다(계정 존재 여부 유출 방지).
     # 외부 디렉터리(LDAP) 계정은 잔존하는 구 로컬 해시로 인증하지 않는다(로그인과 동일한 규칙).
-    # 2단계 인증 필수 대상이면서 인증 앱이 없는 계정도 계정 비밀번호로 인증하지 않는다(protocol_guard).
+    # 2단계 인증 필수 대상이면서 OTP 앱이 없는 계정과 Duo 필수 계정도 계정 비밀번호로 인증하지 않는다(protocol_guard).
     if (not user or not user.is_active or not user.password_hash or not await _local_password_allowed(db, user)
-            or not protocol_guard.account_password_permitted(pol, user)):
+            or not await protocol_guard.account_password_permitted(db, pol, user)):
         return await _failed("invalid_credentials")
 
     secret = body.password
@@ -247,7 +247,7 @@ async def mail_auth(
         return await _failed(denied) if ok else undecided
     if not ok:
         return await _failed(undecided)
-    if not protocol_guard.account_password_permitted(pol, user):
+    if not await protocol_guard.account_password_permitted(db, pol, user):
         return await _failed(denied)
     if new_hash:
         user.password_hash = new_hash
@@ -283,20 +283,20 @@ async def check_session_internal(
     """ws-sso(SAML IdP)가 ws_session 쿠키의 유효성을 backend 와 같은 규칙으로 판정받는다.
 
     서명·token_version·sid 레지스트리(Redis 장애 시 fail-open)·유휴 로그아웃(deps.verify_session_data)에 더해
-    2단계 인증 등록 강제 대상 여부(security_policy.totp_setup_required)를 반환한다. 규칙을 ws-sso 에 복제하면 한쪽에서
+    2단계 인증 등록 강제 대상 여부(security_policy.mfa_setup_required)를 반환한다. 규칙을 ws-sso 에 복제하면 한쪽에서
     종료한 세션이 다른 쪽에서 유효한 상태로 남는다. SAML 요청마다 호출되므로 속도 제한을 적용하지 않는다(내부 키 필수).
 
     응답: {"valid": true, "user_id", "sid", "mfa_setup_required"}. 무효이면 {"valid": false}.
     """
     _require_internal_key(x_internal_key)
-    from app.auth.deps import SessionInvalid, unsign_value, verify_session_data
+    from app.auth.deps import SessionInvalid, session_amr, unsign_value, verify_session_data
 
     data = unsign_value(body.cookie or "")
     if not data:
         return {"valid": False}
     try:
-        user, sid, _rec, pol = await verify_session_data(db, data)
+        user, sid, rec, pol = await verify_session_data(db, data)
     except SessionInvalid:
         return {"valid": False}
     return {"valid": True, "user_id": user.id, "sid": sid,
-            "mfa_setup_required": bool(security_policy.totp_setup_required(pol, user))}
+            "mfa_setup_required": bool(security_policy.mfa_setup_required(pol, user, session_amr(rec, data)))}

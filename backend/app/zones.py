@@ -122,6 +122,8 @@ ROUTERS: list[tuple[str, str]] = [
     ("core", "app.auth.me_sessions:router"),         # 본인 로그인 기기(세션) 목록·연결 해제
     ("core", "app.auth.me_security:router"),         # 본인 연결 앱(OAuth)·앱 비밀번호
     ("core", "app.auth.two_factor:router"),          # 2단계 인증 상태·복구 코드
+    ("core", "app.auth.duo_router:router"),          # 2단계 수단 선택·Duo(기본 꺼짐)·관리 설정
+    ("core", "app.auth.stepup:router"),              # 재인증
     ("core", "app.auth.recovery_email:router"),      # 복구 이메일 변경
     ("core", "app.auth.internal_router:router"),     # 내부 서비스 전용(도커 네트워크 한정, 키 필수)
     ("core", "app.middleware.csp_report:router"),    # CSP Report-Only 위반 수집
@@ -205,6 +207,7 @@ LOOPS: list[tuple[str, str]] = [
     ("core", "app.auth.oauth_provider:run_dcr_cleanup"),     # 미사용 동적 등록(DCR) 클라이언트 정리(한 워커)
     ("core", "app.admin.audit_chain:run_sealer"),            # 감사 기록 해시 체인 봉인(한 워커)
     ("core", "app.auth.ldap_sync:run_loop"),                 # LDAP 디프로비저닝 대조(설정이 켜진 경우만, 한 워커)
+    ("core", "app.auth.duo_admin:run_loop"),                 # Duo 관리 API — 인증 로그 수집·계정 정지 반영(설정한 경우만, 한 워커)
     ("calendar", "app.main:_reminder_loop"),                 # 일정 알림
     ("mail", "app.mail.poller:run_poller"),                  # 메일 인박스 폴러(새 메일 이벤트)
     ("core", "app.main:_backup_loop"),                       # 예약 백업

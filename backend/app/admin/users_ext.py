@@ -459,20 +459,22 @@ async def reset_user_2fa(
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    """사용자의 2단계 인증을 비활성화한다 — 인증 앱과 복구 코드를 모두 분실한 사용자를 구제하는 유일한 수단.
+    """사용자의 2단계 인증을 초기화한다 — OTP 앱과 복구 코드를 모두 분실한 사용자를 구제하는 수단.
 
     본인은 코드가 있어야만 비활성화할 수 있다(/api/auth/2fa/disable). 둘 다 없으면 DB 를 수동으로 수정하는 방법밖에
     없었다. 비활성화와 함께 해당 사용자의 열린 세션도 종료한다(그 사이 제3자가 접속해 있었을 가능성). 정책상 2단계가
-    필수인 사용자는 다음 로그인 시 등록 화면으로 이동한다.
+    필수인 사용자는 다음 로그인 시 등록 화면으로 이동한다. 2단계 연속 실패의 잠금과 기본 수단의 선택도 초기화한다.
+    Duo 필수 정책의 대상은 초기화 후에도 Duo 를 거친다(기기 분실은 Duo 관리 콘솔에서 처리한다).
     """
     user = await db.get(User, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="사용자를 찾을 수 없습니다")
-    if not user.totp_secret:
-        raise HTTPException(status_code=400, detail="2단계 인증을 사용하지 않는 사용자입니다")
     from app.auth import security_policy, two_factor
 
+    if not (user.totp_secret or user.mfa_method or await security_policy.check_2fa_lock(user.id)):
+        raise HTTPException(status_code=400, detail="2단계 인증을 사용하지 않는 사용자입니다")
     user.totp_secret = None
+    user.mfa_method = None
     two_factor.clear_codes(user)
     if user.id != admin.id:
         user.token_version = (user.token_version or 0) + 1

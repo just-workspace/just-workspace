@@ -57,6 +57,10 @@ def _reset_process_caches():
     if gate is not None:
         gate.invalidate()
         gate._last_recheck = 0.0
+    for name, attrs in (("security_policy", ("_cache",)), ("stepup", ("_cache",)), ("duo", ("_health_cache", "_health_locks"))):
+        mod = sys.modules.get(f"app.auth.{name}")
+        for attr in attrs if mod is not None else ():
+            getattr(mod, attr).clear()
     yield
 
 

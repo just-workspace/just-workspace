@@ -16,7 +16,6 @@ from pydantic import BaseModel
 from sqlalchemy import func, select, and_, case, distinct, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user
 from app.auth.sessions import client_ip as _sess_client_ip
 from app.db.models import AccessLog, AuditLog, User
 from app.db.session import get_db
@@ -73,10 +72,8 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 # ── Dependency: admin-only ───────────────────────────────────
 
 
-async def require_admin(user: User = Depends(get_current_user)) -> User:
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자 권한이 필요합니다")
-    return user
+# 판정은 app/auth/admin_guard.py 에서 수행한다(관리자 여부와 재인증). 기존 import 경로를 유지한다.
+from app.auth.admin_guard import require_admin  # noqa: E402,F401
 
 
 # ── 세션 강제 로그아웃 ────────────────────────────────────────
@@ -238,7 +235,7 @@ def _user_row(u: User, groups: list[dict] | None = None) -> dict:
         "avatar_url": u.avatar_url,
         "auth_source": u.auth_source or "local",
         # 관리 사용자 메뉴 "2단계 인증 초기화" 를 2단계 인증 활성화 사용자에게만 표시
-        "has_2fa": bool(u.totp_secret),
+        "has_2fa": bool(u.totp_secret or u.mfa_method),
         "groups": groups or [],
     }
 

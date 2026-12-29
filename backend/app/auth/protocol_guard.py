@@ -33,8 +33,9 @@
    그 주소로 표시될 수 있으므로 예외에 포함하지 않는다.
 
 6. 계정 비밀번호 허용 판정(account_password_permitted)
-   2단계 인증 필수 정책 대상이면서 인증 앱이 없는 계정은 계정 비밀번호를 받지 않는다. 웹은 등록 화면으로
-   이동시키나 메일·LDAP 은 그럴 수 없으므로 앱 비밀번호만 허용한다.
+   2단계 인증 필수 정책 대상이면서 OTP 앱이 없는 계정은 계정 비밀번호를 받지 않는다. 웹은 등록 화면으로
+   이동시키나 메일·LDAP 은 그럴 수 없으므로 앱 비밀번호만 허용한다. Duo 적용 대상도 같다 — 메일·LDAP 은 Duo 를 거칠 수
+   없으므로, 웹 로그인이 Duo 를 요구하는 계정(app/auth/mfa.py)의 계정 비밀번호를 거부한다.
 """
 
 from __future__ import annotations
@@ -169,8 +170,20 @@ async def record_ip_failure(pol: dict, ip: str, kind: str = "mail") -> None:
 # ── 계정 비밀번호 허용 판정 ───────────────────────────────
 
 
-def account_password_permitted(pol: dict, user) -> bool:
-    """계정(워크스페이스) 비밀번호로 프로토콜 로그인을 허용하는지 여부. 앱 비밀번호는 이 판정과 무관하다."""
-    from app.auth import security_policy
+async def account_password_permitted(db, pol: dict, user) -> bool:
+    """계정(워크스페이스) 비밀번호로 프로토콜 로그인을 허용하는지 여부. 앱 비밀번호는 이 판정과 무관하다.
 
-    return not security_policy.totp_setup_required(pol, user)
+    Duo 필수(mode=required): 거부한다. Duo 에 연결할 수 없고 OTP 앱이 있으면 웹과 같이 비밀번호와 OTP 를 허용한다. 장애 시 정책이
+    '통과'이더라도 OTP 앱이 없는 계정은 거부한다.
+    Duo 선택(mode=optional): OTP 앱이 있으면 OTP 로 허용한다. 없으면 본인이 Duo 를 선택한 경우에만 거부한다.
+    """
+    from app.auth import duo, security_policy
+
+    if security_policy.totp_setup_required(pol, user):
+        return False
+    cfg = await duo.get_config(db, reveal=True)
+    if not await duo.applies(db, user, cfg):
+        return True
+    if cfg["mode"] == "required":
+        return bool(user.totp_secret) and not await duo.healthy(cfg)
+    return bool(user.totp_secret) or user.mfa_method != "duo"

@@ -102,14 +102,21 @@ async def resolve_hostname(ip: str) -> str:
         return ""
 
 
-async def create_session(user_id: str, ip: str, hostname: str, ua: str, ttl: int) -> str:
-    """세션 레코드 생성 후 sid 반환. Redis 장애 시 sid만 반환(레지스트리 없이 동작)."""
+async def create_session(user_id: str, ip: str, hostname: str, ua: str, ttl: int,
+                         amr: list[str] | None = None, mfa_at: int | None = None) -> str:
+    """세션 레코드 생성 후 sid 반환. Redis 장애 시 sid만 반환(레지스트리 없이 동작).
+
+    amr 은 인증 방식(RFC 8176), mfa_at 은 마지막 2단계 인증 시각(epoch 초)이다. 이 필드가 없는 이전 레코드는
+    ["pwd"] 와 "2단계 없음"으로 해석한다.
+    """
     sid = secrets.token_urlsafe(18)
     now = int(time.time())
     rec = {
         "user_id": user_id, "ip": ip, "hostname": hostname,
-        "ua": ua[:300], "created": now, "last_seen": now, "ttl": ttl,
+        "ua": ua[:300], "created": now, "last_seen": now, "ttl": ttl, "amr": list(amr or ["pwd"]),
     }
+    if mfa_at:
+        rec["mfa_at"] = int(mfa_at)
     try:
         r = await get_redis()
         await r.setex(_SESS + sid, ttl, json.dumps(rec))
@@ -152,6 +159,35 @@ async def touch_session(sid: str, rec: dict, ip: str) -> None:
             await _extend_uset(r, uid, ttl)
     except Exception as e:
         logger.debug("[sessions] touch failed: %s", e)
+
+
+async def update_session(sid: str, *, amr_add: list[str] | None = None, now: int | None = None) -> dict | None:
+    """재인증 결과를 세션 레코드에 기록하고 갱신한 레코드를 반환한다.
+
+    amr_add 가 있으면 2단계 인증(amr 추가, mfa_at 갱신), 없으면 비밀번호 재확인(reauth_at 갱신)이다.
+    폐기·만료된 세션은 None 을 반환하고 레코드를 다시 만들지 않는다(SET XX). Redis 장애는 예외로 전파한다 — 재인증을
+    성공으로 판정할 근거가 없다.
+    """
+    rec = await get_session(sid)
+    if not rec:
+        return None
+    now = int(now or time.time())
+    if amr_add:
+        amr = session_amr(rec)
+        rec["amr"] = amr + [a for a in dict.fromkeys(amr_add) if a not in amr]
+        rec["mfa_at"] = now
+    else:
+        rec["reauth_at"] = now
+    r = await get_redis()
+    if not await r.set(_SESS + sid, json.dumps(rec), xx=True, keepttl=True):
+        return None
+    return rec
+
+
+def session_amr(rec) -> list[str]:
+    """세션 레코드의 amr. 필드가 없는 이전 레코드와 장애 표식은 ["pwd"]."""
+    v = rec.get("amr") if isinstance(rec, dict) else None
+    return [str(x) for x in v] if isinstance(v, list) and v else ["pwd"]
 
 
 async def revoke_session(sid: str) -> bool:

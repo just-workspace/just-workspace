@@ -152,7 +152,7 @@ async def _get_system_setting(db: AsyncSession, key: str) -> str | None:
 async def local_mfa_setup_required(db: AsyncSession | None, identity: Identity) -> bool:
     """backend 의 판정을 받지 못한 경우의 2단계 등록 강제 판정 — backend security_policy.totp_setup_required 와 같은 규칙.
 
-    auth.require_2fa(off|admins|all) 대상이면서 인증 앱(users.totp_secret)이 없으면 참. 읽지 못하면 거짓(정책 기본값 off).
+    auth.require_2fa(off|admins|all) 대상이면서 OTP 앱(users.totp_secret)이 없으면 참. 읽지 못하면 거짓(정책 기본값 off).
     """
     if db is None:
         return False

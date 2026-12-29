@@ -26,6 +26,7 @@ from app.db.models import OAuthConsent, OAuthDynamicClient, User
 from app.db.session import get_db
 from app.auth import backchannel
 from app.auth import jwks as jwks_mod
+from app.auth import mfa as mfa_mod
 from app.auth import sessions as sess_mod
 from app.auth.deps import SESSION_COOKIE, signer, unsign_value
 from app.auth.oauth_store import (
@@ -66,6 +67,8 @@ MCP_SCOPES = {"mcp:read", "mcp:write"}
 CLAIMS_SUPPORTED = [
     "iss", "sub", "aud", "exp", "iat", "nonce", "sid",
     "preferred_username", "name", "email", "groups",
+    # 인증 시각과 인증 방식(RFC 8176 amr, app/auth/mfa.py)
+    "auth_time", "amr", "acr",
 ]
 
 # 하위 호환용 관리자 표식. 기존부터 groups 는 ["admin"] 또는 [] 였으며, 기존 RP 가 이 값으로
@@ -113,6 +116,8 @@ def _authorization_server_metadata() -> dict:
         "code_challenge_methods_supported": ["S256"],
         # OIDC Core §3.1.2.1 — 실제로 처리하는 값만 광고한다.
         "prompt_values_supported": ["none", "consent", "login"],
+        # OIDC Discovery §3 — acr_values 로 2단계 인증 세션을 요구할 수 있다(미충족 시 재인증)
+        "acr_values_supported": mfa_mod.ACR_VALUES_SUPPORTED,
         # RFC 9207 — authorization response 에 iss 를 포함한다.
         "authorization_response_iss_parameter_supported": True,
         # OpenID Connect Back-Channel Logout 1.0 §2.1 — 워크스페이스 세션 종료 시
@@ -348,7 +353,7 @@ async def _sign(db: AsyncSession, payload: dict, typ: str | None = None) -> str:
 async def _create_access_token(
     db: AsyncSession, user_id: str, scope: str | None = None,
     aud: str | None = None, client_id: str | None = None,
-    tv: int | None = None,
+    tv: int | None = None, auth_info: dict | None = None,
 ) -> str:
     now = int(time.time())
     payload = {
@@ -374,6 +379,9 @@ async def _create_access_token(
     # 기발급된 토큰(데스크톱 앱·MCP 커넥터)이 일괄 무효화되는 것을 방지하기 위함이다.
     if tv is not None:
         payload["tv"] = tv
+    # RFC 9068 §2.2.1 — 인증 정보(auth_time·amr·acr). 인가 코드로 발급할 때만 포함한다. 리프레시로 받은 토큰의 발급 시점에는
+    # 사용자의 인증이 없었다
+    payload.update({k: v for k, v in (auth_info or {}).items() if v})
     return await _sign(db, payload, typ=ACCESS_TOKEN_TYP)
 
 
@@ -790,6 +798,7 @@ async def authorize(
     resource: str | None = None,
     prompt: str | None = None,
     max_age: str | None = None,
+    acr_values: str | None = None,
     ws_session: str | None = Cookie(None),
     db: AsyncSession = Depends(get_db),
 ):
@@ -905,8 +914,10 @@ async def authorize(
     # 2단계 인증 필수 정책 대상이면서 미등록 상태 — 일반 API 가 403 으로 차단하는 것과 같이 연동 앱에도 인가하지
     # 않는다. 화면 요청이면 등록 화면(설정 › 보안)으로 이동시키고, 등록 후 같은 인가 요청으로 복귀하도록 next 를 싣는다.
     from app.auth import security_policy
+    from app.auth.deps import session_amr
 
-    if security_policy.totp_setup_required(_pol, user):
+    sess_amr = session_amr(_rec, data)
+    if security_policy.mfa_setup_required(_pol, user, sess_amr):
         if silent:
             return _prompt_error("interaction_required")
         return RedirectResponse(url=f"/settings/security?enroll=1&next={quote(current_url, safe='')}", status_code=302)
@@ -944,6 +955,20 @@ async def authorize(
         qs.append(("_la", str(need)))
         back = f"/oauth/authorize?{urlencode(qs)}"
         return RedirectResponse(url=f"/login?force=1&redirect={quote(back)}", status_code=302)
+
+    # ── acr_values(OIDC Core §3.1.2.1) — 연동 앱이 2단계 인증 세션을 요구하는 경우 ──
+    acr_ok, sess_acr = mfa_mod.acr_satisfied((acr_values or "").split(), sess_amr)
+    if not acr_ok:
+        if silent:
+            return _prompt_error("interaction_required")
+        from app.auth import stepup
+
+        if not set((await stepup.user_methods(db, user))["methods"]) - {"password"}:
+            # 사용할 수 있는 2단계 수단이 없어 재인증으로 충족할 수 없다(OpenID Connect Core Error Code
+            # unmet_authentication_requirements)
+            return _redirect_error("unmet_authentication_requirements",
+                                   "multi-factor authentication is not available for this account")
+        return RedirectResponse(url=f"/login?stepup=1&redirect={quote(current_url)}", status_code=302)
 
     # ── 동의 게이트 ──
     # 이 지점 도달은 "로그인된 사용자" 임을 의미할 뿐, "이 클라이언트에게 권한을
@@ -990,6 +1015,8 @@ async def authorize(
             # 백채널 로그아웃: 이 코드를 발급한 워크스페이스 세션 식별용.
             session_id=sid,
             auth_time=auth_time,
+            amr=sess_amr,
+            acr=sess_acr,
         ),
     )
 
@@ -1328,6 +1355,7 @@ async def _grant_authorization_code(
     access_token = await _create_access_token(
         db, auth_code.user_id, scope=scope, aud=aud, client_id=client_id,
         tv=(user.token_version or 0) if user else None,
+        auth_info={"auth_time": auth_code.auth_time, "amr": auth_code.amr, "acr": auth_code.acr},
     )
 
     # Build id_token (OpenID Connect)
@@ -1351,6 +1379,9 @@ async def _grant_authorization_code(
     # Back-Channel Logout §2.1 — 세션 식별자. logout_token 의 sid 와 동일한 값이다.
     if auth_code.session_id:
         id_claims["sid"] = backchannel.oidc_sid(auth_code.session_id)
+    # OIDC Core §2 — amr(RFC 8176)·acr. 업데이트 직전에 저장된 코드에는 값이 없으므로 생략한다
+    if auth_code.amr:
+        id_claims.update(amr=auth_code.amr, acr=auth_code.acr)
     id_token = await _sign(db, id_claims)
     await backchannel.track(auth_code.user_id, client_id, auth_code.session_id)
     _used = {"jti": jwt.decode(access_token, options={"verify_signature": False}).get("jti"),

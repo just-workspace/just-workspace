@@ -9,6 +9,7 @@ Usage:
     python -m app.cli check-secrets                     # 기동 검사와 동일한 판정(문제 발견 시 종료 코드 1)
     python -m app.cli seed-admin --username admin       # 관리자 계정 생성(비밀번호는 프롬프트로 입력)
     python -m app.cli reset-admin admin [--disable-2fa] # 관리자 임시 비밀번호 발급(1회만 출력)
+    python -m app.cli auth-rescue                       # Duo·재인증 설정 표시. --duo-off·--stepup-off·--unlock <아이디> 로 해제
     python -m app.cli link-ldap kim --dn "CN=..."       # 기존 계정에 LDAP 항목(DN) 지정(로컬 계정 전환·DN 변경)
     python -m app.cli gitea-links                       # 사용자별 Git(Gitea) 계정 연결 상태(연결되지 않은 같은 이름의 계정 표시)
     python -m app.cli link-gitea kim --login kim-dev    # 기존 계정에 Gitea 계정 지정(--unlink: 해제)
@@ -180,7 +181,8 @@ async def reset_admin(username: str, *, disable_2fa: bool = False) -> str:
 
     - 관리자가 아닌 계정·존재하지 않는 계정은 거부한다(`ResetRefused`).
     - 열린 세션·앱 토큰을 모두 무효화한다(비밀번호 분실이 아니라 탈취된 경우일 수 있다).
-    - disable_2fa: 2단계 인증과 복구 코드를 삭제한다(인증 앱까지 분실한 경우).
+    - disable_2fa: 2단계 인증과 복구 코드를 삭제한다(OTP 앱까지 분실한 경우). Duo 필수 정책은 서버 전체의 설정이므로
+      변경하지 않는다 — Duo 에 연결할 수 없으면 auth-rescue --duo-off 를 사용한다.
     """
     from sqlalchemy import select
 
@@ -199,7 +201,7 @@ async def reset_admin(username: str, *, disable_2fa: bool = False) -> str:
         if not user.is_admin:
             raise ResetRefused(f"'{username}' 은(는) 관리자 계정이 아닙니다 — 일반 계정은 관리 화면에서 재설정하십시오")
         if user.totp_secret and not disable_2fa:
-            _log("[RESET] 이 계정은 2단계 인증이 활성화되어 있습니다 — 인증 앱도 없으면 --disable-2fa 를 추가하여 다시 실행하십시오")
+            _log("[RESET] 이 계정은 2단계 인증이 활성화되어 있습니다 — OTP 앱도 없으면 --disable-2fa 를 추가하여 다시 실행하십시오")
 
         password = generate_temp_password()
         user.password_hash = hash_password(password)
@@ -207,8 +209,9 @@ async def reset_admin(username: str, *, disable_2fa: bool = False) -> str:
         user.password_reset_token = None
         if not user.is_active:
             _log("[RESET] 참고: 이 계정은 비활성 상태입니다 — 비밀번호만 변경했고 활성화하지는 않았습니다")
-        if disable_2fa and user.totp_secret:
+        if disable_2fa and (user.totp_secret or user.mfa_method):
             user.totp_secret = None
+            user.mfa_method = None
             two_factor.clear_codes(user)
             _log("[RESET] 2단계 인증을 해제했습니다 — 로그인한 후 다시 등록하십시오")
         user.token_version = (user.token_version or 0) + 1
@@ -233,6 +236,47 @@ async def reset_admin(username: str, *, disable_2fa: bool = False) -> str:
         _log(f"[RESET] 참고: 이 계정은 외부 디렉터리({source}) 계정입니다 — 디렉터리 연동이 활성화되어 있는 동안은 "
              "로컬 비밀번호로 로그인할 수 없습니다")
     return password
+
+
+async def auth_rescue(*, duo_off: bool = False, stepup_off: bool = False, unlock: str | None = None) -> list[str]:
+    """웹에 로그인할 수 없을 때의 구제 — Duo 해제, 재인증 해제, 2단계 연속 실패의 잠금 해제. 반환값: 표시할 문장.
+
+    인자가 없으면 현재 설정만 표시한다. 다른 워커는 정책을 최대 30초 동안 캐시한다. Duo 의 설정값과 등록 정보는 삭제하지 않는다.
+    """
+    from sqlalchemy import select
+
+    from app.admin import audit
+    from app.auth import duo, security_policy, stepup
+    from app.db.models import User
+    from app.db.session import async_session
+
+    out: list[str] = []
+    async with async_session() as session:
+        if duo_off:
+            await duo.set_config(session, {"enabled": False})
+            audit.stage_action(session, None, "settings.duo.update", "settings", "duo", {"enabled": False, "source": "cli"})
+            out.append("Duo 2단계 인증을 껐습니다. OTP 앱이 없는 사용자는 비밀번호만으로 로그인합니다(2단계 필수 정책 대상은 등록 화면으로 이동)")
+        if stepup_off:
+            await stepup.set_policy(session, enabled=False)
+            audit.stage_action(session, None, "settings.security_policy.update", "settings", "security_policy",
+                               {"stepup_enabled": False, "source": "cli"})
+            out.append("재인증을 껐습니다")
+        if unlock:
+            user = (await session.execute(select(User).where(User.username == unlock))).scalar_one_or_none()
+            if user is None:
+                raise ResetRefused(f"'{unlock}' 계정이 없습니다")
+            await security_policy.clear_failures(user.username)
+            await security_policy.clear_2fa_failures(user.id)
+            audit.stage_action(session, None, "auth.unlock.workspace", "user", user.id,
+                               {"username": user.username, "source": "cli"})
+            out.append(f"'{unlock}' 의 로그인·2단계 인증 잠금을 해제했습니다")
+        await session.commit()
+        cfg, pol = await duo.get_config(session), await stepup.get_policy(session)
+        usable = await duo.usable_break_glass(session, cfg)
+    out.append(f"Duo: {'켜짐' if duo.config_complete(cfg) else '꺼짐'} (방식 {cfg['mode']}, 연결 실패 시 {cfg['failmode']}, "
+               f"사용할 수 있는 비상 계정: {', '.join(usable) or '없음'})")
+    out.append(f"재인증: {'켜짐' if pol['enabled'] else '꺼짐'} ({pol['window_minutes']}분, 관리 API {'포함' if pol['admin'] else '제외'})")
+    return out
 
 
 class LinkRefused(Exception):
@@ -453,6 +497,17 @@ def _cmd_reset_admin(args) -> int:
         return 1
     print(f"[RESET] '{args.username}' 의 임시 비밀번호(지금 한 번만 표시됩니다 — 로그인한 후 바로 변경하십시오):")
     print(password)
+    return 0
+
+
+def _cmd_auth_rescue(args) -> int:
+    try:
+        lines = asyncio.run(auth_rescue(duo_off=args.duo_off, stepup_off=args.stepup_off, unlock=args.unlock))
+    except ResetRefused as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    for line in lines:
+        print(f"[AUTH] {line}")
     return 0
 
 
@@ -742,6 +797,12 @@ def build_parser() -> argparse.ArgumentParser:
     reset.add_argument("username", help="관리자 아이디")
     reset.add_argument("--disable-2fa", action="store_true", help="2단계 인증·복구 코드도 해제한다")
     reset.set_defaults(func=_cmd_reset_admin)
+
+    ar = sub.add_parser("auth-rescue", help="Duo·재인증 설정을 표시하고, 웹에 로그인할 수 없을 때 해제한다")
+    ar.add_argument("--duo-off", action="store_true", help="Duo 2단계 인증을 끈다(설정값과 등록 정보는 유지)")
+    ar.add_argument("--stepup-off", action="store_true", help="재인증을 끈다")
+    ar.add_argument("--unlock", metavar="아이디", help="로그인·2단계 인증의 연속 실패 잠금을 해제한다")
+    ar.set_defaults(func=_cmd_auth_rescue)
 
     link = sub.add_parser("link-ldap", help="기존 계정에 LDAP 항목(DN)을 지정한다(로컬 계정 전환·DN 변경)")
     link.add_argument("username", help="워크스페이스 아이디")

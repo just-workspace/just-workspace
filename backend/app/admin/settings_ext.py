@@ -39,6 +39,10 @@ class SecurityPolicyUpdate(BaseModel):
     protocol_ip_fail_limit: int | None = None
     protocol_ip_block_minutes: int | None = None
     ldap_ip_fail_limit: int | None = None
+    # 재인증(app/auth/stepup.py)
+    stepup_enabled: bool | None = None
+    stepup_window_minutes: int | None = None
+    stepup_admin: bool | None = None
     # 접속 기록 보관 기간(일, 365·730·1095·1825) — app/middleware/access_log.py 가 집행
     access_log_retention_days: int | None = None
 
@@ -55,10 +59,15 @@ def _policy_out(pol: dict) -> dict:
 
 
 async def _policy_out_full(db: AsyncSession, pol: dict) -> dict:
+    from app.auth import stepup
     from app.middleware import access_log
 
+    st = await stepup.get_policy(db)
     return {
         **_policy_out(pol),
+        "stepup_enabled": st["enabled"],
+        "stepup_window_minutes": st["window_minutes"],
+        "stepup_admin": st["admin"],
         "access_log_retention_days": await access_log.get_retention_days(db),
         "access_log_retention_choices": list(access_log.RETENTION_CHOICES),
     }
@@ -76,8 +85,11 @@ async def put_security_policy(
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
+    from app.auth import stepup
     from app.middleware import access_log
 
+    # 관리 API 를 재인증 대상에서 제외한 설정에서도 정책 자체의 변경(재인증 해제 포함)에는 재인증을 요구한다
+    await stepup.require_recent_mfa_for(request, db, admin)
     if body.access_log_retention_days not in (None, *access_log.RETENTION_CHOICES):
         raise HTTPException(status_code=400, detail="접속 기록 보관 기간은 1·2·3·5년 중에서 선택하십시오")
     if body.require_2fa is not None:
@@ -97,6 +109,8 @@ async def put_security_policy(
             protocol_ip_block_minutes=body.protocol_ip_block_minutes,
             ldap_ip_fail_limit=body.ldap_ip_fail_limit,
         )
+        await stepup.set_policy(db, enabled=body.stepup_enabled, window_minutes=body.stepup_window_minutes,
+                                admin=body.stepup_admin)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     if body.access_log_retention_days is not None:

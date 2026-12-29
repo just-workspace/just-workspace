@@ -47,7 +47,7 @@ async def authenticate_dav(
         return user
 
     from app.auth.router import local_password_allowed
-    if _account_password_allowed(pol, user) and user.password_hash \
+    if await _account_password_allowed(db, pol, user) and user.password_hash \
             and await local_password_allowed(db, user) and verify_password(password, user.password_hash):
         await security_policy.clear_failures(username)
         return user
@@ -56,10 +56,10 @@ async def authenticate_dav(
     return None
 
 
-def _account_password_allowed(pol: dict, user: User) -> bool:
+async def _account_password_allowed(db, pol: dict, user: User) -> bool:
     if not getattr(get_settings(), "dav_allow_account_password", False):
         return False
-    from app.auth import security_policy
+    from app.auth import protocol_guard, security_policy
     if getattr(user, "totp_secret", None) or security_policy.totp_required_for(pol, user):
         return False
-    return True
+    return await protocol_guard.account_password_permitted(db, pol, user)

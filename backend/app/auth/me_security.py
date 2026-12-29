@@ -19,7 +19,7 @@ import hashlib
 import secrets
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -122,12 +122,27 @@ async def list_app_passwords(user: User = Depends(get_current_user), db: AsyncSe
     return {"app_passwords": [_pw_public(r) for r in rows]}
 
 
+def _audit(db, request, user, action: str, row: AppPassword) -> None:
+    """앱 비밀번호의 발급·삭제 기록 — 호출자의 커밋에 포함한다. 이름과 사용 범위만 남긴다."""
+    from app.admin import audit
+    from app.auth.sessions import client_ip
+
+    audit.stage_action(db, user.id, action, "app_password", row.id,
+                       {"name": row.name, "scopes": [s for s in (row.scopes or "").split(",") if s]},
+                       (client_ip(request) or None) if request is not None else None)
+
+
 @router.post("/app-passwords", status_code=201)
 async def create_app_password(
     body: AppPasswordCreate,
+    request: Request = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    if request is not None:
+        # 앱 비밀번호는 2단계 인증을 거치지 않는 자격이다
+        from app.auth.stepup import require_recent_mfa_for
+        await require_recent_mfa_for(request, db, user)
     name = (body.name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="이름을 입력하십시오")
@@ -142,6 +157,8 @@ async def create_app_password(
     plain = generate_app_password()
     row = AppPassword(user_id=user.id, name=name, scopes=",".join(scopes), token_hash=hash_app_password(plain))
     db.add(row)
+    await db.flush()
+    _audit(db, request, user, "app_password.create", row)
     await db.commit()
     await db.refresh(row)
     # 평문은 본 응답에서 1회만 반환
@@ -149,7 +166,8 @@ async def create_app_password(
 
 
 @router.delete("/app-passwords/{pw_id}")
-async def delete_app_password(pw_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def delete_app_password(pw_id: str, request: Request = None, user: User = Depends(get_current_user),
+                              db: AsyncSession = Depends(get_db)):
     row = (
         await db.execute(
             select(AppPassword).where(AppPassword.id == pw_id, AppPassword.user_id == user.id)
@@ -157,6 +175,7 @@ async def delete_app_password(pw_id: str, user: User = Depends(get_current_user)
     ).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="앱 비밀번호를 찾을 수 없습니다")
+    _audit(db, request, user, "app_password.delete", row)
     await db.delete(row)
     await db.commit()
     return {"ok": True}

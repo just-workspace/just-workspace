@@ -1,12 +1,12 @@
 """2단계 인증 복구 코드 + 상태 API.
 
-복구 코드는 인증 앱 분실 시 각 1회 사용하는 일회용 코드이다(10개).
+복구 코드는 OTP 앱 분실 시 각 1회 사용하는 일회용 코드이다(10개).
 - 평문은 발급 직후 1회만 반환하고 저장하지 않는다. DB(users.totp_recovery_codes)에는
   SECRET_KEY 를 키로 한 HMAC-SHA256 값의 JSON 배열만 저장한다. 40비트의 짧은 코드이므로
   키 없는 해시는 DB 유출 시 오프라인 대입이 가능하다 — HMAC 키로 이를 방지한다.
 - 로그인 2단계(/api/auth/2fa/verify)에서 TOTP 대신 사용할 수 있으며, 사용한 코드는 삭제된다.
 - 화면의 "복구 코드 보기"는 저장된 평문이 없으므로 **신규 발급**(기존 코드 폐기)이다.
-  인증 앱 코드를 재입력받아 본인 확인을 수행한 후에만 발급한다.
+  OTP 앱 코드를 재입력받아 본인 확인을 수행한 후에만 발급한다.
 """
 
 from __future__ import annotations
@@ -131,7 +131,7 @@ async def regenerate_recovery_codes(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """복구 코드 신규 발급 — 인증 앱 코드로 본인 확인 후, 기존 코드는 모두 폐기."""
+    """복구 코드 신규 발급 — OTP 앱 코드로 본인 확인 후, 기존 코드는 모두 폐기."""
     if not user.totp_secret:
         raise HTTPException(status_code=400, detail="2단계 인증이 활성화되어 있지 않습니다")
     await raise_if_2fa_locked(user.id)

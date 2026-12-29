@@ -496,6 +496,6 @@ async def test_ai_daily_limit_and_retention(db):
 @pytest.mark.asyncio
 async def test_setup_returns_qr_png(db):
     bob = await db.get(User, "bob")
-    res = await auth_router.setup_2fa(user=bob)
+    res = await auth_router.setup_2fa(_request(), user=bob, db=db)
     assert res["secret"] and res["otpauth_url"].startswith("otpauth://")
     assert res["qr_data_url"].startswith("data:image/png;base64,")

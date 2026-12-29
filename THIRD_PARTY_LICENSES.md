@@ -78,6 +78,8 @@
 | vobject | 0.9.9 | Apache-2.0 | vCard |
 | pyotp | 2.10.0 | MIT | TOTP |
 | qrcode[pil] | 8.2 | BSD | 2단계 인증 QR |
+| duo-universal · duo_client | 2.3.1 · 5.7.0 | BSD-3-Clause(duo_client 의 https_wrapper.py 는 Apache-2.0) | Duo 2단계 인증(선택 기능, + setuptools·wheel MIT, packaging Apache-2.0 OR BSD-2-Clause) |
+| requests | 2.34.2 | Apache-2.0 | duo-universal 이 사용(+ urllib3 MIT, charset-normalizer MIT, idna BSD-3-Clause) |
 | boto3 | 1.44.3 | Apache-2.0 | S3 호환 저장소 |
 | pywebpush · py-vapid | 2.5.0 · 1.9.6 | MPL-2.0 | 웹 푸시(+ http-ece MIT, aiohttp Apache-2.0 AND MIT, requests Apache-2.0) |
 | pypdf | 7.1.0 | BSD-3-Clause | PDF 읽기 |

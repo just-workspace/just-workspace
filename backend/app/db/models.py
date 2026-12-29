@@ -53,6 +53,8 @@ class User(Base):
     totp_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # 2단계 복구 코드 — HMAC 해시의 JSON 배열(평문 미저장). app/auth/two_factor.py
     totp_recovery_codes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 본인이 선택한 기본 2단계 수단 — "totp" | "duo". NULL = 선택 안 함. app/auth/mfa.py
+    mfa_method: Mapped[str | None] = mapped_column(String(16), nullable=True)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     # 인증 소스 — "local"(기본) | "ldap"(AD/LDAP). external_id는 외부 디렉토리의 식별자.

@@ -36,6 +36,11 @@ icalendar==7.3.0
 vobject==0.9.9
 pyotp==2.10.0
 qrcode[pil]==8.2
+# Duo 공식 SDK(app/auth/duo.py·duo_admin.py) — Universal Prompt, Auth API, Admin API. Duo 를 켠 설치에서만 불러온다.
+# duo-universal 은 requests 를 사용한다(다른 패키지의 전이 의존성으로 이미 설치되며, 버전을 고정한다).
+duo-universal==2.3.1
+duo_client==5.7.0
+requests==2.34.2
 
 # Object storage (S3/MinIO) backend
 boto3==1.44.3

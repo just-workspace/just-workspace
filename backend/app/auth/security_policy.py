@@ -14,7 +14,7 @@ SystemSetting(key/value)에 저장한다(별도 테이블 없음):
 - 잠금: /api/auth/login 이 비밀번호 검증 전에 check_lockout, 실패 시 record_failure.
   계정 기준 LOCKOUT_THRESHOLD 회, IP 기준은 그 IP_FACTOR 배(사무실 NAT 뒤의 여러 사용자가
   동일 IP 로 식별되므로 IP 만으로 즉시 잠그면 무관한 사용자까지 함께 잠긴다).
-- 2단계 필수: 로그인은 차단하지 않는다(인증 앱 등록을 위해 로그인이 필요하므로). 대신
+- 2단계 필수: 로그인은 차단하지 않는다(OTP 앱 등록을 위해 로그인이 필요하므로). 대신
   get_current_user 가 등록 전 사용자의 요청을 ALLOW_PREFIXES 밖에서는 403 으로 차단하고,
   프런트엔드가 /api/auth/me 의 totp_setup_required 를 확인하여 설정 › 보안으로 이동시킨다.
 - 유휴 로그아웃: get_current_user 가 세션 last_seen 을 확인하여 종료한다.
@@ -32,6 +32,7 @@ import logging
 import time
 from datetime import datetime, timezone
 
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -86,6 +87,8 @@ def _parse(vals: dict[str, str]) -> dict:
         "lockout_enabled": (vals.get("auth.lockout_enabled") or "false") == "true",
         "new_device_alert": (vals.get("auth.new_device_alert") or "false") == "true",
         "idle_timeout_minutes": max(0, idle),
+        # Duo 를 켠 동안에만 Duo 로 2단계를 거친 세션을 OTP 앱 등록 강제에서 제외한다(mfa_setup_required)
+        "duo_on": vals.get("auth.duo.enabled") == "true",
         "protocol_ip_fail_limit": _int(vals, "protocol_ip_fail_limit"),
         "protocol_ip_block_minutes": _int(vals, "protocol_ip_block_minutes", 1),
         "ldap_ip_fail_limit": _int(vals, "ldap_ip_fail_limit"),
@@ -183,8 +186,17 @@ def totp_required_for(pol: dict, user) -> bool:
 
 
 def totp_setup_required(pol: dict, user) -> bool:
-    """정책상 필수이나 인증 앱이 미등록된 상태."""
+    """정책상 필수이나 OTP 앱이 미등록된 상태."""
     return totp_required_for(pol, user) and not getattr(user, "totp_secret", None)
+
+
+def mfa_setup_required(pol: dict, user, amr: list[str] | None = None) -> bool:
+    """이 세션에 OTP 앱 등록을 강제해야 하는지 여부. amr 은 세션의 인증 방식이다(sessions.session_amr).
+
+    Duo 적용 대상은 OTP 앱을 등록하지 않아도 로그인 시 2단계를 거치므로 제외한다. Duo 를 끄면 이전에 Duo 로 로그인한 세션도
+    대상이 된다.
+    """
+    return totp_setup_required(pol, user) and not (pol.get("duo_on") and "mfa" in (amr or []))
 
 
 def path_blocked(path: str) -> bool:
@@ -300,6 +312,28 @@ async def record_2fa_failure(user_id: str) -> None:
             await r.expire(k, TWO_FA_LOCK_MINUTES * 60)
     except Exception as e:
         logger.debug("[2fa-lock] record failed: %s", e)
+
+
+async def remaining_2fa_attempts(user_id: str) -> int:
+    """잠금까지 남은 2단계 시도 횟수. Redis 장애 시 최댓값."""
+    try:
+        r = await _redis()
+        return max(0, TWO_FA_MAX_FAILS - int(await r.get(_tfkey(user_id)) or 0))
+    except Exception:  # noqa: BLE001
+        return TWO_FA_MAX_FAILS
+
+
+class TwoFactorFailed(HTTPException):
+    """2단계 검증 실패(401). 본문에 remaining_attempts 를 포함한다(app/main.py 의 예외 처리기)."""
+
+    def __init__(self, detail: str, remaining: int):
+        super().__init__(status_code=401, detail=detail)
+        self.remaining = remaining
+
+
+async def two_factor_failed(user_id: str, detail: str) -> TwoFactorFailed:
+    """실패를 집계한 후 반환할 예외를 생성한다."""
+    return TwoFactorFailed(detail, await remaining_2fa_attempts(user_id))
 
 
 async def clear_2fa_failures(user_id: str) -> None:

@@ -304,6 +304,11 @@ async def _0015_rbi_active_session_unique(conn: AsyncConnection) -> None:
                         "WHERE status IN ('starting', 'running')")
 
 
+async def _0016_users_mfa_method(conn: AsyncConnection) -> None:
+    """사용자가 선택한 기본 2단계 수단. 기존 행은 NULL(선택 안 함)이며 로그인 동작은 바뀌지 않는다."""
+    await add_column(conn, "users", "mfa_method")
+
+
 STEPS: tuple[Step, ...] = (
     Step(2, "개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 DB 로", _0002_state_out_of_redis),
     Step(3, "SCIM 내보내기 대상·대응표", _0003_scim_push),
@@ -319,4 +324,5 @@ STEPS: tuple[Step, ...] = (
     Step(13, "CalDAV·CardDAV 변경 카운터와 리소스 이름", _0013_dav_ctag_and_names),
     Step(14, "감사 기록 해시 체인", _0014_audit_chain),
     Step(15, "격리 브라우저 사용자당 활성 세션 하나", _0015_rbi_active_session_unique),
+    Step(16, "users.mfa_method(기본 2단계 수단)", _0016_users_mfa_method),
 )

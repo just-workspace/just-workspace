@@ -20,7 +20,7 @@ catches every ``/api/mcp/*`` path). See ``app.mcp.http_server``.
 import json
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 
@@ -97,13 +97,28 @@ def _pat_public(row: McpPersonalToken) -> dict:
     }
 
 
+def _audit(db, request, user, action: str, row) -> None:
+    """개인 토큰의 발급·폐기 기록 — 호출자의 커밋에 포함한다. 토큰 값은 끝 4자만 남긴다."""
+    from app.admin import audit
+    from app.auth.sessions import client_ip
+
+    audit.stage_action(db, user.id, action, "personal_token", row.id,
+                       {"name": row.name, "scopes": json.loads(row.scopes or "[]"), "hint": row.token_hint},
+                       (client_ip(request) or None) if request is not None else None)
+
+
 @router.post("/tokens")
 async def create_token(
     body: CreateTokenRequest,
+    request: Request = None,
     user: User = Depends(get_current_user),
     db=Depends(get_db),
 ):
     """Create a PAT (scope clamped to mcp:read). Returns the plaintext token ONCE."""
+    if request is not None:
+        # 개인 토큰은 2단계 인증을 거치지 않는 자격이다
+        from app.auth.stepup import require_recent_mfa_for
+        await require_recent_mfa_for(request, db, user)
     name = (body.name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="이름을 입력하십시오")
@@ -115,6 +130,8 @@ async def create_token(
         scopes=pat_store.clamp_scopes(requested, allow_write=await _access.write_enabled(db)),
         expires_at=datetime.now(timezone.utc) + timedelta(days=body.expires_days),
     )
+    await db.flush()
+    _audit(db, request, user, "personal_token.create", row)
     await db.commit()
     return {"token": token, **_pat_public(row)}  # plaintext shown exactly once
 
@@ -138,6 +155,7 @@ async def list_tokens(
 @router.delete("/tokens/{token_id}")
 async def revoke_token(
     token_id: str,
+    request: Request = None,
     user: User = Depends(get_current_user),
     db=Depends(get_db),
 ):
@@ -154,6 +172,7 @@ async def revoke_token(
         raise HTTPException(status_code=404, detail="토큰을 찾을 수 없습니다")
     if row.revoked_at is None:
         row.revoked_at = datetime.now(timezone.utc)
+        _audit(db, request, user, "personal_token.revoke", row)
         await db.commit()
     await revocation.mark(user.id, f"pat:{row.id}")   # 이미 열려 있는 스트림 연결도 종료한다
     rejected = await _writes.reject_for_client(db, user, f"pat:{row.id}")
@@ -297,7 +316,7 @@ async def list_apps(user: User = Depends(get_current_user), db=Depends(get_db)):
 
 
 @router.delete("/apps/{key:path}")
-async def disconnect_app(key: str, user: User = Depends(get_current_user), db=Depends(get_db)):
+async def disconnect_app(key: str, request: Request = None, user: User = Depends(get_current_user), db=Depends(get_db)):
     """앱 연결 해제 — OAuth 이면 이 앱의 MCP 리프레시 토큰 사슬 전체, 개인 토큰이면 해당 토큰을 폐기한다.
     해당 연결의 대기 쓰기 요청은 '연결 해제됨' 사유로 거부한다. {ok, rejected}"""
     if key.startswith("pat:"):
@@ -308,6 +327,7 @@ async def disconnect_app(key: str, user: User = Depends(get_current_user), db=De
             raise HTTPException(status_code=404, detail="연결을 찾을 수 없습니다")
         if row.revoked_at is None:
             row.revoked_at = datetime.now(timezone.utc)
+            _audit(db, request, user, "personal_token.revoke", row)
             await db.commit()
     else:
         rows = (await db.execute(select(OAuthRefreshToken).where(

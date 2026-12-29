@@ -36,7 +36,7 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import sessions as sess_mod
-from app.auth.deps import SESSION_COOKIE, SessionInvalid, get_current_user, unsign_value, verify_session_data
+from app.auth.deps import SESSION_COOKIE, SessionInvalid, get_current_user, session_amr, unsign_value, verify_session_data
 from app.config import get_settings
 from app.db.models import User
 from app.db.session import get_db
@@ -208,11 +208,11 @@ async def workspace_user(request: Request, db: AsyncSession) -> tuple[User, str]
     if not data or "user_id" not in data:
         return None
     try:
-        user, sid, _rec, pol = await verify_session_data(db, data)
+        user, sid, rec, pol = await verify_session_data(db, data)
     except SessionInvalid:
         return None
     from app.auth import security_policy
-    if security_policy.totp_setup_required(pol, user):
+    if security_policy.mfa_setup_required(pol, user, session_amr(rec, data)):
         return None
     return user, sid
 

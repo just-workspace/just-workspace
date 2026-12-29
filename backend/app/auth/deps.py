@@ -155,7 +155,9 @@ async def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
 
     from app.auth import security_policy
-    if security_policy.totp_setup_required(pol, user) and security_policy.path_blocked(request.url.path):
+    amr = session_amr(rec, data)
+    request.state.session_amr = amr
+    if security_policy.mfa_setup_required(pol, user, amr) and security_policy.path_blocked(request.url.path):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="2단계 인증을 먼저 설정하십시오 (설정 › 보안)",
@@ -168,6 +170,11 @@ async def get_current_user(
         await sess_mod.touch_session(sid, rec, sess_mod.client_ip(request))
 
     return user
+
+
+def session_amr(rec, data: dict) -> list[str]:
+    """세션의 인증 방식. 세션 레코드가 기준이며, Redis 장애로 레코드를 읽지 못하면 서명 쿠키에 기록된 값을 사용한다."""
+    return sess_mod.session_amr(rec if isinstance(rec, dict) else data)
 
 
 class SessionInvalid(Exception):
@@ -241,7 +248,7 @@ async def ws_identity_from_token(db: AsyncSession, token: str | None) -> tuple[U
         except SessionInvalid:
             return None
         from app.auth import security_policy
-        if security_policy.totp_setup_required(pol, user):
+        if security_policy.mfa_setup_required(pol, user, session_amr(rec, data)):
             return None
         return user, {"kind": "session", "user_id": str(user.id), "sid": sid, "tv": data.get("tv")}
     got = await _first_party_oauth(db, token)

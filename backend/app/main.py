@@ -12,6 +12,7 @@ from slowapi.errors import RateLimitExceeded
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.auth.security_policy import TwoFactorFailed
 from app.db.session import get_db, init_db
 from app.rate_limit import DefaultRateLimitMiddleware, limiter
 from app.middleware.access_log import AccessLogMiddleware
@@ -306,6 +307,12 @@ async def _rate_limit_handler(request: Request, exc: RateLimitExceeded):
         status_code=429,
         content={"detail": "Too many requests. Please try again later."},
     )
+
+
+async def _two_factor_failed_handler(request: Request, exc: TwoFactorFailed):
+    """2단계 검증 실패 — 화면이 남은 시도 횟수를 표시하도록 remaining_attempts 를 포함한다."""
+    return JSONResponse(status_code=exc.status_code,
+                        content={"detail": exc.detail, "remaining_attempts": exc.remaining})
 
 
 # 라우터가 아닌 앱 직속 경로 — create_app 이 구역 라우터 뒤에 등록한다(등록 순서 유지).
@@ -623,6 +630,7 @@ def create_app() -> FastAPI:
     app.state.limiter = limiter
     app.add_exception_handler(RequestValidationError, _validation_handler)
     app.add_exception_handler(RateLimitExceeded, _rate_limit_handler)
+    app.add_exception_handler(TwoFactorFailed, _two_factor_failed_handler)
 
     if zones.zone_installed("calendar"):
         # Mount DAV sub-application (PROPFIND/REPORT via raw ASGI)

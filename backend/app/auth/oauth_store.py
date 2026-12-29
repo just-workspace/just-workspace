@@ -39,6 +39,9 @@ class AuthorizationCode:
     session_id: str | None = None
     # 사용자가 실제로 인증한 시각(세션 생성 시각, epoch 초) — ID 토큰의 auth_time
     auth_time: int | None = None
+    # 세션의 인증 방식(RFC 8176 amr)과 그에 따른 acr — ID·액세스 토큰에 포함한다(app/auth/mfa.py)
+    amr: list | None = None
+    acr: str | None = None
 
 
 # ── In-memory fallback ──

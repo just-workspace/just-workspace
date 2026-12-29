@@ -539,3 +539,21 @@ async def test_step15_keeps_latest_active_rbi_session_and_serializes_starts(eng,
     await asyncio.gather(*[one(i) for i in range(10)])
     assert await scalar(eng, "SELECT count(*) FROM rbi_sessions WHERE status = 'starting'") == 2
     assert await scalar(eng, "SELECT count(DISTINCT user_id) FROM rbi_sessions WHERE status = 'starting'") == 2
+
+
+async def test_step16_adds_mfa_method_twice(eng):
+    """단계 16 — users.mfa_method 를 추가한다. 기존 사용자의 값은 NULL 이며, 다시 적용해도 결과가 같다."""
+    await mg.migrate(eng, log=quiet)
+    async with eng.begin() as conn:
+        await conn.execute(text("ALTER TABLE users DROP COLUMN mfa_method"))
+        await conn.execute(text(
+            "INSERT INTO users (id, username, email_verified, is_admin, is_active, created_at, updated_at, totp_secret) "
+            "VALUES ('u1', 'kim', true, true, true, now(), now(), 'S')"))
+    for value in (None, "duo"):
+        async with eng.begin() as conn:
+            await conn.execute(text("DELETE FROM schema_migrations WHERE version >= 16"))
+        await mg.migrate(eng, log=quiet)
+        assert await scalar(eng, "SELECT mfa_method FROM users WHERE id = 'u1'") == value
+        assert await scalar(eng, "SELECT totp_secret FROM users WHERE id = 'u1'") == "S"
+        async with eng.begin() as conn:
+            await conn.execute(text("UPDATE users SET mfa_method = 'duo' WHERE id = 'u1'"))

@@ -268,3 +268,35 @@ async def mail_auth(
 
     await security_policy.clear_failures(user.username)
     return PlainTextResponse("OK")
+
+
+class SessionCheckRequest(BaseModel):
+    cookie: str
+
+
+@router.post("/sessions/check")
+async def check_session_internal(
+    body: SessionCheckRequest,
+    x_internal_key: str | None = Header(None, alias="X-Internal-Key"),
+    db: AsyncSession = Depends(get_db),
+):
+    """ws-sso(SAML IdP)가 ws_session 쿠키의 유효성을 backend 와 같은 규칙으로 판정받는다.
+
+    서명·token_version·sid 레지스트리(Redis 장애 시 fail-open)·유휴 로그아웃(deps.verify_session_data)에 더해
+    2단계 인증 등록 강제 대상 여부(security_policy.totp_setup_required)를 반환한다. 규칙을 ws-sso 에 복제하면 한쪽에서
+    종료한 세션이 다른 쪽에서 유효한 상태로 남는다. SAML 요청마다 호출되므로 속도 제한을 적용하지 않는다(내부 키 필수).
+
+    응답: {"valid": true, "user_id", "sid", "mfa_setup_required"}. 무효이면 {"valid": false}.
+    """
+    _require_internal_key(x_internal_key)
+    from app.auth.deps import SessionInvalid, unsign_value, verify_session_data
+
+    data = unsign_value(body.cookie or "")
+    if not data:
+        return {"valid": False}
+    try:
+        user, sid, _rec, pol = await verify_session_data(db, data)
+    except SessionInvalid:
+        return {"valid": False}
+    return {"valid": True, "user_id": user.id, "sid": sid,
+            "mfa_setup_required": bool(security_policy.totp_setup_required(pol, user))}

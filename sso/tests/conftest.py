@@ -123,7 +123,7 @@ USER = Identity(
 TOKEN_VERSION = 3
 
 
-def make_cookie(*, age: int = 0, tv: int = TOKEN_VERSION) -> str:
+def make_cookie(*, age: int = 0, tv: int = TOKEN_VERSION, **extra) -> str:
     """backend 와 동일한 방식의 ws_session 쿠키. age 초만큼 과거(음수면 미래)에 서명한 것으로 생성한다."""
 
     class _Signer(TimestampSigner):
@@ -131,7 +131,7 @@ def make_cookie(*, age: int = 0, tv: int = TOKEN_VERSION) -> str:
             return int(time.time()) - age
 
     s = URLSafeTimedSerializer(SECRET, signer=_Signer)
-    return s.dumps({"user_id": USER.id, "tv": tv, "sid": "sid-1"})
+    return s.dumps({"user_id": USER.id, "tv": tv, "sid": "sid-1", **extra})
 
 
 @pytest.fixture(autouse=True)

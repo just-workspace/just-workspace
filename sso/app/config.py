@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     # xmlsec1 실행 파일 경로. 비우면 PATH 에서 탐색한다(이미지에는 /usr/bin/xmlsec1).
     xmlsec_binary: str = ""
 
+    # 세션 판정을 요청하는 backend 내부 API(/api/internal/sessions/check). 키가 비어 있으면 판정을 받을 수 없어
+    # 서명·token_version 만 검사한다(app/identity.py 의 resolve_session_info).
+    backend_url: str = "http://backend:8000"
+    internal_api_key: str = ""
+
     log_level: str = "INFO"
 
     @property

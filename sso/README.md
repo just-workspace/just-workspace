@@ -104,6 +104,11 @@ NameID 형식별 값:
 
 - **SP 개시 로그인**: 등록되지 않은 SP, 등록값과 다른 `AssertionConsumerServiceURL`, 지원하지 않는 응답 바인딩은
   오류 화면(HTTP 400)으로 종료되며 리디렉션하지 않는다.
+- **세션 판정**: 쿠키의 서명과 `token_version` 을 확인한 후 backend 내부 API(`/api/internal/sessions/check`, `INTERNAL_API_KEY`)의
+  판정을 받는다. 기기별 로그아웃·유휴 로그아웃으로 종료된 세션은 거부한다. backend 가 응답하지 않거나 키가 비어 있으면 서명과
+  `token_version` 만 확인하며(서명 후 30일까지) 경고를 기록한다.
+- **2단계 인증 등록 필수**: 보안 정책상 등록이 필수이나 미등록인 사용자에게는 어설션을 발급하지 않고 설정 › 보안으로 보낸다.
+  등록을 마치면 같은 요청으로 복귀한다(보류 토큰의 유효 시간 이내).
 - **세션이 없는 경우**: 요청을 서명된 보류 토큰(10분 유효)에 담아 `/login?redirect=/sso/saml/continue?p=…` 로 보낸다.
   로그인 후 `/sso/saml/continue` 에서 응답을 발급한다. HTTP-POST 바인딩 요청에는 SameSite=Lax 쿠키가 포함되지 않으므로
   로그인된 사용자도 이 경로를 거친다(로그인 화면이 즉시 되돌려 보내므로 추가 입력은 없다).

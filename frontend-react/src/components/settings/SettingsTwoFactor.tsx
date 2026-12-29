@@ -37,6 +37,8 @@ import { writeClipboard } from '~/lib/clipboard'
 export interface SettingsTwoFactorProps {
   /** 최초 진입 시 꺼져 있으면 즉시 켜기 흐름을 시작한다(관리자 정책에 따른 등록 유도) */
   autoEnroll?: boolean
+  /** 활성화 절차를 끝까지 마친 후(복구 코드 창 [완료]) — 등록 강제로 중단된 연동 앱 요청의 재개용 */
+  onEnrolled?: () => void
 }
 
 interface Status { enabled: boolean; recovery_total: number; recovery_remaining: number; required: boolean }
@@ -63,7 +65,15 @@ export function recoveryCodesText(appName: string, codes: string[]): string {
 
 type Dialog = null | 'on1' | 'codes' | 'off' | 'regen'
 
-export function SettingsTwoFactor({ autoEnroll }: SettingsTwoFactorProps) {
+/** 등록 후 복귀할 주소 — 서버의 인가·SAML 재개 경로만 허용한다(열린 리디렉션 방지). */
+export function enrollReturnPath(raw: unknown): string | null {
+  const v = typeof raw === 'string' ? raw : ''
+  if (!v || v.includes('\\') || [...v].some(c => c.charCodeAt(0) < 32)) return null
+  if (v.startsWith('/oauth/authorize?') || v.startsWith('/sso/saml/continue?')) return v
+  return null
+}
+
+export function SettingsTwoFactor({ autoEnroll, onEnrolled }: SettingsTwoFactorProps) {
   const { t } = useI18n()
   const { appName } = useSiteConfig()
 
@@ -215,7 +225,7 @@ export function SettingsTwoFactor({ autoEnroll }: SettingsTwoFactorProps) {
           step={codesStep}
           onCopy={() => void copyCodes()}
           onDownload={downloadCodes}
-          onClose={() => { setDialog(null); setCodes([]) }}
+          onClose={() => { const enrolled = codesStep; setDialog(null); setCodes([]); if (enrolled) onEnrolled?.() }}
         />
       )}
       {dialog === 'off' && (

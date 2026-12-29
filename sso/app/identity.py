@@ -18,6 +18,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 
+import httpx
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -27,7 +28,12 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 SESSION_COOKIE = "ws_session"
-SESSION_MAX_AGE = 86400 * 30  # backend 의 remember-me 상한과 동일
+# 서명 검증 상한 — backend(deps.SESSION_MAX_AGE, 로그인 기억 기간의 최댓값 365일)와 동일하다.
+# 실제 수명은 backend 세션 레지스트리(Redis TTL)가 정하며, 그 판정은 backend 내부 API 로 받는다.
+SESSION_MAX_AGE = 86400 * 365
+# backend 의 판정을 받지 못한 경우(키 미설정·연결 실패)의 서명 상한
+FALLBACK_MAX_AGE = 86400 * 30
+SESSION_CHECK_TIMEOUT = 3.0
 
 _signer = URLSafeTimedSerializer(settings.secret_key)
 
@@ -108,16 +114,71 @@ class SessionInfo:
     identity: Identity
     signed_at: datetime
     sid: str
+    # 보안 정책상 2단계 인증 등록이 필수이나 미등록 상태 — 어설션을 발급하지 않는다.
+    mfa_setup_required: bool = False
+
+
+async def check_backend_session(cookie: str) -> dict | None:
+    """backend 내부 API(/api/internal/sessions/check)에 세션 판정을 요청한다.
+
+    반환: backend 응답(valid 키를 포함한 dict) 또는 None(판정 불가 — 키 미설정·연결 실패·오류 응답).
+    """
+    if not settings.internal_api_key:
+        logger.warning("INTERNAL_API_KEY 가 없어 세션 폐기 여부를 확인할 수 없음 — 서명·token_version 만 검사")
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=SESSION_CHECK_TIMEOUT) as client:
+            r = await client.post(
+                f"{settings.backend_url.rstrip('/')}/api/internal/sessions/check",
+                json={"cookie": cookie},
+                headers={"X-Internal-Key": settings.internal_api_key},
+            )
+        if r.status_code != 200:
+            logger.warning("세션 판정 API 응답 이상: HTTP %s", r.status_code)
+            return None
+        body = r.json()
+        return body if isinstance(body, dict) and "valid" in body else None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("세션 판정 API 호출 실패: %s", type(exc).__name__)
+        return None
+
+
+async def _get_system_setting(db: AsyncSession, key: str) -> str | None:
+    """backend 의 system_settings 값 하나(읽기 전용)."""
+    return (await db.execute(text("SELECT value FROM system_settings WHERE key = :k"), {"k": key})).scalar_one_or_none()
+
+
+async def local_mfa_setup_required(db: AsyncSession | None, identity: Identity) -> bool:
+    """backend 의 판정을 받지 못한 경우의 2단계 등록 강제 판정 — backend security_policy.totp_setup_required 와 같은 규칙.
+
+    auth.require_2fa(off|admins|all) 대상이면서 인증 앱(users.totp_secret)이 없으면 참. 읽지 못하면 거짓(정책 기본값 off).
+    """
+    if db is None:
+        return False
+    try:
+        policy = (await _get_system_setting(db, "auth.require_2fa")) or "off"
+        if policy != "all" and not (policy == "admins" and identity.is_admin):
+            return False
+        has_totp = (
+            await db.execute(text("SELECT totp_secret IS NOT NULL AND totp_secret <> '' FROM users WHERE id = :i"),
+                             {"i": identity.id})
+        ).scalar_one_or_none()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("2단계 등록 정책 조회 실패: %s", type(exc).__name__)
+        await db.rollback()
+        return False
+    return not has_totp
 
 
 async def resolve_session_info(db: AsyncSession, cookie: str | None) -> SessionInfo | None:
     """backend 가 발급한 ws_session 쿠키를 검증하여 세션 정보를 반환한다.
 
-    서명 검증 → 사용자 조회 → **token_version 대조**까지 수행한다. tv 를 확인하지 않으면
-    비밀번호 변경이나 강제 로그아웃으로 폐기된 쿠키가 여기서 계속 유효하다.
+    서명 검증 → 사용자 조회 → **token_version 대조** → backend 의 세션 판정(내부 API) 순으로 수행한다.
+    backend 의 판정은 기기별 로그아웃(sid 레지스트리)·유휴 로그아웃·2단계 인증 등록 강제를 포함한다. tv 만 검사하면
+    개별로 종료한 세션이나 유휴 만료된 쿠키로 SP 로그인이 계속된다.
 
-    sid(세션 레지스트리, Redis) 검사는 아직 수행하지 않는다 — backend 만 Redis 를 사용하고
-    있어, 여기서 확인하려면 Redis 접근을 허용해야 한다. 그때까지는 tv 가 최소 기준이다.
+    backend 의 판정을 받지 못하면(키 미설정·연결 실패) 서명·tv 만 검사하되, 서명 상한을 FALLBACK_MAX_AGE(30일)로
+    줄이고 2단계 등록 강제는 DB 를 직접 조회하여 판정한다. backend 가 Redis 장애 시 tv 만으로 통과시키는 것과 같은 선택이다.
     """
     if not cookie:
         return None
@@ -126,6 +187,9 @@ async def resolve_session_info(db: AsyncSession, cookie: str | None) -> SessionI
     except BadSignature:
         return None
     if not isinstance(data, dict) or "user_id" not in data:
+        return None
+    if data.get("purpose"):
+        # 2단계 인증 임시 토큰 등 목적 토큰은 세션이 아니다(backend verify_session_data 와 동일)
         return None
 
     found = await get_user_by_id(db, data["user_id"])
@@ -137,7 +201,19 @@ async def resolve_session_info(db: AsyncSession, cookie: str | None) -> SessionI
     if data.get("tv") != token_version:
         logger.info("세션 거부: token_version 불일치 user=%s", identity.username)
         return None
-    return SessionInfo(identity=identity, signed_at=signed_at, sid=str(data.get("sid") or ""))
+
+    verdict = await check_backend_session(cookie)
+    if verdict is not None:
+        if not verdict.get("valid") or verdict.get("user_id") != identity.id:
+            logger.info("세션 거부: backend 판정 무효(폐기·유휴 만료 등) user=%s", identity.username)
+            return None
+        mfa_setup = bool(verdict.get("mfa_setup_required"))
+    else:
+        if (datetime.now(signed_at.tzinfo) - signed_at).total_seconds() > FALLBACK_MAX_AGE:
+            return None
+        mfa_setup = await local_mfa_setup_required(db, identity)
+    return SessionInfo(identity=identity, signed_at=signed_at, sid=str(data.get("sid") or ""),
+                       mfa_setup_required=mfa_setup)
 
 
 async def resolve_session(db: AsyncSession, cookie: str | None) -> Identity | None:

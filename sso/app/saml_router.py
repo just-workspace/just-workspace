@@ -254,6 +254,17 @@ def _login_redirect(token: str, *, force: bool) -> RedirectResponse:
     return RedirectResponse(prefix + quote(target, safe=""), status_code=302)
 
 
+def _enroll_redirect(token: str, sp: ServiceProvider, info: identity.SessionInfo) -> RedirectResponse:
+    """2단계 인증 등록이 필수이나 미등록인 사용자 — 어설션을 발급하지 않고 등록 화면(설정 › 보안)으로 보낸다.
+
+    backend 가 일반 API 와 OAuth 인가를 거절하는 것과 같은 규칙이다. 등록을 마치면 같은 SAML 요청으로 복귀하도록
+    next 에 재개 주소를 싣는다(PENDING_MAX_AGE 이내 유효).
+    """
+    logger.info("SAML 2단계 등록 필요 — 발급 보류 sp=%s user=%s", sp.entity_id, info.identity.username)
+    target = f"/sso/saml/continue?p={token}"
+    return RedirectResponse("/settings/security?enroll=1&next=" + quote(target, safe=""), status_code=302)
+
+
 async def _authn(request: Request, db: AsyncSession, sp: ServiceProvider, request_id: str | None,
                  force_authn: bool, relay_state: str | None) -> Response:
     pending = {"sp": sp.entity_id, "rid": request_id, "rs": relay_state, "fa": None}
@@ -275,6 +286,8 @@ async def _authn(request: Request, db: AsyncSession, sp: ServiceProvider, reques
     if info is None:
         token = _pending_serializer().dumps(pending)
         return _login_redirect(token, force=False)
+    if info.mfa_setup_required:
+        return _enroll_redirect(_pending_serializer().dumps(pending), sp, info)
     return await _issue(db, sp, info, request_id, relay_state)
 
 
@@ -373,6 +386,8 @@ async def resume(request: Request, p: str = "", db: AsyncSession = Depends(get_d
     if fa is not None and info.signed_at.timestamp() <= float(fa):
         # 재인증 요청 이전에 생성된 세션 — 재로그인을 요구한다(동일 보류 토큰, 만료 시각도 유지).
         return _login_redirect(p, force=True)
+    if info.mfa_setup_required:
+        return _enroll_redirect(_pending_serializer().dumps(data), sp, info)
     return await _issue(db, sp, info, data.get("rid"), data.get("rs"))
 
 

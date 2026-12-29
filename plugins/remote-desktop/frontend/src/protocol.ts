@@ -14,10 +14,12 @@
  *   {t:'mon', i}              송출 모니터 변경
  *   {t:'q', m, vw, vh}        화질 모드 'auto'|'sharp'|'smooth' + 표시 창 크기(물리 픽셀, 0 = 축소하지 않음)
  * 호스트 → 뷰어
- *   {t:'info', w, h, mons, cur, q?}   캡처 크기·모니터 목록·현재 화질(q 가 없으면 화질 모드를 지원하지 않는 구버전 호스트)
+ *   {t:'info', w, h, mons, cur, q?, cap?}   캡처 크기·모니터 목록·현재 화질(q 가 없으면 화질 모드를 지원하지 않는 구버전 호스트)
+ *                                 cap:'low' = 영상 캡처가 불가능하여 정지 화면 반복(저화질 대체 캡처)으로 송출 중
  *   {t:'q', m}                    화질 모드 적용 확인
  *   {t:'clip', text}              호스트 클립보드(사용자가 [받기] 할 때)
  *   {t:'state', s, msg?}          'ok' | 'secure_desktop'(UAC 등 보안 화면 — 조작 불가) | 'paused'
+ *                                 | 'elevated_window'(맨 앞 창이 관리자 권한 — 화면은 보이나 입력이 막힘, Windows UIPI)
  *   {t:'err', code}               'cad_unsupported' | 'rate' | 'bad' | 'clip_empty' | 'clip_too_long'
  */
 export const TOPIC = 'rd'
@@ -36,14 +38,16 @@ export type ViewerMsg =
   | { t: 'q'; m: QualityMode; vw: number; vh: number }
 
 export type QualityMode = 'auto' | 'sharp' | 'smooth'
+/** 호스트가 알리는 조작 가능 상태 */
+export type HostState = 'ok' | 'secure_desktop' | 'paused' | 'elevated_window'
 export const QUALITY_MODES: readonly QualityMode[] = ['auto', 'sharp', 'smooth']
 const isMode = (v: unknown): v is QualityMode => v === 'auto' || v === 'sharp' || v === 'smooth'
 
 export type HostMsg =
-  | { t: 'info'; w: number; h: number; mons: Array<{ i: number; name: string; w: number; h: number }>; cur: number; q?: QualityMode }
+  | { t: 'info'; w: number; h: number; mons: Array<{ i: number; name: string; w: number; h: number }>; cur: number; q?: QualityMode; cap?: 'low' }
   | { t: 'q'; m: QualityMode }
   | { t: 'clip'; text: string }
-  | { t: 'state'; s: 'ok' | 'secure_desktop' | 'paused'; msg?: string }
+  | { t: 'state'; s: HostState; msg?: string }
   | { t: 'err'; code: string }
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0))
@@ -110,11 +114,11 @@ export function decodeHost(payload: Uint8Array): HostMsg | null {
   switch (o.t) {
     case 'info':
       if (!(typeof o.w === 'number' && typeof o.h === 'number' && Array.isArray(o.mons))) return null
-      return { ...(o as unknown as HostMsg & { t: 'info' }), q: isMode(o.q) ? o.q : undefined }
+      return { ...(o as unknown as HostMsg & { t: 'info' }), q: isMode(o.q) ? o.q : undefined, cap: o.cap === 'low' ? 'low' : undefined }
     case 'clip':
       return typeof o.text === 'string' ? { t: 'clip', text: o.text.slice(0, MAX_CLIP) } : null
     case 'state':
-      return o.s === 'ok' || o.s === 'secure_desktop' || o.s === 'paused' ? { t: 'state', s: o.s, msg: typeof o.msg === 'string' ? o.msg : undefined } : null
+      return o.s === 'ok' || o.s === 'secure_desktop' || o.s === 'paused' || o.s === 'elevated_window' ? { t: 'state', s: o.s, msg: typeof o.msg === 'string' ? o.msg : undefined } : null
     case 'err':
       return typeof o.code === 'string' ? { t: 'err', code: o.code } : null
     case 'q':

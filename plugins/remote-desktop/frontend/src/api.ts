@@ -94,9 +94,21 @@ export function codeFormatOk(raw: string): boolean {
   return /^[\d\s-]*$/.test(raw) && raw.replace(/\D/g, '').length === 9
 }
 
+/** 오류 객체의 HTTP 상태 코드($fetch 오류는 status 또는 statusCode) */
+export function errStatus(e: unknown): number | undefined {
+  if (!e || typeof e !== 'object') return undefined
+  return (e as { status?: number }).status ?? (e as { statusCode?: number }).statusCode
+}
+
+/** 다시 시도해도 결과가 바뀌지 않는 세션 조회 오류 — 403(모듈 꺼짐·권한 회수), 404(세션 없음·요청자 아님) */
+export function isSessionGone(e: unknown): boolean {
+  const s = errStatus(e)
+  return s === 403 || s === 404
+}
+
 /** 서버 오류 → 시안 오류 종류 */
 export function joinErrorKind(e: unknown): 'format' | 'no_match' | 'expired' | 'tooMany' | 'other' {
-  const status = (e as { status?: number; statusCode?: number }).status ?? (e as { statusCode?: number }).statusCode
+  const status = errStatus(e)
   if (status === 429) return 'tooMany'
   const d = (e as { data?: { detail?: unknown } }).data?.detail as { code?: string } | undefined
   if (d && (d.code === 'format' || d.code === 'no_match' || d.code === 'expired')) return d.code

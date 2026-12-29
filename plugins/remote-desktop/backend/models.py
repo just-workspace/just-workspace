@@ -33,6 +33,10 @@ class RemoteDevice(PluginBase):
     owner_id: Mapped[str] = mapped_column(String(36), index=True)
     name: Mapped[str] = mapped_column(String(100))
     platform: Mapped[str] = mapped_column(String(32), default="")
+    #: 데스크톱 앱 설치본 식별자(앱 최초 실행 시 생성한 UUID). 같은 호스트 이름의 PC 두 대를 구별한다.
+    #: 구버전 앱은 전송하지 않으므로 비어 있을 수 있다(이 경우 소유자·이름·플랫폼으로 찾는다).
+    #: 기존 테이블에는 router._ensure_tables 가 열을 추가한다.
+    install_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     #: 사람이 읽는 OS 이름(앱이 전송) — 예: "Windows 11", "Windows Server 2022"
     os_name: Mapped[str] = mapped_column(String(64), default="")
     #: 소유자가 앱에서 활성화한 "원격 접속 허용" — 비활성 상태면 접속 요청 자체를 수신하지 않음

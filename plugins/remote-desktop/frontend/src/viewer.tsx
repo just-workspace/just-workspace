@@ -10,9 +10,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Room, RoomEvent, Track, type Participant, type RemoteTrack, type RemoteVideoTrack } from 'livekit-client'
 import { UiButton, UiIcon, UiIconButton, UiMenu, UiStatusDot, UiTooltip, addToast } from '@jw/ui'
-import type { RemoteApi, RemoteLivekit } from './api'
+import { isSessionGone, type RemoteApi, type RemoteLivekit } from './api'
 import { fmtDuration, hasKey, type T } from './i18n'
-import { ClipboardRequest, decodeHost, encode, fmtRate, isLossy, isReleaseCombo, keyMsg, mouseButton, pointerToRatio, QUALITY_MODES, qualityOf, summarizeStats, TOPIC, wheel, type HostMsg, type QualityMode, type SpecialKey, type StreamStats, type ViewerMsg } from './protocol'
+import { ClipboardRequest, decodeHost, encode, fmtRate, isLossy, isReleaseCombo, keyMsg, mouseButton, pointerToRatio, QUALITY_MODES, qualityOf, summarizeStats, TOPIC, wheel, type HostMsg, type HostState, type QualityMode, type SpecialKey, type StreamStats, type ViewerMsg } from './protocol'
 
 /** 선택한 화질은 이 브라우저에 저장한다(다음 접속에도 적용) */
 const Q_KEY = 'rd.quality'
@@ -26,6 +26,10 @@ export interface ViewerRequest { sessionId: string; title: string }
 
 const MAX_RETRY = 5
 const RETRY_DELAY_S = [2, 4, 6, 8, 10]
+/** 연결 중(방 입장 후 영상 트랙 대기 포함) 상한 — 넘으면 세션 상태를 다시 판정하고 재연결 단계로 넘어간다 */
+const CONNECT_TIMEOUT_MS = 45_000
+/** 연결된 동안 서버 세션 상태를 다시 보는 주기 — 서버가 종료한 세션(권한 회수·모듈 끄기·관리자 종료)에서 나온다 */
+const LIVE_CHECK_MS = 15_000
 const STAGE_BG = 'hsl(var(--stage))'
 
 function Centered({ children }: { children: React.ReactNode }) {
@@ -50,7 +54,8 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
   const [mode, setMode] = useState<QualityMode>(savedMode)
   /** 호스트의 화질 모드 지원 여부(info.q 수신 여부). null = 미확인, false = 구버전 호스트 */
   const [hostQ, setHostQ] = useState<boolean | null>(null)
-  const [hostState, setHostState] = useState<'ok' | 'secure_desktop' | 'paused'>('ok')
+  const [lowCap, setLowCap] = useState(false)
+  const [hostState, setHostState] = useState<HostState>('ok')
   const [mons, setMons] = useState<Array<{ i: number; name: string }>>([])
   const [curMon, setCurMon] = useState(0)
   const [hostClip, setHostClip] = useState<string | null>(null)
@@ -69,6 +74,10 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
   const closingRef = useRef(false)
   const retryTimer = useRef<ReturnType<typeof setInterval> | null>(null)
   const pollStop = useRef(false)
+  /** 연결 시도 세대 — 시간 초과로 버린 시도의 늦은 결과가 새 시도를 덮지 않게 */
+  const genRef = useRef(0)
+  /** 지금 몇 번째 재연결 시도인가(0 = 첫 연결) */
+  const attemptN = useRef(0)
 
   const send = useCallback((msg: ViewerMsg) => {
     const room = roomRef.current
@@ -122,7 +131,7 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
     const room = new Room({ adaptiveStream: false, dynacast: false })
     roomRef.current = room
     room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _pub, participant: Participant) => {
-      if (participant.identity !== peerRef.current || track.kind !== Track.Kind.Video) return
+      if (roomRef.current !== room || participant.identity !== peerRef.current || track.kind !== Track.Kind.Video) return
       trackRef.current = track as RemoteVideoTrack
       if (videoRef.current) track.attach(videoRef.current)
       setPhase('live')
@@ -135,9 +144,9 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
       if (closingRef.current || roomRef.current !== room || topic !== TOPIC || participant?.identity !== peerRef.current) return
       const m: HostMsg | null = decodeHost(payload)
       if (!m) return
-      if (m.t === 'info') { setMons(m.mons); setCurMon(m.cur); setHostQ(m.q != null) }
+      if (m.t === 'info') { setMons(m.mons); setCurMon(m.cur); setHostQ(m.q != null); setLowCap(m.cap === 'low') }
       else if (m.t === 'q') setHostQ(true)
-      // [받기]를 누른 뒤 10초 안의 첫 응답만 받는다. 요청하지 않은 'clip' 은 버린다(SEC-07).
+      // [받기]를 누른 뒤 10초 안의 첫 응답만 받는다. 요청하지 않은 'clip' 은 버린다.
       // 받은 값은 곧바로 내 클립보드에 쓰고, 브라우저가 막으면 미리보기로 남겨 직접 복사하게 한다.
       else if (m.t === 'clip' && clipRequest.current.consume()) {
         const text = m.text
@@ -147,7 +156,8 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
       else if (m.t === 'err') addToast('warning', hasKey(`err.${m.code}`) ? t(`err.${m.code}`) : t('err.generic'))
     })
     room.on(RoomEvent.ParticipantDisconnected, (p: Participant) => {
-      if (p.identity === peerRef.current && !closingRef.current) void lost()
+      // 버린 방(시간 초과로 떼어 낸 방)의 정리 이벤트는 무시한다
+      if (p.identity === peerRef.current && !closingRef.current && roomRef.current === room) void lost()
     })
     room.on(RoomEvent.Disconnected, () => {
       if (!closingRef.current && roomRef.current === room) void lost()
@@ -172,6 +182,7 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
   attempt.current = (n: number) => {
     if (closingRef.current) return
     if (retryTimer.current) clearInterval(retryTimer.current)
+    attemptN.current = n
     if (n > MAX_RETRY) { setPhase('failed'); return }
     setPhase('reconnecting')
     let s = RETRY_DELAY_S[n - 1] ?? 10
@@ -188,12 +199,30 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
   const reconnectNow = async (n: number) => {
     if (retryTimer.current) clearInterval(retryTimer.current)
     setPhase('connecting')
+    const gen = ++genRef.current
     const ok = await connect()
+    if (gen !== genRef.current) return  // 시간 초과로 버린 시도
     if (!ok && !closingRef.current) {
-      const r = await api.session(sessionId).catch(() => null)
+      let gone = false
+      const r = await api.session(sessionId).catch((e) => { gone = isSessionGone(e); return null })
+      if (gone) { serverEnded('ended'); return }
       if (r && r.session.status !== 'active') { setPhase(r.session.status === 'ended' ? 'ended' : 'denied'); return }
       attempt.current(n + 1)
     }
+  }
+
+  /** 서버가 이미 종료한 세션 — 방을 나오고 종료 화면으로(서버 종료 호출은 하지 않는다) */
+  const serverEnded = (status: string) => {
+    if (closingRef.current) return
+    closingRef.current = true
+    pollStop.current = true
+    genRef.current += 1
+    if (retryTimer.current) clearInterval(retryTimer.current)
+    uncapture()
+    const room = roomRef.current
+    roomRef.current = null
+    void room?.disconnect().catch(() => { /* 무시 */ })
+    setPhase(status === 'denied' || status === 'expired' ? 'denied' : 'ended')
   }
 
   // ── B: 승인 대기 → 활성/거부 ──
@@ -204,7 +233,14 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
       for (;;) {
         if (!alive || pollStop.current) return
         let s
-        try { s = (await api.session(sessionId)).session } catch { await new Promise(r => setTimeout(r, 1500)); continue }
+        try {
+          s = (await api.session(sessionId)).session
+        } catch (e) {
+          // 403(모듈 꺼짐·권한 회수)·404(세션 없음)는 다시 물어도 같다 — 대기를 종료한다. 그 밖(네트워크)은 다시 시도
+          if (isSessionGone(e)) { serverEnded('ended'); return }
+          await new Promise(r => setTimeout(r, 1500))
+          continue
+        }
         if (s.status === 'pending' || s.status === 'waiting_code') {
           const until = s.expires_at ? new Date(s.expires_at).getTime() : Date.now()
           setLeft(Math.max(0, Math.round((until - Date.now()) / 1000)))
@@ -213,8 +249,9 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
         }
         if (s.status === 'active') {
           setPhase('connecting')
+          const gen = ++genRef.current
           const ok = await connect()
-          if (!ok && alive) attempt.current(1)
+          if (!ok && alive && gen === genRef.current) attempt.current(1)
           return
         }
         setPhase(s.status === 'ended' ? 'ended' : 'denied')
@@ -227,6 +264,45 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId])
+
+  // ── A: 연결 중 상한 — 방에는 들어갔는데 상대 영상이 오지 않는 경우도 여기서 빠져나온다 ──
+  useEffect(() => {
+    if (phase !== 'connecting') return
+    const id = setTimeout(() => {
+      if (closingRef.current) return
+      void (async () => {
+        let gone = false
+        const r = await api.session(sessionId).catch((e) => { gone = isSessionGone(e); return null })
+        if (closingRef.current) return
+        if (gone || (r && r.session.status !== 'active')) { serverEnded(gone ? 'ended' : r!.session.status); return }
+        // 아직 active — 지금 시도를 버리고 다음 재연결로(이전 방의 끊김 이벤트가 다시 재연결을 호출하지 않게 먼저 떼어 낸다)
+        genRef.current += 1
+        const room = roomRef.current
+        roomRef.current = null
+        void room?.disconnect().catch(() => { /* 무시 */ })
+        uncapture()
+        attempt.current(attemptN.current + 1)
+      })()
+    }, CONNECT_TIMEOUT_MS)
+    return () => clearTimeout(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase])
+
+  // ── 연결됨: 서버 세션 상태 확인(15초) — 서버가 종료한 세션이면 방을 나온다 ──
+  useEffect(() => {
+    if (phase !== 'live') return
+    attemptN.current = 0
+    const id = setInterval(async () => {
+      try {
+        const r = await api.session(sessionId)
+        if (r.session.status !== 'active') serverEnded(r.session.status)
+      } catch (e) {
+        if (isSessionGone(e)) serverEnded('ended')
+      }
+    }, LIVE_CHECK_MS)
+    return () => clearInterval(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase])
 
   // ── C: 연결 품질·화면 정보(2초) — 비트레이트·손실은 직전 표본과의 차이 ──
   useEffect(() => {
@@ -528,7 +604,25 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
               </Centered>
             </div>
           )}
-          {phase === 'live' && hostState !== 'secure_desktop' && quality === 'slow' && (
+          {phase === 'live' && hostState === 'elevated_window' && (
+            <div role="status" style={{ position: 'absolute', left: 12, right: 12, top: 12, display: 'flex', alignItems: 'flex-start', gap: 8, padding: '10px 12px', borderRadius: 10, background: 'hsl(var(--card))', border: '1px solid hsl(var(--warning) / 0.4)' }}>
+              <UiIcon name="shield" style={{ width: 16, height: 16, flexShrink: 0, marginTop: 2, color: 'hsl(var(--warning))' }} />
+              <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <span style={{ fontSize: 13, lineHeight: '20px', fontWeight: 600 }}>{t('viewer.elevatedTitle')}</span>
+                <span style={{ fontSize: 12, lineHeight: '18px', color: 'hsl(var(--muted-foreground))' }}>{t('viewer.elevatedSub')}</span>
+              </span>
+            </div>
+          )}
+          {phase === 'live' && hostState === 'ok' && lowCap && (
+            <div role="status" style={{ position: 'absolute', left: 12, right: 12, top: 12, display: 'flex', alignItems: 'flex-start', gap: 8, padding: '10px 12px', borderRadius: 10, background: 'hsl(var(--card))', border: '1px solid hsl(var(--warning) / 0.4)' }}>
+              <UiIcon name="alert-triangle" style={{ width: 16, height: 16, flexShrink: 0, marginTop: 2, color: 'hsl(var(--warning))' }} />
+              <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <span style={{ fontSize: 13, lineHeight: '20px', fontWeight: 600 }}>{t('viewer.lowCapTitle')}</span>
+                <span style={{ fontSize: 12, lineHeight: '18px', color: 'hsl(var(--muted-foreground))' }}>{t('viewer.lowCapSub')}</span>
+              </span>
+            </div>
+          )}
+          {phase === 'live' && hostState !== 'secure_desktop' && hostState !== 'elevated_window' && quality === 'slow' && (
             <div role="status" style={{ position: 'absolute', left: 12, right: 12, bottom: 12, display: 'flex', alignItems: 'flex-start', gap: 8, padding: '10px 12px', borderRadius: 10, background: 'hsl(var(--card))', border: '1px solid hsl(var(--warning) / 0.4)' }}>
               <UiIcon name="alert-triangle" style={{ width: 16, height: 16, flexShrink: 0, marginTop: 2, color: 'hsl(var(--warning))' }} />
               <span style={{ fontSize: 13, lineHeight: '20px' }}>{t('viewer.slow')}</span>

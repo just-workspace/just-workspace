@@ -18,6 +18,8 @@ CONSENT_TTL = timedelta(seconds=30)    # 피지원자/소유자 동의 대기
 ACTIVE_HEARTBEAT = timedelta(seconds=90)  # active 세션: 호스트 롱폴링이 이 시간 내에 재수신되어야 유지됨
 ONLINE_WINDOW = timedelta(seconds=60)  # 기기 온라인 판정(마지막 롱폴링)
 TOKEN_TTL = timedelta(minutes=10)      # LiveKit 입장 토큰 — 입장 후에는 서버가 갱신
+ACTIVE_MAX = timedelta(hours=12)       # active 세션 최대 지속 시간 — 하트비트로 무기한 연장되지 않게 하는 상한
+REAP_INTERVAL_S = 60                   # 만료 시각을 경과한 세션을 일괄 정리하는 주기(초)
 MAX_CODE_ATTEMPTS = 5                  # 동일 코드를 대상으로 한 오류 입력(한 자리만 다른 코드) 상한 — 초과 시 해당 코드 폐기
 
 HOST_PREFIX = "rd-host-"

@@ -43,6 +43,7 @@ describe('remote protocol (viewer)', () => {
   it('decodes only well-formed host messages', () => {
     const e = (o: unknown) => new TextEncoder().encode(JSON.stringify(o))
     expect(decodeHost(e({ t: 'state', s: 'secure_desktop' }))).toEqual({ t: 'state', s: 'secure_desktop', msg: undefined })
+    expect(decodeHost(e({ t: 'state', s: 'elevated_window' }))).toEqual({ t: 'state', s: 'elevated_window', msg: undefined })
     expect(decodeHost(e({ t: 'state', s: 'pwned' }))).toBeNull()
     expect(decodeHost(e({ t: 'err', code: 'cad_unsupported' }))).toEqual({ t: 'err', code: 'cad_unsupported' })
     expect(decodeHost(e({ t: 'info', w: 1920, h: 1080, mons: [], cur: 0 }))?.t).toBe('info')
@@ -97,6 +98,9 @@ describe('화질·통계', () => {
     const enc8 = (o: unknown) => new TextEncoder().encode(JSON.stringify(o))
     expect(decodeHost(enc8({ t: 'info', w: 1, h: 1, mons: [], cur: 0, q: 'sharp' }))).toMatchObject({ q: 'sharp' })
     expect(decodeHost(enc8({ t: 'info', w: 1, h: 1, mons: [], cur: 0 }))).toMatchObject({ q: undefined })
+    // 저화질 대체 캡처 표시 — 'low' 만 받고 나머지는 버린다
+    expect(decodeHost(enc8({ t: 'info', w: 1, h: 1, mons: [], cur: 0, cap: 'low' }))).toMatchObject({ cap: 'low' })
+    expect(decodeHost(enc8({ t: 'info', w: 1, h: 1, mons: [], cur: 0, cap: 'x' }))).toMatchObject({ cap: undefined })
     expect(decodeHost(enc8({ t: 'q', m: 'smooth' }))).toEqual({ t: 'q', m: 'smooth' })
     expect(decodeHost(enc8({ t: 'q', m: 'ultra' }))).toBeNull()
   })

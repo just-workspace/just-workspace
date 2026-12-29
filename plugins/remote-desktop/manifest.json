@@ -7,6 +7,8 @@
   "author": "just-workspace",
   "icon": "monitor",
   "route": "/p/remote-desktop",
+  "order": 10,
+  "category": "tools",
   "api_prefix": "/api/plugins/remote-desktop",
   "requires": [],
   "zones": ["meetings"],

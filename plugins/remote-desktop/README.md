@@ -20,7 +20,7 @@ Just Workspace 에 기본 포함되어 배포되는 플러그인이다. 브라�
 | 호스트 | 데스크톱 앱(로그인) — 설정 › 원격 접속 › "원격 접속 허용" | 포터블 `RemoteSupport.exe`(계정 없음) |
 | 접속 주체 | 소유자 또는 관리자(회원) | 코드를 전달받은 회원 |
 | 접속 허용 조건 | 화면 앞 사용자의 [허용] 선택(30초 이내). 무인 접속은 **소유자 본인 요청 + 앱 설정 + 서버 설정**의 세 조건을 모두 충족하는 경우에 한함 | 지원 프로그램에 표시된 9자리 코드(5분·1회) + 피지원자의 [허용] |
-| 종료 | 막대 [끊기], 뷰어 [끊기], 앱 종료, 하트비트 중단(90초) | 동일 + 프로그램을 종료하면 코드·세션 모두 무효 |
+| 종료 | 막대 [끊기], 뷰어 [끊기], 앱 종료, 하트비트 중단(90초), 최대 지속 시간(12시간), 기기 해지, 계정 정지·권한 회수, 모듈 비활성화 | 동일 + 프로그램을 종료하면 코드·세션 모두 무효. 지원자가 60초 동안 입장하지 않거나 퇴장 후 60초 이내에 돌아오지 않으면 종료 |
 
 ## 보안 설계 사항
 
@@ -32,6 +32,13 @@ Just Workspace 에 기본 포함되어 배포되는 플러그인이다. 브라�
 - **접속 중 막대**는 항상 위·닫기 없음이며, [끊기]가 즉시 종료를 수행한다. 막대는 화면 송출에서 제외된다(setContentProtection).
 - **LiveKit 토큰 범위:** 호스트 = `screen_share` 트랙만 송출 + 데이터, 뷰어 = 송출 금지·구독 + 데이터. 방 이름은 세션마다 무작위로 생성하며,
   토큰의 유효 기간은 10분이다. 종료 시 방을 닫고(잔여 토큰으로 재접속하더라도 상대가 없음) 뷰어 토큰을 재발급하지 않는다. 관리자도 **타인의 세션 화면에는 접속할 수 없다**(요청자 한정).
+- **세션 상태는 조건부 갱신으로만 변경한다.** 동의·취소·만료·코드 입력이 겹쳐도 먼저 커밋된 요청만 유효하다. 같은 기기의 접속 요청은 기기 행을 잠그고
+  처리하므로 진행 중인 세션은 하나이다. 같은 요청자가 다시 접속하면 이전 세션을 종료하고 새 요청을 받는다.
+- **주기 정리(60초).** 조회하는 클라이언트가 없어도 만료된 세션, 정지·삭제된 계정 또는 권한을 상실한 요청자의 세션을 종료하고 LiveKit 방을 닫는다.
+- **해지된 기기는 자동으로 복원되지 않는다.** 앱의 자동 재등록은 `409 device_revoked` 로 거부되며, 앱은 원격 접속 허용을 끈다. 사용자가 앱 설정에서 다시 켜면
+  새 기기로 등록되고 원격 허용·무인 접속은 꺼진 상태로 시작한다.
+- **기기는 설치본 식별자(`install_id`)로 구별한다.** 호스트 이름이 같은 PC 가 서로의 비밀을 교체하지 않는다.
+- **계정을 삭제하면** 해당 사용자의 기기와 접속 기록을 삭제한다. 감사 기록은 유지한다.
 - **데이터 채널 입력은 신뢰하지 않는다.** 호스트가 형식·범위를 검사하고, 키는 `KeyboardEvent.code` 허용 목록 → 스캔코드 표로만 변환하며,
   종류별 속도 제한(이동 240/초, 그 밖 60/초)을 적용하고, 상대 정체성에서 발신된 메시지만 수신한다. 연결 종료 시 눌린 상태의 키·버튼을 전부 해제한다.
 - **호스트 클립보드는 자동으로 전송되지 않는다.** 뷰어가 [클립보드 받기](`clipreq`)를 선택한 경우에만 텍스트를 1회 전송한다(최대 10만 자, 초당 1회).
@@ -49,13 +56,13 @@ Just Workspace 에 기본 포함되어 배포되는 플러그인이다. 브라�
 호스트(`X-Remote-Host: <기기 id>:<비밀>`): `GET /host/poll?wait&known` · `POST /host/sessions/{id}/decision {allow}` · `POST /host/sessions/{id}/end`
 
 지원 프로그램(익명 → `X-Remote-Support: <세션 id>:<비밀>`): `POST /support/code` · `GET /support/poll?wait&since`
-· `POST /support/decision {allow}` · `POST /support/end` · `GET /support/download`(익명 다운로드)
+· `POST /support/decision {allow, heartbeat}` · `POST /support/end` · `GET /support/download`(익명 다운로드)
 
 데이터 채널 프로토콜: 뷰어 `frontend/src/protocol.ts`, 호스트 `apps/desktop/src/main/remote/protocol.ts`(동일 형식, 호스트가 검증).
 
 ## 데이터 저장
 
-플러그인 전용 DeclarativeBase 를 사용하며 최초 요청 시 `create_all` 을 수행한다 — `plugin_remote_devices` · `plugin_remote_sessions` · `plugin_remote_audit`.
+플러그인 전용 DeclarativeBase 를 사용하며 기동 또는 최초 요청 시 `create_all` 과 추가된 열의 반영을 수행한다(PostgreSQL advisory lock 으로 직렬화) — `plugin_remote_devices` · `plugin_remote_sessions` · `plugin_remote_audit`.
 코어 마이그레이션은 없다.
 
 ## 빌드·테스트
@@ -84,6 +91,13 @@ cd apps/desktop && JW_SERVER_URL=https://<도메인> npm run dist:support
 5. 1회성 지원을 사용하려면 `npm run dist:support` 산출물(`release-support/remote-support.exe`)을 서버 저장소의 `apps/remote-support.exe` 로 업로드한다
    (`docker cp … ws-backend:/storage/apps/remote-support.exe`) → 웹의 [지원 프로그램 다운로드]가 동작한다.
 
+### 앱·서버의 버전 조합
+
+| 조합 | 동작 |
+|---|---|
+| 앱 0.5.6(1.1.0) + 새 서버 | 등록·접속·1회성 지원이 동작한다. 연결 후 폴링하지 않는 0.5.6 의 지원 프로그램에는 하트비트 만료를 적용하지 않는다. **해지한 기기를 다시 등록하려면 앱을 업데이트해야 한다** |
+| 새 앱 + 1.1.0 서버 | 등록·접속·1회성 지원이 동작한다. 서버가 `install_id`·`reenable`·`heartbeat` 를 무시하므로 해지된 기기의 자동 복원 등 서버 쪽 동작은 1.1.0 과 같다 |
+
 ### 검증 절차
 
 1. PC A 데스크톱 앱: 설정 › 원격 접속 › 허용 활성화 → 웹 /p/remote-desktop 의 내 기기에 온라인으로 표시되는지 확인.
@@ -101,4 +115,4 @@ cd apps/desktop && JW_SERVER_URL=https://<도메인> npm run dist:support
 - 파일 전송(워크스페이스 파일 모듈 경유), 다중 모니터 동시 보기, 세션 녹화(선택·고지), 지연 측정 표시.
 - macOS(CGEvent·화면 기록 권한)·Linux(XTest/uinput, Wayland 포털) 입력 주입 — 인터페이스만 정의되어 있으며 동작하지 않는다(호스트는 Windows 한정).
 - 포터블 프로그램 코드 서명, 데스크톱 앱 자동 업데이트 서명 검증.
-- 관리 화면(세션·감사 목록 UI), 기기별 접근 정책(그룹), 세션 최대 시간.
+- 관리 화면(세션·감사 목록 UI), 기기별 접근 정책(그룹).

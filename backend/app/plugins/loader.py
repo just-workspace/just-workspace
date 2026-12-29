@@ -10,7 +10,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
-from app.modules.registry import parse_plugin_order, plugin_sort_key, register_plugin_module
+from app.modules.registry import parse_plugin_category, parse_plugin_order, plugin_sort_key, register_plugin_module
 
 logger = logging.getLogger(__name__)
 
@@ -240,6 +240,12 @@ async def load_plugins(app: FastAPI) -> None:
             # 레일·메뉴·플러그인 목록 순서(정수, 작을수록 상위). 없으면 None → 폴더 이름순으로 후순위
             "order": parse_plugin_order(manifest.get("order")),
         }
+        # 레일·메뉴의 묶음(creative · security · tools 등). 없거나 형식에 맞지 않으면 레지스트리의 기본값(기타)을 적용한다
+        category = parse_plugin_category(manifest.get("category"))
+        if category:
+            plugin_meta["category"] = category
+        elif "category" in manifest:
+            logger.warning("[Plugins] %s: category 는 영문 소문자·숫자·하이픈이어야 합니다(%r) — 무시", plugin_id, manifest["category"])
         if "order" in manifest and plugin_meta["order"] is None:
             logger.warning("[Plugins] %s: order 는 정수여야 합니다(%r) — 무시", plugin_id, manifest["order"])
         register_plugin_module(plugin_meta)

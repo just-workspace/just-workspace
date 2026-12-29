@@ -113,3 +113,33 @@ async def test_startup_hook_runs_for_enabled_plugins_only(monkeypatch):
     monkeypatch.setattr(registry, "is_module_enabled", lambda pid: pid != "b")
     await loader.run_startup_hooks()
     assert called == ["a:on_startup", "c:on_startup"]
+
+
+def test_parse_plugin_category():
+    from app.modules.registry import parse_plugin_category
+
+    assert parse_plugin_category("security") == "security"
+    assert parse_plugin_category(" Tools ") == "tools"
+    assert parse_plugin_category("creative-2") == "creative-2"
+    for bad in (None, 1, True, "", "보안", "a b", "x" * 40, "-x", "tools\n1", ["tools"]):
+        assert parse_plugin_category(bad) is None
+
+
+@pytest.mark.anyio
+async def test_manifest_category_reaches_module_list(tmp_path, monkeypatch):
+    """manifest "category" → 모듈 목록의 category(레일 묶음). 없거나 형식에 맞지 않으면 plugin."""
+    base = tmp_path / "plugins"
+    for folder, category in (("a", "security"), ("b", None), ("c", "보안")):
+        _make_plugin(base, folder, f"p{folder}")
+        if category is not None:
+            path = base / folder / "manifest.json"
+            path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "category": category}), encoding="utf-8")
+
+    async def _flag(plugin_id, set_to=None):
+        return True
+
+    monkeypatch.setattr(loader, "PLUGIN_DIRS", [base])
+    monkeypatch.setattr(loader, "_installed_flag", _flag)
+    monkeypatch.setattr(registry, "_plugin_modules", [])
+    await loader.load_plugins(FastAPI())
+    assert {p["id"]: registry._category_for(p) for p in registry._plugin_modules} == {"pa": "security", "pb": "plugin", "pc": "plugin"}

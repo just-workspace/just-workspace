@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 from functools import wraps
 from typing import Any
 
@@ -169,7 +170,7 @@ _CATEGORY_BY_ID: dict[str, str] = {
 
 
 def _category_for(mod: dict[str, Any]) -> str:
-    """모듈 카테고리: 명시 category → builtin 맵 → 플러그인 기본값(ai/콘텐츠 성격)."""
+    """모듈 카테고리: 명시 category → builtin 맵 → 기본값 plugin("기타" 묶음)."""
     if mod.get("category"):
         return mod["category"]
     return _CATEGORY_BY_ID.get(mod["id"], "plugin")
@@ -198,6 +199,18 @@ def parse_plugin_order(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int):
         return None
     return value
+
+
+_CATEGORY_RE = re.compile(r"[a-z][a-z0-9-]{0,31}")
+
+
+def parse_plugin_category(value: Any) -> str | None:
+    """manifest "category" → 레일·메뉴의 묶음 이름(영문 소문자·숫자·하이픈, 32자 이하). 형식에 맞지 않으면 None.
+    묶음의 판정은 화면(useNav)이 이 값만으로 수행한다."""
+    if not isinstance(value, str):
+        return None
+    name = value.strip().lower()
+    return name if _CATEGORY_RE.fullmatch(name) else None
 
 
 def plugin_sort_key(meta: dict[str, Any]) -> tuple[int, int]:

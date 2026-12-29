@@ -54,6 +54,7 @@ CHECK_INTERVAL = 6 * 3600
 CHECK_JITTER = 1800
 HANDOFF_WAIT = 300
 KEEP_RUNNING = ("postgres", "redis", "nginx", "certbot")      # 롤백의 stop 단계에서 중지하지 않는 대상
+REVERT_REQUIRED = ("postgres", "redis", "frontend-react", "nginx", "backend")     # 롤백·복원의 완료에 반드시 필요한 서비스
 LAST = ("frontend-react", "nginx", "backend")                # switch 에서 최후에 교체하는 대상(이 순서)
 OUR_PREFIX = "just-workspace-"
 FLAG_REL = "nginx/state/maintenance.on"
@@ -1260,16 +1261,26 @@ class UpdateManager:
             self.sleep(3)
             waited += 3
 
-    def _bring_up(self, log) -> None:
-        """컨테이너를 현재 스택 파일에 맞춘다 — 구역, 프런트, nginx, 그리고 **backend 를 최후에**."""
+    def _bring_up(self, log, *, revert: bool = False) -> None:
+        """컨테이너를 현재 스택 파일에 맞춘다 — 구역, 프런트, nginx, 그리고 **backend 를 최후에**.
+
+        revert(롤백·복원)에서는 구역 서비스의 준비를 기다리지 않는다. 문서 편집기 하나가 기동하지 못하여 화면과 backend 가 중지된 채로
+        남으면 모든 사용자가 접속할 수 없다. 구역 서비스의 상태는 확인 단계가 판정한다(_verify).
+        """
         r = self.docker.compose("config", "-q", timeout=120)
         if not r.ok:
             raise fail("compose_invalid", r.err)
         services = self._services()
         others = [s for s in services if s not in LAST]
-        self._up(others, log)
+        if revert and "onlyoffice" in others:
+            # 중지했던 문서 편집기를 그대로 다시 시작하면 이전 실행의 PID 파일 때문에 기동하지 않을 수 있다(docker-compose.yml 의
+            # onlyoffice.entrypoint). 되돌린 이전 버전의 스택 파일에는 그 조치가 없으므로 컨테이너를 새로 생성한다
+            self._up([s for s in others if s != "onlyoffice"], log)
+            self._up(["onlyoffice"], log, recreate=True)
+        else:
+            self._up(others, log)
         for svc in others:
-            if svc != "certbot":
+            if svc != "certbot" and (not revert or svc in REVERT_REQUIRED):
                 self._wait_ready(f"ws-{svc}")
         self._up(["frontend-react"], log)
         self._up(["nginx"], log, recreate=True)       # 설정 파일을 bind mount 하므로 재생성해야 새 파일이 반영된다
@@ -1360,12 +1371,23 @@ class UpdateManager:
             pass
         return ""
 
-    def _verify(self, version: str, step: dict, log, manifest: rel.Manifest | None) -> None:
+    def _not_ready(self, services: list[str], timeout: float) -> list[str]:
+        """상한 내에 준비되지 않은 서비스. 상한은 전체에 한 번 적용한다."""
+        waited = 0.0
+        while True:
+            states = {s: self.docker.container_status(f"ws-{s}") for s in services}
+            left = [s for s, st in states.items() if not (st["running"] and st["health"] in ("", "healthy"))]
+            if not left or waited >= timeout:
+                return left
+            self.sleep(3)
+            waited += 3
+
+    def _verify(self, version: str, step: dict, log, manifest: rel.Manifest | None, *, revert: bool = False) -> None:
         if self.own_version != version:
             raise fail("installer_version_mismatch", installer=self.own_version, expected=version)
         services = self._services()
         for svc in services:
-            if svc != "certbot":
+            if svc != "certbot" and (not revert or svc in REVERT_REQUIRED):
                 self._wait_ready(f"ws-{svc}", 300)
         # backend 컨테이너가 해당 버전의 이미지로 실행 중인지 확인 — 이미지 id 는 저장 방식에 따라 표기가 상이하므로 이름으로 판정한다
         running = ((self.docker.inspect("container", "ws-backend") or {}).get("Config") or {}).get("Image") or ""
@@ -1387,10 +1409,15 @@ class UpdateManager:
         target = manifest.db_schema if manifest is not None and isinstance(manifest.db_schema, int) else None
         if target is not None and schema.get("current") not in (None, target):
             raise fail("schema_mismatch", current=schema.get("current"), required=target)
+        # 롤백·복원: 구역 서비스가 준비되지 않아도 완료하고 주의로 기록한다. 실패로 종료하면 점검 모드가 해제되지 않는다
+        missing = self._not_ready([s for s in services if s != "certbot" and s not in REVERT_REQUIRED], 300) if revert else []
+        if missing:
+            step["detail"]["warnings"] = [{"key": "services_not_ready", "vars": {"services": ", ".join(f"ws-{s}" for s in missing)}}]
+            log("주의: 준비되지 않은 서비스가 있습니다 — " + ", ".join(f"ws-{s}" for s in missing))
         # 문서 구역: 문서 서버가 편집 요청을 처리할 수 있게 된 후 완료로 판정한다(완료 직후 첫 문서 열기의 502 방지).
         # 상한 내에 준비되지 않으면 주의로 기록하고 완료한다 — 문서 서버의 기동 지연은 롤백 사유가 아니다.
-        if "onlyoffice" in services and not eng.wait_docs_ready(self.engine.http, self.sleep, log):
-            step["detail"]["warnings"] = [{"key": "docs_not_ready", "vars": {}}]
+        if "onlyoffice" in services and "onlyoffice" not in missing and not eng.wait_docs_ready(self.engine.http, self.sleep, log):
+            step["detail"]["warnings"] = [*step["detail"].get("warnings", []), {"key": "docs_not_ready", "vars": {}}]
         step["detail"].update(version=version, schema_version=schema.get("current"))
         log(f"확인 완료: 버전 {version}, 스키마 {schema.get('current')}")
 
@@ -1596,7 +1623,7 @@ class UpdateManager:
             self._up(["backend", "frontend-react", "nginx"], log)
             self._wait_ready("ws-backend", 600)
             return
-        self._bring_up(log)
+        self._bring_up(log, revert=True)
         if self.own_version != target:
             point = self.point(job["ctx"].get("point") or "") or {}
             image = point.get("installer_image") or self.local_tag("installer", target)
@@ -1605,7 +1632,7 @@ class UpdateManager:
             self._handoff(job, step, image, target, log, env=point.get("installer_env"))
 
     def revert_verify(self, job: dict, step: dict, log) -> None:
-        self._verify(job["target_version"], step, log, None)
+        self._verify(job["target_version"], step, log, None, revert=True)
 
     # ─── 재시작 후 재개 ───
 

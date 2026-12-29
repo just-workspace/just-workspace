@@ -747,6 +747,33 @@ def test_rollback_rechecks_channel(host):
     assert available["state"] == "update" and available["version"] == "1.0.1"
 
 
+def test_rollback_finishes_without_optional_service(host, monkeypatch):
+    """구역 서비스가 기동하지 않아도 롤백은 화면과 backend 를 시작하고 완료한다. 이전 스택의 문서 편집기는 새로 생성한다."""
+    mgr = ready(host, "1.0.0", "1.0.1", db_schema=2)
+    host.fail_migrate = True
+    real = mgr.docker.container_status
+    monkeypatch.setattr(mgr.docker, "container_status", lambda name: {**real(name), "running": True, "health": "unhealthy"}
+                        if name == "ws-onlyoffice" else real(name))
+    job = mgr.apply("1.0.1", "now", None)
+    back = mgr.job_raw(job["rollback_job"])
+    assert back["status"] == "done" and mgr.current()["version"] == "1.0.0"
+    assert back["steps"][-1]["detail"]["warnings"] == [{"key": "services_not_ready", "vars": {"services": "ws-onlyoffice"}}]
+    assert not (host.paths.stack / "nginx/state/maintenance.on").exists()
+    ups = host.runner.find("compose", "up")
+    assert any("--force-recreate" in c and c[-1] == "onlyoffice" for c in ups)
+    assert any(c[-1] == "backend" for c in ups)
+
+
+def test_rollback_still_requires_database(host, monkeypatch):
+    mgr = ready(host, "1.0.0", "1.0.1", db_schema=2)
+    host.fail_migrate = True
+    real = mgr.docker.container_status
+    monkeypatch.setattr(mgr.docker, "container_status", lambda name: {**real(name), "running": True, "health": "unhealthy"}
+                        if name == "ws-postgres" else real(name))
+    job = mgr.apply("1.0.1", "now", None)
+    assert mgr.job_raw(job["rollback_job"])["status"] == "failed"
+
+
 def test_restore_failure_offers_only_retry(host):
     mgr = ready(host, "1.0.0", "1.0.1", db_schema=2)
     mgr, _ = run_to_end(host, mgr, lambda m: m.apply("1.0.1", "now", None))

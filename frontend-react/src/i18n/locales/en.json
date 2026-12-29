@@ -2473,6 +2473,10 @@
           "title": "The Git admin token is missing scopes",
           "body": "GITEA_TOKEN lacks the {scopes} scope, so Git is limited to read-only access to public repositories for every user. Issue a new token with a Gitea site administrator account and replace it."
         },
+        "services_not_ready": {
+          "title": "Some services are not ready",
+          "body": "The previous version was restored, but these services did not start: {services}. The related features are unavailable. Run docker logs <name> on the server to find the cause."
+        },
         "docs_not_ready": {
           "title": "The document server is not ready yet",
           "body": "Open a document in a few minutes to check. If it still does not open, see the document server container logs."

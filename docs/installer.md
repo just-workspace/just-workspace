@@ -581,6 +581,7 @@ node installer/e2e/rbi-session-ui.cjs --url https://<접속 주소> --addr <서�
 node installer/e2e/meeting-noise-ui.cjs --url https://<접속 주소> --addr <서버 주소> --password-file <파일>   # 노이즈 제거 토글
 # 화면 조작 방식(Playwright — 로컬 PC 에서 실행):
 node installer/e2e/wizard-ui.cjs --url https://<서버 주소>:8443 --token <설치 토큰> [--flow quick] [--width 390]
+node installer/e2e/first-login-ui.cjs --url https://<접속 주소> --addr <서버 주소> --password-file <파일>    # 마법사로 설치한 직후(OTP 앱을 등록하기 전)
 node installer/e2e/admin-zones-ui.cjs --url https://<접속 주소> --addr <서버 주소> --password-file <파일>
 installer/e2e/remote.sh <ssh 대상> run u-update setup u9 u1 u7 u2 u3     # 업데이트(모의 릴리스 환경 — 16절). 후속 단계: r103 u5 u4 u6 u8
 installer/e2e/remote.sh <ssh 대상> run u-from-110        # 1.1.0 에서 현재 소스로 업데이트(자동 롤백·업데이트·복원·재업데이트)
@@ -612,6 +613,7 @@ node installer/e2e/update-home-ui.cjs --url https://<접속 주소> --addr <서�
 | `u-from-public` | 공개된 이전 버전(기본 1.0.0-beta.2)의 이미지로 자동 발급 구성을 설치한 뒤 현재 소스의 빌드로 업데이트: 네트워크 미재생성(id 동일), 설치 관리자가 예약 주소(100번)로 재연결, 갱신 컨테이너가 35번으로 실행, 주소 중복 없음, 데이터 보존, 실행 중인 backend 와 일회용 실행의 공존, 도커 재시작 후 주소 유지 |
 | `meeting-noise-ui.cjs` | 가상 마이크를 사용하는 Chromium 으로 회의에 참가해: "노이즈 제거" 토글을 전환할 때마다 **송신 중인 마이크 트랙**의 `getSettings().noiseSuppression` 이 변경됨(Chromium 은 즉시 변경할 수 없어 트랙을 재획득한다 — 트랙 id 가 변경된다), 반향 제거는 유지, 마이크를 껐다 켜도 선택한 값 유지, 마이크가 꺼지면 토글 잠금 |
 | `wizard-ui.cjs` | 화면 조작으로 일반 설치(협업 프리셋·임시 인증서)와 빠른 설치를 완료 화면까지 수행 — 1280 폭과 390 폭. 토큰이 없는 주소·잘못된 토큰, 사전 점검 14항목, 구역·메모리 합계, 메일 레코드 표, 이어 하기, 요약, 적용, 잠금 화면. 콘솔 오류 없음 |
+| `first-login-ui.cjs` | 신규 설치의 관리자가 화면 조작만으로 OTP 앱을 등록하고 관리 화면에 들어감: 로그인 → 등록 화면으로 이동 → 다른 화면을 열어도 등록 화면으로 돌아옴 → 틀린 코드 거부 → 등록 → 복구 코드 10개 → 관리 화면 → 비밀번호와 OTP 앱 코드로 다시 로그인 |
 | `jw reinstall` | 설치된 서버에서 목록 확인 → `--yes` 로 삭제 후 신규 토큰으로 재시작 |
 | `restore` + `restore-ui.cjs` | 서버 이전: 협업 프리셋에 계정 2·파일·채팅·메일·일정·암호화된 값을 입력하고 전체 백업 → 서버를 체크포인트로 복원한 후 화면에서 업로드해 복원 → 기존 계정 로그인, 파일 해시, 채팅·메일·일정, DKIM 키, 암호화 값 복호, 설치 id, 잠금. 서버 경로 + 응답 파일(무인, 접속 주소 변경). 거부 경로(형식 불일치·손상·전송 중단·암호 없음/불일치/일치·상위 버전). 데이터 복원 중 DB 중지 → 실패 → 재시도로 완료. NFS: 로컬 선택·빈 공유·다른 설치의 공유 거부, 동일 공유 재연결 후 파일 유지 |
 | `admin-cert-ui.cjs` | 관리 › 로그인·보안 › SSL 인증서의 인증서 카드(임시 인증서 경고 → 사설 CA 인증서 업로드 → nginx 가 신규 인증서를 제공 → 서버 인증서 1장만 업로드한 경우의 보류 안내 → "CA 인증서 업로드" 창에서 무관한 파일 거부 → CA 인증서만 업로드해 연동이 완료되고 안내가 해제됨), 관리 › 시스템 › 구역의 연동 보류·다시 연동, 관리 › 인프라 › 저장소·백업의 상태 카드(설치 관리자 값, NFS 서버를 중지한 경우의 카드·알림 배너·파일 탭 안내와 복구) |

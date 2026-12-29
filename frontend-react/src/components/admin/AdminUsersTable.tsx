@@ -1,7 +1,8 @@
 /**
- * 관리 › 사용자 데스크톱 표(표).
- * 선택 항목이 있으면 표 헤더에 일괄 바(AdminUsersBulkBar)가 부착되고 표 상단 모서리의 둥글림이 제거된다.
- * th 36 11/600 · 행 48 · 이름/마지막 접속 ▲▼ 정렬 · 체크 40 · ⋮ 40. 상태 = 틴트 배지(+ 관리자 배지).
+ * 관리 › 사람·권한 › 사용자의 데스크톱 표.
+ * 열: 체크 40 · 사용자(이름·관리자 배지·아이디) · 이메일 · 그룹 · 로그인 방식 · 2단계 인증 · 마지막 로그인 · 상태 · ⋮ 40.
+ * 선택 항목이 있으면 표 헤더에 일괄 바(AdminUsersBulkBar)가 부착되고 표 상단 모서리의 둥글림이 제거된다. 이름·마지막 로그인은 정렬할 수 있다.
+ * 폭이 좁으면 표를 가로로 스크롤한다.
  */
 import type { ReactNode } from 'react'
 import { useI18n } from '~/i18n'
@@ -11,7 +12,7 @@ import { UiIcon } from '~/components/ui/Icon'
 import { UiAvatar } from '~/components/ui/Avatar'
 import { UiBadge } from '~/components/ui/Badge'
 import { UiMenu, type UiMenuItem } from '~/components/ui/Menu'
-import { fmtLast, groupNames, initialOf, nameOf, statusMeta, statusOf, type AdminUser, type UserSortKey } from './adminUsers'
+import { fmtLast, groupNames, initialOf, loginMethodLabels, mfaBadge, nameOf, statusMeta, statusOf, type AdminUser, type UserSortKey } from './adminUsers'
 
 export interface AdminUsersTableProps {
   /** 현재 페이지의 사용자 */
@@ -47,10 +48,10 @@ export function AdminUsersTable({ users, selected, sortKey, sortDir, menuItems, 
       {/* 일괄 바(선택 시 표 헤더에 부착) */}
       {selected.size > 0 && bulkBar}
 
-      <div className={cn('overflow-hidden border border-border', selected.size ? 'rounded-b-lg' : 'rounded-lg')}>
-        <table className="w-full table-fixed text-[13px]">
+      <div className={cn('overflow-x-auto border border-border', selected.size ? 'rounded-b-lg' : 'rounded-lg')}>
+        <table className="w-full min-w-[900px] table-fixed text-[13px]">
           <colgroup>
-            <col className="w-10" /><col className="w-[22%]" /><col /><col className="w-[15%]" /><col className="w-[11%]" /><col className="w-[12%]" /><col className="w-12" />
+            <col className="w-10" /><col className="w-[20%]" /><col /><col className="w-[12%]" /><col className="w-[13%]" /><col className="w-[9%]" /><col className="w-[10%]" /><col className="w-[9%]" /><col className="w-12" />
           </colgroup>
           <thead>
             <tr className="h-9 border-b border-border bg-card text-left text-[11px] font-semibold tracking-[0.06em] text-muted-foreground">
@@ -61,25 +62,30 @@ export function AdminUsersTable({ users, selected, sortKey, sortDir, menuItems, 
               </th>
               <th scope="col" aria-sort={ariaSort('name')}>
                 <button type="button" className={cn('inline-flex h-9 items-center gap-1 hover:text-foreground', sortKey === 'name' ? 'text-foreground' : '')} onClick={() => onSort?.('name')}>
-                  {t('admin.users.colName')} <UiIcon name={sortKey === 'name' && sortDir === -1 ? 'chevron-down' : 'chevron-up'} className={cn('h-3 w-3', sortKey === 'name' ? 'text-primary' : 'opacity-40')} />
+                  {t('admin.users.colUser')} <UiIcon name={sortKey === 'name' && sortDir === -1 ? 'chevron-down' : 'chevron-up'} className={cn('h-3 w-3', sortKey === 'name' ? 'text-primary' : 'opacity-40')} />
                 </button>
               </th>
               <th scope="col">{t('admin.users.table.email')}</th>
               <th scope="col">{t('admin.users.colGroup')}</th>
-              <th scope="col">{t('admin.users.table.status')}</th>
+              <th scope="col">{t('admin.users.colLogin')}</th>
+              <th scope="col">{t('admin.users.colMfa')}</th>
               <th scope="col" aria-sort={ariaSort('last')}>
                 <button type="button" className={cn('inline-flex h-9 items-center gap-1 hover:text-foreground', sortKey === 'last' ? 'text-foreground' : '')} onClick={() => onSort?.('last')}>
-                  {t('admin.users.colLastSeen')} <UiIcon name={sortKey === 'last' && sortDir === 1 ? 'chevron-up' : 'chevron-down'} className={cn('h-3 w-3', sortKey === 'last' ? 'text-primary' : 'opacity-40')} />
+                  {t('admin.users.colLastLogin')} <UiIcon name={sortKey === 'last' && sortDir === 1 ? 'chevron-up' : 'chevron-down'} className={cn('h-3 w-3', sortKey === 'last' ? 'text-primary' : 'opacity-40')} />
                 </button>
               </th>
+              <th scope="col">{t('admin.users.table.status')}</th>
               <th scope="col"><span className="sr-only">{t('common.menu')}</span></th>
             </tr>
           </thead>
           <tbody>
-            {users.map(u => (
+            {users.map((u) => {
+              const mfa = mfaBadge(u, t)
+              const logins = loginMethodLabels(u, t)
+              return (
               <tr
                 key={u.id}
-                className={cn('h-12 border-b border-border last:border-b-0', selected.has(u.id) ? 'bg-primary/[0.13]' : 'hover:bg-accent/40')}
+                className={cn('h-14 border-b border-border last:border-b-0', selected.has(u.id) ? 'bg-primary/[0.13]' : 'hover:bg-accent/40')}
               >
                 <td className="px-0">
                   <span className="grid place-items-center">
@@ -89,7 +95,13 @@ export function AdminUsersTable({ users, selected, sortKey, sortDir, menuItems, 
                 <td>
                   <span className="flex min-w-0 items-center gap-2.5 pr-2">
                     <UiAvatar src={u.avatar_url} alt={nameOf(u)} fallback={initialOf(u)} className="h-7 w-7 shrink-0 text-[11px]" />
-                    <span className="truncate text-foreground">{nameOf(u)}</span>
+                    <span className="flex min-w-0 flex-col">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate font-medium text-foreground">{nameOf(u)}</span>
+                        {u.is_admin && <UiBadge tone="primary" tint size={18} className="shrink-0">{t('common.role.admin')}</UiBadge>}
+                      </span>
+                      {nameOf(u) !== u.username && <span className="truncate font-mono text-[11px] text-muted-foreground">{u.username}</span>}
+                    </span>
                   </span>
                 </td>
                 <td className="pr-2">
@@ -99,18 +111,22 @@ export function AdminUsersTable({ users, selected, sortKey, sortDir, menuItems, 
                   </span>
                 </td>
                 <td className="truncate pr-2 text-foreground">{groupNames(u) || '—'}</td>
-                <td>
-                  <UiBadge tone={STATUS[statusOf(u)].tone} tint>{STATUS[statusOf(u)].label}</UiBadge>
-                  {u.is_admin && <UiBadge tone="primary" tint size={18} className="ml-1">{t('common.role.admin')}</UiBadge>}
+                <td className="truncate pr-2" title={logins.map(m => (m.disabled ? t('admin.users.loginDisabled', { name: m.text }) : m.text)).join(' · ')}>
+                  {logins.length ? logins.map((m, i) => (
+                    <span key={i}>{i > 0 && ' · '}<span className={m.disabled ? 'text-muted-foreground line-through' : 'text-foreground'}>{m.text}</span></span>
+                  )) : '—'}
                 </td>
+                <td>{mfa ? <UiBadge tone={mfa.tone} tint size={18} title={mfa.title}>{mfa.label}</UiBadge> : '—'}</td>
                 <td className="font-mono text-[11px] text-muted-foreground">{fmtLast(u.last_login_at, t)}</td>
+                <td><UiBadge tone={STATUS[statusOf(u)].tone} tint size={18}>{STATUS[statusOf(u)].label}</UiBadge></td>
                 <td>
                   <span className="grid place-items-center">
                     <UiMenu triggerIcon="more-vertical" label={t('admin.users.rowMenuFull', { name: nameOf(u) })} items={menuItems(u)} onSelect={k => onMenu?.(u, k)} />
                   </span>
                 </td>
               </tr>
-            ))}
+              )
+            })}
           </tbody>
         </table>
       </div>

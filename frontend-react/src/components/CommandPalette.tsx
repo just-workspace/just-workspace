@@ -41,6 +41,7 @@ export function CommandPalette({ onClose }: CommandPaletteProps) {
   const { home, flat: navItems } = useNav()
   const { channels, allUsers, openDM } = useChat()
   const { flat: settingsItems } = useSettingsNav('settings')
+  const { flat: adminItems } = useSettingsNav('admin', false)
   const { user } = useAuth()
   const { isModuleEnabled } = usePlatform()
 
@@ -73,7 +74,10 @@ export function CommandPalette({ onClose }: CommandPaletteProps) {
   const placeRows: Row[] = (() => {
     const mods: Row[] = [home, ...navItems].filter(i => match(i.name)).map(i => ({ key: i.route, name: i.name, kind: t('shell.kind.module'), icon: i.icon || 'dot', to: i.route }))
     const sets: Row[] = settingsItems.filter(i => match(i.label) || i.keywords?.some(match)).map(i => ({ key: i.to, name: i.label, kind: t('shell.palette.kindSetting', { group: i.group }), icon: 'settings', to: i.to }))
-    return [...mods, ...sets].slice(0, 6)
+    const admins: Row[] = !user?.is_admin ? [] : adminItems.filter(i => match(i.label) || i.keywords?.some(match)).map(i => ({
+      key: i.to, name: i.label, icon: 'shield', to: i.to, kind: i.group ? t('shell.palette.kindAdmin', { group: i.group }) : t('nav.admin'),
+    }))
+    return [...mods, ...sets, ...admins].slice(0, 8)
   })()
   const commandRows = (list: Command[]): Row[] => list.map(c => ({ key: `cmd:${c.id}`, name: c.label, kind: t('shell.palette.kindCommand'), icon: c.icon, run: c.run, keys: c.keys }))
   const searchRows: Row[] = results.map(r => ({ key: `s:${r.type}:${r.id}`, name: r.title, kind: t(`commandPalette.types.${r.type}`), icon: TYPE_ICON[r.type] || 'search', to: r.url, snippet: r.snippet }))

@@ -1,4 +1,4 @@
-// 관리 › 서비스 상태 — 회의 TURN 인증서의 자동 반영 설정
+// 관리 › 시스템 › 서비스 상태 — 회의 TURN 인증서의 자동 반영 설정
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'

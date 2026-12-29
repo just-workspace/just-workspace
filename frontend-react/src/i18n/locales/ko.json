@@ -645,7 +645,7 @@
         "noAccess": "AI 기능을 사용할 권한이 없어 브리핑을 만들 수 없습니다.",
         "moduleOff": "AI 기능이 비활성화되어 있어 브리핑을 만들 수 없습니다.",
         "externalBlocked": "관리자가 외부 AI 에 개인 데이터를 보내지 않도록 막아 두어 브리핑을 만들 수 없습니다.",
-        "adminHint": "관리 › AI 에서 설정하면 활성화할 수 있습니다.",
+        "adminHint": "관리 › AI › AI 연결·모델에서 설정하면 활성화할 수 있습니다.",
         "userHint": "관리자에게 문의하십시오.",
         "openAdmin": "AI 설정"
       },
@@ -865,7 +865,7 @@
       "manage": "관리",
       "sslUnknown": "확인 불가",
       "sslUnknownHint": "서버가 인증서 만료일을 읽지 못했습니다 — 프런트 프록시가 TLS 를 종료하고 헤어핀 NAT 가 없으면 공개 주소로 확인할 수 없습니다. 서버 설정 SSL_CERT_PATH(인증서 파일) 또는 SSL_CHECK_HOST(프록시 내부 주소)를 지정하십시오.",
-      "sslTemporaryHint": "임시(자체 서명) 인증서입니다. 브라우저에 경고가 표시됩니다 — 관리 › 보안에서 인증서를 발급하거나 업로드하십시오.",
+      "sslTemporaryHint": "임시(자체 서명) 인증서입니다. 브라우저에 경고가 표시됩니다 — 관리 › 로그인·보안 › SSL 인증서에서 인증서를 발급하거나 업로드하십시오.",
       "servicesDown": "중단: {names}",
       "openInvites": "열린 초대 {n}건"
     },
@@ -1016,7 +1016,7 @@
         "upload": "업로드",
         "nginxHint": "인증서 업로드 후 nginx 재시작이 필요할 수 있습니다"
       },
-      "pageSubtitle": "로그인 방식과 대시보드 문구",
+      "pageSubtitle": "공지·대시보드 문구, 가입·세션·파일 보관",
       "genTitle": "가입 · 세션 · 파일",
       "copy": {
         "levelInfo": "정보 (info)",
@@ -1121,8 +1121,6 @@
       "revokeTitle": "이 기기를 원격 로그아웃하시겠습니까?",
       "unknownDevice": "알 수 없는 기기",
       "justNow": "지금",
-      "subtitleCount": "{n}명",
-      "subtitleWithPending": "{n}명 · 승인 대기 {p}명",
       "logoutAllButton": "전체 강제 로그아웃",
       "inviteTooltip": "초대 기능은 아직 서버가 지원하지 않습니다",
       "invite": "사용자 초대",
@@ -1138,9 +1136,7 @@
       "addToGroup": "그룹에 추가",
       "clearSelection": "선택 해제",
       "selectAllVisible": "표시된 사용자 모두 선택",
-      "colName": "이름",
       "colGroup": "그룹",
-      "colLastSeen": "최근 접속",
       "selectUser": "{name} 선택",
       "rowMenuFull": "{name} 메뉴 — 역할·세션·정지",
       "groupModalHint": "선택한 {n}명을 이 그룹에 추가합니다.",
@@ -1289,7 +1285,18 @@
         "loadError": "연결된 외부 계정을 불러오지 못했습니다",
         "none": "연결된 외부 계정이 없습니다.",
         "unlinkBody": "이 사용자는 {name} 계정으로 더 이상 로그인할 수 없습니다. 비밀번호가 없는 사용자는 다시 연결할 때까지 로그인할 수 없습니다. 현재 세션은 종료되지 않습니다."
-      }
+      },
+      "pageDesc": "계정을 승인하고 그룹·관리자 권한·세션·2단계 인증을 관리합니다",
+      "tabsAria": "사용자 상태",
+      "colUser": "사용자",
+      "colLogin": "로그인 방식",
+      "colMfa": "2단계 인증",
+      "colLastLogin": "마지막 로그인",
+      "loginLocal": "로컬",
+      "loginIdp": "외부 IdP",
+      "loginDisabled": "{name}(사용할 수 없음)",
+      "mfaTotp": "OTP 앱",
+      "mfaNone": "없음"
     },
     "analytics": {
       "overview": {
@@ -1390,11 +1397,7 @@
     "appBuild": {
       "title": "앱 빌드",
       "subtitle": "데스크톱·모바일 앱 배포",
-      "pageTitle": "설정 › 앱 빌드"
-    },
-    "index": {
-      "adminBy": "관리자 · {name}",
-      "pendingMeta": "승인 대기 {n}"
+      "pageTitle": "앱 빌드"
     },
     "branding": {
       "subtitle": "이름·로고·색·로그인 배경",
@@ -1411,7 +1414,7 @@
       "textTitle": "이름 · 색 · 테마",
       "pickColor": "색 선택",
       "pickAccent": "대표 색 선택",
-      "pageTitle": "설정 › 브랜딩",
+      "pageTitle": "브랜딩",
       "nameTitle": "이름·로고",
       "nameDesc": "로그인 화면·레일·메일 헤더에 사용됩니다",
       "siteName": "워크스페이스 이름",
@@ -1533,7 +1536,7 @@
       "smtpLoadError": "SMTP 설정을 불러오지 못했습니다",
       "fromAddr": "보낸이 주소",
       "account": "계정",
-      "pageTitle": "설정 › 메일 발송",
+      "pageTitle": "메일 발송",
       "modeLabel": "방식",
       "externalOption": "외부 IMAP/SMTP (사용자별 계정)",
       "neverTested": "아직 시험하지 않았습니다",
@@ -1552,7 +1555,6 @@
       "notifyLoadError": "알림 메일 설정을 불러오지 못했습니다"
     },
     "security": {
-      "title": "보안·SSL",
       "subtitle": "HTTPS 인증서와 만료",
       "pickBoth": "인증서와 키 파일을 둘 다 선택하십시오",
       "removeBody": "HTTPS 접속이 끊길 수 있습니다.",
@@ -1561,16 +1563,12 @@
       "noKey": "키 파일이 없습니다.",
       "hasKey": "키 파일 있음.",
       "uploadDesc": "인증서(.pem·.crt)와 키(.pem·.key) 둘 다 선택하십시오.",
-      "tabGeneral": "일반",
-      "tabMfa": "2단계 인증(Duo)",
       "stepup": "민감한 작업 전 재인증",
       "stepupDesc": "비밀번호 변경, 2단계 인증 변경, 앱 비밀번호·개인 토큰 발급 전에 본인 확인을 요구합니다. OTP 앱을 사용하지 않는 계정은 비밀번호로 확인합니다.",
       "stepupWindow": "재인증 유효 시간",
       "stepupWindowDesc": "확인한 후 이 시간 동안은 다시 요구하지 않습니다.",
       "stepupAdmin": "관리 화면에도 적용",
-      "stepupAdminDesc": "관리 화면을 열거나 설정을 변경하기 전에도 본인 확인을 요구합니다.",
-      "tabIdp": "외부 IdP",
-      "tabApps": "SSO 앱"
+      "stepupAdminDesc": "관리 화면을 열거나 설정을 변경하기 전에도 본인 확인을 요구합니다."
     },
     "scim": {
       "title": "SCIM 프로비저닝",
@@ -1600,7 +1598,7 @@
       "scopeGroups": "선택한 그룹의 구성원",
       "scopeAllShort": "전체 사용자",
       "scopeGroupsShort": "그룹 {n}개",
-      "noGroups": "그룹이 없습니다. 관리 › 그룹에서 먼저 만드십시오.",
+      "noGroups": "그룹이 없습니다. 관리 › 사람·권한 › 그룹에서 먼저 만드십시오.",
       "pushGroups": "그룹도 내보내기",
       "pushGroupsHint": "그룹과 구성원을 함께 내보냅니다. 범위가 “선택한 그룹”이면 그 그룹만 내보냅니다.",
       "pushGroupsShort": "그룹 포함",
@@ -1686,7 +1684,7 @@
       "s3Note": "S3 로 변경해 저장하면 새 파일부터 S3 에 저장됩니다. 파일 시스템은 지금 그대로 안전합니다.",
       "testing": "시험 중…",
       "test": "연결 시험",
-      "pageTitle": "설정 › 저장소·백업",
+      "pageTitle": "저장소·백업",
       "externalTitle": "외부 저장소"
     },
     "system": {
@@ -1737,8 +1735,6 @@
       "numberError": "0 이상의 정수를 입력하십시오"
     },
     "sslPage": {
-      "pageTitle": "설정 › 보안·SSL",
-      "subtitle": "인증서·로그인 보호·세션",
       "certTitle": "SSL 인증서",
       "certDesc": "{name} · {issuer} · 서버에 업로드한 인증서",
       "certDescNone": "서버에 업로드한 인증서가 없습니다",
@@ -1785,7 +1781,18 @@
       "hours": "{n}시간",
       "scopeNone": "없음",
       "require2faDesc": "선택한 대상은 2단계 인증을 등록해야 다른 기능을 사용할 수 있습니다",
-      "uploadCert": "인증서 업로드"
+      "uploadCert": "인증서 업로드",
+      "policySubtitle": "로그인 보호, 재인증, 비밀번호 로그인 차단, 세션 유지 시간",
+      "sourcesSubtitle": "사용자가 로그인할 수 있는 계정의 종류와 순서",
+      "mfaSubtitle": "2단계 인증 수단의 결정 순서와 Duo 연동",
+      "appsSubtitle": "워크스페이스 계정으로 로그인하는 서비스의 등록과 서명 키",
+      "sslSubtitle": "접속 주소의 인증서 상태와 발급·업로드",
+      "logoutAllDesc": "모든 사용자의 로그인을 해제합니다. 관리자 본인도 다시 로그인해야 합니다.",
+      "turnNote": "회의 서버(TURN)의 인증서 자동 반영은 다음 화면에서 설정합니다:",
+      "mfaOrder": "수단의 결정 순서",
+      "mfaOrderIdp": "외부 IdP 로 로그인하였고 그 IdP 의 2단계 인증을 인정하도록 설정한 경우 생략합니다.",
+      "mfaOrderDuo": "Duo 적용 대상은 Duo 로 확인합니다. 선택 정책에서는 등록한 OTP 앱도 사용할 수 있습니다.",
+      "mfaOrderTotp": "그 외의 사용자는 등록한 OTP 앱으로 확인합니다. 등록을 필수로 지정할 수 있습니다."
     },
     "sslUpload": {
       "title": "SSL 인증서 업로드",
@@ -1853,7 +1860,7 @@
         "reconnectAria": "{name} 다시 연동"
       },
       "caution": {
-        "cert_temporary": "지금은 임시 인증서를 사용하고 있어 브라우저가 경고를 표시합니다. 관리 › 보안에서 인증서를 발급할 수 있습니다.",
+        "cert_temporary": "지금은 임시 인증서를 사용하고 있어 브라우저가 경고를 표시합니다. 관리 › 로그인·보안 › SSL 인증서에서 인증서를 발급할 수 있습니다.",
         "git_sso_needs_trusted_cert": "임시 인증서로는 Git 로그인 연동이 동작하지 않습니다. 활성화는 되지만 연동이 보류되고, 인증서를 발급한 뒤 다시 연동할 수 있습니다.",
         "router_port_forward": "공유기에서 이 서버로 포트 포워딩을 설정해야 외부에서 접속됩니다: {ports}",
         "proxy_side_certs_self_signed": "프록시를 거치지 않는 이름({names})에는 자체 서명 인증서를 사용합니다. 메일 앱에서 인증서 경고가 표시될 수 있습니다.",
@@ -2137,7 +2144,7 @@
         "reconnect": "구역 다시 연동"
       },
       "warn": {
-        "git_sso_pending": "Git 로그인 연동은 아직 완료되지 않았습니다. 관리 › 구역에서 다시 연동할 수 있습니다.",
+        "git_sso_pending": "Git 로그인 연동은 아직 완료되지 않았습니다. 관리 › 시스템 › 구역에서 다시 연동할 수 있습니다.",
         "other": "확인이 필요한 항목이 있습니다. ({key})"
       },
       "fail": {
@@ -2440,11 +2447,11 @@
       "warning": {
         "mail_sender_login": {
           "title": "시스템 메일이 거부될 수 있습니다",
-          "body": "발송 계정({login})은 보낸이 주소({from})로 발송할 수 없어 초대·비밀번호 재설정 메일이 거부됩니다. 관리 › 메일 발송에서 보낸이 주소를 발송 계정과 같게 변경하거나, .env 에 MAIL_SYSTEM_LOGINS={logins} 를 추가하고 메일 서버 컨테이너를 재생성하십시오. 보낸이 주소가 발송 계정의 별칭이면 조치하지 않아도 됩니다."
+          "body": "발송 계정({login})은 보낸이 주소({from})로 발송할 수 없어 초대·비밀번호 재설정 메일이 거부됩니다. 관리 › 인프라 › 메일 발송에서 보낸이 주소를 발송 계정과 같게 변경하거나, .env 에 MAIL_SYSTEM_LOGINS={logins} 를 추가하고 메일 서버 컨테이너를 재생성하십시오. 보낸이 주소가 발송 계정의 별칭이면 조치하지 않아도 됩니다."
         },
         "mail_sender_directory": {
           "title": "시스템 메일이 거부될 수 있습니다",
-          "body": "발송 계정({login})은 보낸이 주소({from})로 발송할 수 없어 초대·비밀번호 재설정 메일이 거부됩니다. 관리 › 메일 발송에서 보낸이를 발송 계정의 주소나 개인 메일함이 아닌 이 서버 도메인의 주소로 변경하십시오."
+          "body": "발송 계정({login})은 보낸이 주소({from})로 발송할 수 없어 초대·비밀번호 재설정 메일이 거부됩니다. 관리 › 인프라 › 메일 발송에서 보낸이를 발송 계정의 주소나 개인 메일함이 아닌 이 서버 도메인의 주소로 변경하십시오."
         },
         "mail_directory_mismatch": {
           "title": "메일 디렉터리 방식이 일치하지 않습니다",
@@ -2948,7 +2955,7 @@
       "saveFailed": "외부 IdP 설정을 저장하지 못했습니다",
       "deleteTitle": "{name}을(를) 삭제하시겠습니까?",
       "deleteBody": "연결된 계정 {n}개의 연결이 해제되며, 다시 등록해도 복원되지 않습니다. 일시적으로 중단하려면 삭제하지 말고 끄십시오.",
-      "deleteOnly": "이 가운데 {n}개는 비밀번호가 없어 로그인할 수 없게 됩니다. 관리 › 사용자에서 재설정 링크를 발급하십시오.",
+      "deleteOnly": "이 가운데 {n}개는 비밀번호가 없어 로그인할 수 없게 됩니다. 관리 › 사람·권한 › 사용자에서 재설정 링크를 발급하십시오.",
       "deleteFailed": "외부 IdP를 삭제하지 못했습니다",
       "linksTitle": "연결된 계정 {n}개를 유지하시겠습니까?",
       "linksBody": "발급자나 고유 ID 클레임이 변경됩니다. 같은 IdP의 주소만 변경된 경우에는 유지하십시오. 다른 IdP로 변경한 경우 유지하면 고유 ID가 같은 다른 사람이 기존 계정으로 로그인할 수 있으므로 해제하십시오.",
@@ -3078,7 +3085,7 @@
       "empty": "연결된 앱이 없습니다",
       "add": "앱 등록",
       "pickDesc": "연결할 서비스를 선택하십시오. 입력할 것이 없는 서비스는 바로 등록됩니다.",
-      "pickDescNoSaml": "연결할 서비스를 선택하십시오. SAML 서비스는 관리 › 구역에서 SSO·LDAP 제공을 추가한 후 등록할 수 있습니다.",
+      "pickDescNoSaml": "연결할 서비스를 선택하십시오. SAML 서비스는 관리 › 시스템 › 구역에서 SSO·LDAP 제공을 추가한 후 등록할 수 있습니다.",
       "back": "SSO 앱 목록",
       "loadError": "SSO 앱 목록을 불러오지 못했습니다",
       "samlEnvError": "설정 파일의 SAML_SPS_JSON을 읽을 수 없습니다. 형식을 확인하십시오.",
@@ -3266,6 +3273,21 @@
           "docs": "앱이 제공하는 SP 메타데이터 파일을 읽거나 값을 직접 입력하십시오.",
           "paste": "앱의 SAML 설정에 입력합니다. 메타데이터 주소를 지원하면 그 주소만 입력합니다."
         }
+      }
+    },
+    "storageUsage": {
+      "title": "구성 요소별 사용량",
+      "measuring": "측정 중입니다. 파일이 많으면 몇 분 걸립니다.",
+      "measuredAt": "{t} 측정",
+      "remeasure": "다시 측정",
+      "loadError": "사용량을 측정하지 못했습니다",
+      "unknown": "확인할 수 없음",
+      "item": {
+        "mail": "메일",
+        "storage": "파일",
+        "gitea": "Git",
+        "postgres": "데이터베이스",
+        "redis": "Redis(메모리)"
       }
     }
   },
@@ -7642,13 +7664,13 @@
       "wsLocal": "데이터가 밖으로 나가지 않음",
       "wsExternal": "외부 제공자 · 데이터 도구는 동의 필요",
       "wsShared": "관리자가 연결한 모델",
-      "personalDesc": "설정 › AI 에 등록한 키 사용",
+      "personalDesc": "설정 › AI 설정에 등록한 키 사용",
       "personalEmpty": "개인 모델",
-      "personalSetup": "설정 › AI 에서 키를 등록하십시오",
+      "personalSetup": "설정 › AI 설정에서 키를 등록하십시오",
       "tools": "이 대화에서 사용할 도구",
       "noTools": "사용할 수 있는 도구가 없습니다",
       "useDefault": "기본 모델",
-      "useDefaultDesc": "설정 › AI 의 기본 모델을 따릅니다",
+      "useDefaultDesc": "설정 › AI 설정의 기본 모델을 따릅니다",
       "defaultTag": "기본",
       "changed": "이 대화의 모델을 {name}(으)로 변경했습니다",
       "changeFailed": "모델을 변경하지 못했습니다: {msg}"
@@ -8094,7 +8116,7 @@
       "undo": "취소",
       "undone": "저장을 취소했습니다",
       "title": "메모리",
-      "crumb": "설정 › AI",
+      "crumb": "설정 › AI 설정",
       "desc": "AI가 대화에서 기억해 두는 내용입니다. 나만 볼 수 있고, 관리자도 내용은 볼 수 없습니다. 임시 대화에서는 사용하지도 저장하지도 않습니다.",
       "switch": "메모리 사용",
       "switchDesc": "비활성화하면 새로 기억하지 않고, 기억한 내용도 답변에 사용하지 않습니다. 삭제하지는 않습니다.",
@@ -8614,7 +8636,7 @@
       "next": "다음 — 브랜딩"
     },
     "branding": {
-      "subtitle": "나중에 관리 › 브랜딩에서 변경할 수 있습니다.",
+      "subtitle": "나중에 관리 › 워크스페이스 › 브랜딩에서 변경할 수 있습니다.",
       "siteName": "서비스 이름",
       "color": "대표 색상",
       "pickColor": "대표 색상 선택",
@@ -8640,7 +8662,7 @@
     },
     "modules": {
       "title": "사용할 기능 선택",
-      "subtitle": "나중에 관리 › 모듈에서 변경할 수 있습니다.",
+      "subtitle": "나중에 관리 › 워크스페이스 › 모듈·플러그인에서 변경할 수 있습니다.",
       "next": "다음 — 완료",
       "items": {
         "mail": {
@@ -8884,7 +8906,6 @@
       "module": "모듈"
     },
     "announcementClose": "공지 닫기",
-    "backToAdminMenu": "관리 메뉴로",
     "backToSettingsList": "설정 목록으로",
     "toHome": "홈으로",
     "palette": {
@@ -8907,13 +8928,16 @@
       "footNavigate": "↑↓ 이동",
       "footOpen": "↵ 열기",
       "footNewTab": "Ctrl ↵ 새 탭",
-      "modesHint": "> 명령 · {'@'} 사람 · # 채널"
+      "modesHint": "> 명령 · {'@'} 사람 · # 채널",
+      "kindAdmin": "관리 · {group}"
     },
     "navGroup": {
-      "communication": "커뮤니케이션",
-      "content": "문서·콘텐츠",
+      "communication": "소통",
+      "content": "자료",
       "work": "업무",
-      "plugin": "플러그인",
+      "creative": "창작",
+      "security": "보안",
+      "plugin": "기타",
       "tools": "도구",
       "system": "관리"
     },
@@ -8944,12 +8968,9 @@
       "home": "홈",
       "mainMenu": "주요 메뉴",
       "allMenu": "전체 메뉴",
-      "groupTalk": "소통",
-      "groupDocs": "문서",
       "profile": "프로필",
       "editTabs": "탭 편집",
       "editHint": "탭바 4번째 칸에 둘 모듈을 선택하십시오.",
-      "other": "기타",
       "mailUnread": "읽지 않은 메일 {n}통"
     },
     "settingsNav": {
@@ -8958,8 +8979,9 @@
       "results": "검색 결과",
       "noMatch": "일치하는 설정 없음",
       "group": {
-        "personal": "개인",
-        "modules": "모듈",
+        "account": "내 계정",
+        "connect": "연결",
+        "modules": "앱별 설정",
         "ai": "AI"
       },
       "label": {
@@ -8969,7 +8991,7 @@
         "display": "표시",
         "apps": "연결된 앱",
         "mail": "메일",
-        "ai": "AI",
+        "ai": "AI 설정",
         "calendar": "캘린더",
         "chat": "채팅",
         "aiMemory": "메모리",
@@ -8993,10 +9015,12 @@
       "menu": "관리 메뉴",
       "sslExpired": "만료",
       "group": {
-        "ops": "운영",
-        "settings": "설정",
-        "system": "시스템",
-        "rbi": "격리 브라우저"
+        "people": "사람·권한",
+        "auth": "로그인·보안",
+        "workspace": "워크스페이스",
+        "ai": "AI",
+        "infra": "인프라",
+        "system": "시스템"
       },
       "label": {
         "dashboard": "개요",
@@ -9007,39 +9031,49 @@
         "branding": "브랜딩",
         "mail": "메일 발송",
         "storage": "저장소·백업",
-        "security": "보안·SSL",
         "scim": "SCIM 프로비저닝",
-        "ai": "AI",
+        "ai": "AI 연결·모델",
         "appBuild": "앱 빌드",
         "rbi": "격리 브라우저",
-        "dashLayout": "대시보드",
+        "dashLayout": "대시보드 구성",
         "system": "서비스 상태",
         "logs": "접근 로그",
         "aiOps": "AI 운영",
         "zones": "구역",
-        "update": "업데이트"
+        "update": "업데이트",
+        "secPolicy": "로그인 정책",
+        "secSources": "로그인 방식",
+        "secMfa": "2단계 인증",
+        "secApps": "SSO 앱",
+        "secSsl": "SSL 인증서"
       },
       "kw": {
         "scim": "SCIM,프로비저닝,동기화,IdP,계정 내보내기,사용자 동기화",
         "dashboard": "대시보드,분석,방문,통계,운영 요약",
-        "users": "승인,초대,관리자,정지,세션,강제 로그아웃",
+        "users": "승인,초대,관리자,정지,세션,강제 로그아웃,신원 확인 메일,Git 계정 연결,외부 계정",
         "groups": "권한,역할,멤버,RBAC",
         "modules": "기능,켜기,끄기,플러그인,설치,확장,활성화,비활성화",
-        "settings": "로그인 방식,인증 순서,LDAP,SSO,공지,인사 문구,대시보드 문구,느림 기준,가입,세션,업로드,휴지통,보존",
+        "settings": "공지,인사 문구,대시보드 문구,느림 기준,가입,세션,업로드,휴지통,보존,묶음 파일,Git 공개",
         "branding": "로고,색,사이트 이름,파비콘,테마",
-        "mail": "SMTP,메일 모드,내장 메일서버,OAuth,Gmail,Microsoft",
+        "mail": "SMTP,메일 모드,내장 메일서버,OAuth,Gmail,Microsoft,알림 메일,시험 메일",
         "storage": "스토리지,S3,MinIO,백업,예약,저장소 상태,NFS,NAS,연결,여유 공간",
-        "security": "인증서,SSL,TLS,만료",
-        "ai": "모델,제공자",
+        "ai": "모델,제공자,AI 연결,API 키,LLM",
         "appBuild": "APK,안드로이드,모바일 앱",
         "rbi": "RBI,격리,브라우저,원격 브라우저,KasmVNC",
         "dashLayout": "홈,카드,배치,기본 배치,고정 카드,잠금",
-        "system": "서비스,재시작,응답 시간",
+        "system": "서비스,재시작,응답 시간,회의 서버,TURN,인증서 자동 반영,라이선스",
         "logs": "로그,IP,요청,감사",
-        "aiOps": "AI 사용량,감사 로그,피드백,개인정보 가리기,쓰기 현황,도구 호출",
+        "aiOps": "AI 사용량,감사 로그,피드백,개인정보 가리기,쓰기 현황,도구 호출,MCP,커넥터 쓰기,정책",
         "zones": "구역,설치,켜기,끄기,메일,회의,AI,Git,애드온,SSO,LDAP,격리 브라우저,메모리,포트,활성화,비활성화",
-        "update": "업데이트,버전,새 버전,릴리스,채널,안정판,시험판,자동 업데이트,되돌림,복원,오프라인,묶음 파일,앱 배포,기록,롤백,오프라인 번들,로그"
-      }
+        "update": "업데이트,버전,새 버전,릴리스,채널,안정판,시험판,자동 업데이트,되돌림,복원,오프라인,묶음 파일,앱 배포,기록,롤백,오프라인 번들,로그",
+        "secPolicy": "보안,로그인 보호,잠금,연속 실패,새 기기,재인증,비밀번호 로그인 차단,비상 계정,2단계 필수,세션,유휴 로그아웃,로그인 유지,접속 기록,전체 강제 로그아웃",
+        "secSources": "인증 순서,로컬 계정,비밀번호,LDAP,Active Directory,외부 IdP,OpenID Connect,OIDC,SSO,Google Workspace,Entra ID,Okta,Keycloak,시험 로그인,메일함 부여",
+        "secMfa": "2단계,MFA,2FA,Duo,OTP,TOTP,OTP 앱,비상 계정,등록 상태,관리 API",
+        "secApps": "SSO,OAuth,OpenID Connect,OIDC,클라이언트,SAML,서비스 제공자,메타데이터,서명 키,단일 로그아웃,WebFinger,자동 등록",
+        "secSsl": "인증서,SSL,TLS,HTTPS,만료,재발급,업로드"
+      },
+      "groupTabs": "관리 묶음",
+      "groupAttention": "확인할 항목 있음"
     },
     "shortcuts": {
       "title": "단축키",
@@ -9205,11 +9239,9 @@
     "backup": {
       "kindManual": "수동",
       "kindScheduled": "예약",
-      "failedComponents": "실패: {list}",
       "runFailed": "백업 실패: {error}",
       "deleteConfirm": "{when} 백업 파일을 삭제합니다. 취소할 수 없습니다.",
       "deleteTitle": "이 백업을 삭제하시겠습니까?",
-      "title": "자동 백업",
       "saveSchedule": "예약 저장",
       "running": "백업 중…",
       "runNow": "지금 백업",
@@ -9217,17 +9249,30 @@
       "scheduleDaily": "예약 백업 (매일)",
       "retentionDays": "보관 (일)",
       "empty": "아직 백업이 없습니다",
-      "rowMenu": "{when} 백업 메뉴",
       "download": "다운로드",
-      "descOn": "매일 {time} · {target}",
-      "descOff": "자동 백업 사용 안 함 — 오른쪽 스위치로 활성화하십시오",
-      "target": "대상",
+      "descOff": "예약 백업을 사용하지 않습니다",
+      "target": "저장 위치",
       "retention": "보관",
       "time": "시각 (이 브라우저의 시간대)",
       "keepDays": "{n}일 보관",
       "runConfirmTitle": "지금 백업하시겠습니까?",
       "runConfirmBody": "데이터베이스·설정·메일·Git 저장소·인증서와 파일 저장소(서버 안에 있을 때)를 서버의 백업 볼륨에 복사합니다. 로그인 세션과 캐시는 포함하지 않습니다. Git 서버는 백업하는 동안 잠시 중지됩니다. 크기에 따라 몇 분 걸리고 그동안 서버가 느려질 수 있습니다.",
-      "cardTitle": "백업"
+      "cardTitle": "백업",
+      "includeFiles": "파일 저장소 포함",
+      "includeFilesHint": "이 서버의 디스크에 있는 경우에만 적용됩니다. 네트워크 저장소는 별도로 백업하십시오.",
+      "skip": "제외",
+      "fail": "실패",
+      "item": {
+        "db": "데이터베이스",
+        "config": "설정",
+        "mail": "메일",
+        "gitea": "Git",
+        "plugins-data": "플러그인",
+        "certs": "인증서",
+        "app-signing": "앱 서명 키",
+        "sso": "SSO",
+        "files": "파일"
+      }
     },
     "loginMethods": {
       "local": "로컬 계정",
@@ -9266,7 +9311,8 @@
       "timeout": "응답 대기 시간(초)",
       "timeoutHint": "1~120초. 푸시 승인을 기다리는 인증 프록시(Duo Authentication Proxy 등)를 거치는 경우 60~90초를 권장합니다.",
       "localBlocked": "비밀번호 로그인 차단됨(비상 계정 제외)",
-      "idpManaged": "보안·SSL › 외부 IdP에서 변경합니다"
+      "idpManaged": "아래의 외부 IdP 카드에서 변경합니다",
+      "localManaged": "로그인 정책에서 변경합니다"
     },
     "mailOAuth": {
       "saveError": "저장하지 못했습니다",
@@ -9889,7 +9935,7 @@
     }
   },
   "aiAdmin": {
-    "pageTitle": "설정 › AI",
+    "pageTitle": "AI 연결·모델",
     "modelsTitle": "워크스페이스 모델",
     "modelsDesc": "사용자에게 \"워크스페이스 제공\"으로 표시되는 모델",
     "base": "워크스페이스 기본",
@@ -10063,7 +10109,7 @@
       "memory": "메모리(MB)",
       "allowedGroups": "허용 그룹",
       "allowedUsers": "허용 사용자",
-      "allowedIdsHint": "ID 를 쉼표로. 관리 › 그룹 / 사용자 화면의 ID",
+      "allowedIdsHint": "ID 를 쉼표로. 관리 › 사람·권한 › 그룹 / 사용자 화면의 ID",
       "privateIp": "사설 IP",
       "publicIp": "공인 주소 — 격리 브라우저의 본래 용도(내부 자산)가 아닙니다",
       "save": "저장",

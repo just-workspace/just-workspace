@@ -1,4 +1,4 @@
-// 관리 › SCIM 프로비저닝 — 대상 목록(상태·건수) · 추가 모달(토큰·범위·그룹) · 수정 시 토큰 유지 · 연결 확인 결과 ·
+// 관리 › 사람·권한 › SCIM 프로비저닝 — 대상 목록(상태·건수) · 추가 모달(토큰·범위·그룹) · 수정 시 토큰 유지 · 연결 확인 결과 ·
 // 지금 동기화 · 삭제 확인. $fetch 는 가짜.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
@@ -55,7 +55,7 @@ beforeEach(() => {
   setUser({ id: 'a', username: 'admin', display_name: '관리자', email: null, primary_email: null, avatar_url: null, recovery_email: null, is_admin: true, last_login_at: null })
 })
 
-describe('관리 › SCIM 프로비저닝', () => {
+describe('관리 › 사람·권한 › SCIM 프로비저닝', () => {
   it('대상 목록: 주소 · 상태 · 건수 · 마지막 오류', async () => {
     renderPage()
     const row = await screen.findByTestId('scim-target-t1')

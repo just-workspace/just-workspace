@@ -1,4 +1,4 @@
-// 관리 › 사용자 › 삭제 — 인수자 필수 조건, 개인 파일 옮기기, 함께 이전되는 항목과 삭제 건수. $fetch 는 가짜.
+// 관리 › 사람·권한 › 사용자 › 삭제 — 인수자 필수 조건, 개인 파일 옮기기, 함께 이전되는 항목과 삭제 건수. $fetch 는 가짜.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 

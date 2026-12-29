@@ -1,15 +1,17 @@
 /**
- * 관리 › 사용자 —
- * 헤더 [전체 강제 로그아웃][사용자 초대], 표 위 검색 260 + 상태 칩(승인 대기 n = warning) + 그룹 선택,
+ * 관리 › 사람·권한 › 사용자 —
+ * 헤더 [사용자 초대], 상태 탭(전체·승인 대기·정지 + 수)과 검색·관리자·그룹 필터,
  * 선택 시 표 머리에 부착되는 일괄 바(AdminUsersBulkBar), 표(AdminUsersTable), 모바일은 카드 스택(AdminUserCard).
+ * 전체 강제 로그아웃은 관리 › 로그인·보안 › 로그인 정책에 있다.
  *
  * 서버 연결:
  *   목록 = GET /admin/users?q&status(쉼표로 복수 지정)&role&group&sort&page&size → {users,total,page,size} — 검색·필터·정렬·페이지 전부 서버 처리.
- *   상태 = 행의 status(active·pending·suspended). 칩 숫자(승인 대기)는 운영 요약(ops-summary).
+ *   상태 = 행의 status(active·pending·suspended). 탭의 수는 운영 요약(ops-summary).
+ *   로그인 방식·2단계 인증 = 행의 login_methods·mfa(서버 app/admin/user_login_info.py).
  *   일괄·단건 승인/거절/정지/그룹 추가 = POST /admin/users/bulk(사용자별 결과).
  *   삭제 = ⋮ › 삭제 → AdminUserDeleteModal(delete-impact → 인계 대상자 → 사용자명 입력).
  *   초대 = AdminInviteModal(이메일 복수 입력·링크 복사·만료·그룹 + 보낸 초대 목록·회수).
- * 기존의 "승인 대기를 늘 맨 위" 정렬은 서버 페이지와 부합하지 않아 제거함 — 승인 대기 칩으로 확인.
+ * 기존의 "승인 대기를 늘 맨 위" 정렬은 서버 페이지와 부합하지 않아 제거함 — 승인 대기 탭으로 확인.
  */
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '~/i18n'
@@ -34,11 +36,12 @@ import { AdminUserIdpModal } from '~/components/admin/AdminUserIdpModal'
 import { AdminInviteModal } from '~/components/admin/AdminInviteModal'
 import {
   PAGE_SIZE, deviceHint, nameOf, nextSort, rangeText, serverSort, statusOf, userListParams, userMenuItems,
-  type AdminSessionInfo, type AdminUser, type AdminUserGroup, type UserSortKey,
+  type AdminSessionInfo, type AdminUser, type AdminUserGroup, type UserSortKey, type UserTab,
 } from '~/components/admin/adminUsers'
 import { UiButton } from '~/components/ui/Button'
 import { UiInput } from '~/components/ui/Input'
 import { UiChip } from '~/components/ui/Chip'
+import { UiTabs } from '~/components/ui/Tabs'
 import { UiSelect } from '~/components/ui/Select'
 import { UiSkeleton } from '~/components/ui/Skeleton'
 import { UiErrorTile } from '~/components/ui/ErrorTile'
@@ -84,14 +87,14 @@ export default function AdminUsersPage() {
     const id = setTimeout(() => setQDebounced(q.trim()), 300)
     return () => clearTimeout(id)
   }, [q])
-  const [fPending, setFPending] = useState(route.query.filter === 'pending')
+  // ?filter=pending|suspended — 개요의 "승인 대기" 등 링크
+  const [tab, setTab] = useState<UserTab>(() => (['pending', 'suspended'] as const).find(x => x === route.query.filter) ?? 'all')
   const [fAdmin, setFAdmin] = useState(false)
-  const [fSuspended, setFSuspended] = useState(route.query.filter === 'suspended')
   const [fGroup, setFGroup] = useState<string>('')
   const [sort, setSort] = useState<{ key: UserSortKey; dir: 1 | -1 }>({ key: 'name', dir: 1 })
   const sortParam = serverSort(sort.key, sort.dir)
 
-  const params = userListParams({ q: qDebounced, pending: fPending, admin: fAdmin, suspended: fSuspended, group: fGroup }, sortParam, page)
+  const params = userListParams({ q: qDebounced, pending: tab === 'pending', admin: fAdmin, suspended: tab === 'suspended', group: fGroup }, sortParam, page)
   // 이벤트 처리기(일괄 처리 후 재조회 등)가 "현재" 쿼리를 사용하도록 함
   const paramsRef = useRef(params)
   paramsRef.current = params
@@ -112,7 +115,7 @@ export default function AdminUsersPage() {
   useEffect(() => { void reloadAll() }, [])
 
   // 필터 조건 변경 시 1쪽부터 조회 / 쪽 변경 시 재조회 (둘 다 첫 실행은 생략)
-  const filterKey = JSON.stringify([qDebounced, fPending, fAdmin, fSuspended, fGroup, sortParam])
+  const filterKey = JSON.stringify([qDebounced, tab, fAdmin, fGroup, sortParam])
   const prevFilterKey = useRef(filterKey)
   const prevPage = useRef(page)
   useEffect(() => {
@@ -129,7 +132,6 @@ export default function AdminUsersPage() {
     }
   }, [filterKey, page])
 
-  const counts = { pending: ops.users?.pending ?? ops.pending ?? 0 }
   const groupOptions = [{ value: '', label: t('admin.users.groupAll') }, ...groups.map(g => ({ value: g.id, label: t('admin.users.groupPrefix', { name: g.name }) }))]
   const visible = users
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
@@ -255,14 +257,6 @@ export default function AdminUsersPage() {
       addToast('success', t('admin.users.loggedOut', { name: nameOf(u) }))
     } catch (e: any) { addToast('error', e?.data?.detail || t('admin.users.logoutFailed')) }
   }
-  async function logoutAll() {
-    if (!await confirmBox(t('admin.users.logoutAllBody'), { title: t('admin.users.logoutAllTitle'), confirmLabel: t('admin.users.logoutAllConfirm'), danger: true })) return
-    try {
-      const r = await $fetch<{ users_affected: number }>('/api/admin/sessions/logout-all', { method: 'POST' })
-      addToast('success', t('admin.users.logoutAllDone', { n: r.users_affected }))
-      setTimeout(() => void navigateTo('/login'), 1200)
-    } catch (e: any) { addToast('error', e?.data?.detail || t('admin.users.logoutAllFailed')) }
-  }
 
   // ── 삭제 · 초대 모달 ──
   const [deleting, setDeleting] = useState<AdminUser | null>(null)
@@ -301,37 +295,29 @@ export default function AdminUsersPage() {
     } catch (e: any) { addToast('error', e?.data?.detail || t('admin.users.logoutFailed')) }
   }
 
-  // 부제 = 전체 사용자 수(운영 요약) · 승인 대기 — 운영 요약 수신 실패 시 현재 목록의 total 사용
-  const allUsers = ops.users ? ops.users.active + ops.users.pending + ops.users.suspended : total
-  const subtitle = counts.pending
-    ? t('admin.users.subtitleWithPending', { n: allUsers, p: counts.pending })
-    : t('admin.users.subtitleCount', { n: allUsers })
-  const filtered = !!(q.trim() || fPending || fAdmin || fSuspended || fGroup)
-  function clearFilters() { setQ(''); setQDebounced(''); setFPending(false); setFAdmin(false); setFSuspended(false); setFGroup('') }
+  // 탭의 수는 운영 요약의 값이며 조회하지 못하면 표시하지 않는다
+  const tabs = [
+    { key: 'all', label: t('common.all'), count: ops.users ? ops.users.active + ops.users.pending + ops.users.suspended : undefined },
+    { key: 'pending', label: t('admin.users.tabs.pending'), count: ops.users?.pending ?? ops.pending ?? undefined },
+    { key: 'suspended', label: t('admin.users.statusSuspended'), count: ops.users?.suspended },
+  ]
+  const filtered = !!(q.trim() || tab !== 'all' || fAdmin || fGroup)
+  function clearFilters() { setQ(''); setQDebounced(''); setTab('all'); setFAdmin(false); setFGroup('') }
 
   if (!user?.is_admin) return null
 
   return (
     <AdminPageShell
       title={t('admin.users.pageTitle')}
-      subtitle={subtitle}
-      actions={(
-        <>
-          <UiButton variant="outline" onClick={logoutAll}>{t('admin.users.logoutAllButton')}</UiButton>
-          <UiButton onClick={() => setInviteOpen(true)}>{t('admin.users.invite')}</UiButton>
-        </>
-      )}
+      subtitle={t('admin.users.pageDesc')}
+      actions={<UiButton onClick={() => setInviteOpen(true)}>{t('admin.users.invite')}</UiButton>}
     >
-      {/* 검색 · 상태 칩 · 그룹 */}
+      <UiTabs items={tabs} modelValue={tab} onUpdateModelValue={v => setTab((v ?? 'all') as UserTab)} ariaLabel={t('admin.users.tabsAria')} />
       <div className="flex flex-wrap items-center gap-2">
         <UiInput modelValue={q} onUpdateModelValue={setQ} icon="search" placeholder={t('admin.users.searchPlaceholder')} aria-label={t('admin.users.searchPlaceholder')} type="search" className="w-full sm:w-[260px]" inputClass="h-8 text-xs md:h-8" />
-        <div className="flex gap-1.5 overflow-x-auto">
-          <UiChip modelValue={fPending} onUpdateModelValue={setFPending} label={t('admin.users.tabs.pending')} count={counts.pending} tone="warning" size={isMobile ? 'lg' : 'md'} />
-          <UiChip modelValue={fAdmin} onUpdateModelValue={setFAdmin} label={t('common.role.admin')} size={isMobile ? 'lg' : 'md'} />
-          <UiChip modelValue={fSuspended} onUpdateModelValue={setFSuspended} label={t('admin.users.statusSuspended')} size={isMobile ? 'lg' : 'md'} />
-        </div>
+        <UiChip modelValue={fAdmin} onUpdateModelValue={setFAdmin} label={t('common.role.admin')} size={isMobile ? 'lg' : 'md'} />
         {groups.length > 0 && (
-          <UiSelect modelValue={fGroup} onUpdateModelValue={v => setFGroup(String(v ?? ''))} options={groupOptions} size="sm" className="w-full sm:w-[180px]" aria-label={t('admin.users.groupAria')} />
+          <UiSelect modelValue={fGroup} onUpdateModelValue={v => setFGroup(String(v ?? ''))} options={groupOptions} size="sm" placeholder="" className="w-full sm:w-[180px]" aria-label={t('admin.users.groupAria')} />
         )}
       </div>
 

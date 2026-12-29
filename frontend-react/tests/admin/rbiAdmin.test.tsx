@@ -1,4 +1,4 @@
-// 관리 › 격리 브라우저 — 격리 규칙 상태(현재 적용된 목록·대기·사이드카 거부) · 대상 추가(추가 포트·강제 → 경고) · 거부 사유 ·
+// 관리 › 인프라 › 격리 브라우저 — 격리 규칙 상태(현재 적용된 목록·대기·사이드카 거부) · 대상 추가(추가 포트·강제 → 경고) · 거부 사유 ·
 // 사용 스위치 · 출구 표시 · 세션 강제 종료(확인). $fetch 는 모의(mock).
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
@@ -60,7 +60,7 @@ beforeEach(() => {
   setUser({ id: 'a', username: 'admin', display_name: '관리자', email: null, primary_email: null, avatar_url: null, recovery_email: null, is_admin: true, last_login_at: null })
 })
 
-describe('관리 › 격리 브라우저', () => {
+describe('관리 › 인프라 › 격리 브라우저', () => {
   it('격리 규칙 상태: 지금 걸린 목록 · 사이드카 대기 · 거부한 줄 · 고정 허용 · 전용 출처', async () => {
     renderPage()
     expect((await screen.findByTestId('rbi-allow-applied')).textContent).toBe('192.168.10.70:80')

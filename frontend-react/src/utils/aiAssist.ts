@@ -109,7 +109,7 @@ export interface AiStatus {
   model_groups?: AiModelGroup[]
   /** 개인 API 키 선택지(관리자가 허용한 경우에만) */
   personal_model?: { ref: string; configured: boolean; blocked: boolean; model: string; kind: string; external: boolean } | null
-  /** 대화에서 별도로 선택하지 않을 때 답변할 모델 참조(내 기본 → 관리 › AI 기능별 모델 "AI 채팅" → 워크스페이스 기본) */
+  /** 대화에서 별도로 선택하지 않을 때 답변할 모델 참조(내 기본 → 관리 › AI › AI 연결·모델 기능별 모델 "AI 채팅" → 워크스페이스 기본) */
   default_ref?: string
   /** conversation_id 로 조회한 경우 해당 대화에 저장된 모델 참조("" = 기본 모델) */
   selected_ref?: string

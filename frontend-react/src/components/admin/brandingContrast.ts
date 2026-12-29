@@ -1,5 +1,5 @@
 /**
- * 브랜딩 강조 색 대비 — 관리 › 브랜딩 화면용 얇은 래퍼(계산은 lib/brandColor 순수 함수).
+ * 브랜딩 강조 색 대비 — 관리 › 워크스페이스 › 브랜딩 화면용 얇은 래퍼(계산은 lib/brandColor 순수 함수).
  * 저장 조건 = "조정 후 양쪽 통과". 조정 전 대비가 부족한 테마는 밝기만 자동 조정하여 사용하고, 화면에 실제 값을 표시한다.
  */
 import { fmtRatio, hslToHex, isHexColor, resolveBrandTheme } from '~/lib/brandColor'

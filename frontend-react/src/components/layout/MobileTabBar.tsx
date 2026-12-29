@@ -5,7 +5,7 @@
  *   기존 /api/mail/mailboxes 받은편지함 unread_count. 데이터 수신 전·계정 없음이면 점 없음).
  * 4번째 칸(기본 메일)은 "전체" 시트의 "탭 편집"으로 다른 모듈로 교체할 수 있다(useUserPrefs.pinnedTab, 서버 동기화).
  *   교체 대상은 4번째(메일) 칸만. 홈·채팅·활동은 고정, 전체는 항상 마지막.
- * '전체' 시트: rounded-sheet, 핸들 36×4, 소통·문서·기타 3묶음 4열 그리드(타일 48 + 배지). 탭에 있는 모듈은 제외하고,
+ * '전체' 시트: rounded-sheet, 핸들 36×4, 4열 그리드(타일 48 + 배지). 묶음과 순서는 레일과 같으며(useNav) 끝에 프로필·관리를 둔다. 탭에 있는 모듈은 제외하고,
  * 탭 편집 중에는 탭 모듈까지 전부 표시하여 선택할 수 있게 한다. 시트는 화면 하단 끝까지 덮는다 — 바깥·Esc 로 닫는다.
  */
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
@@ -30,18 +30,10 @@ const ALL_TAB = '__all'
 interface Tab { id: string; route: string; label: string; icon: string; alsoMatch?: string[] }
 interface SheetItem { id: string; name: string; route: string; icon: string; fixed?: boolean }
 
-// 묶음: 소통 = 파일·캘린더·회의·연락처, 문서 = 위키·게시판·작업·Git, 기타 = AI·(플러그인)·프로필·관리.
-// 메일은 4번째 탭을 다른 모듈로 교체한 경우에만 시트에 표시된다(소통 맨 앞).
-const SHEET_GROUPS: { key: string; label: string; ids: string[] }[] = [
-  { key: 'talk', label: 'shell.tab.groupTalk', ids: ['mail', 'files', 'calendar', 'meetings', 'contacts'] },
-  { key: 'docs', label: 'shell.tab.groupDocs', ids: ['wiki', 'board', 'tasks', 'git'] },
-  { key: 'other', label: 'shell.tab.other', ids: ['ai'] },
-]
-
 export function LayoutMobileTabBar() {
   const route = useRoute()
   const { isModuleEnabled } = usePlatform()
-  const { flat } = useNav()
+  const { flat, groups } = useNav()
   const { user } = useAuth()
   const { totalMentions } = useChat()
   const { unreadCount } = useNotifications()
@@ -74,26 +66,20 @@ export function LayoutMobileTabBar() {
   const inTabs = (id: string) => tabs.some(tb => tb.id === id)
 
   const sheetGroups = useMemo(() => {
-    const mods = flat.filter(i => i.id !== 'dashboard' && i.id !== 'admin' && i.id !== 'chat')
-    const known = new Set(SHEET_GROUPS.flatMap(g => g.ids))
-    const visible = (id: string) => editing || !inTabs(id)
+    // 홈·채팅(고정 탭)은 제외하고, 메일은 4번째 탭을 다른 모듈로 교체한 경우에만 표시한다(visible)
+    const visible = (id: string) => id !== 'dashboard' && id !== 'chat' && (editing || !inTabs(id))
     const toItem = (i: NavItem): SheetItem => ({ id: i.id, name: i.name, route: i.route, icon: i.icon || 'puzzle' })
-    return SHEET_GROUPS.map((g) => {
-      const items: SheetItem[] = g.ids
-        .map(id => mods.find(m => m.id === id))
-        .filter((m): m is NavItem => !!m && visible(m.id))
-        .map(toItem)
-      if (g.key === 'other') {
-        // 그 외 모듈(메모·플러그인)은 AI 뒤에, 프로필·관리는 맨 끝에 배치(탭 편집 대상 아님)
-        items.push(...mods.filter(m => !known.has(m.id) && visible(m.id)).map(toItem))
-        items.push({ id: 'settings', name: t('shell.tab.profile'), route: '/settings', icon: 'user', fixed: true })
-        if (user?.is_admin) items.push({ id: 'admin', name: t('nav.admin'), route: '/admin', icon: 'settings', fixed: true })
-      }
-      return { key: g.key, label: t(g.label), items }
-    }).filter(g => g.items.length)
+    const out: { key: string; label: string; items: SheetItem[] }[] = groups
+      .filter(g => g.key !== 'system')
+      .map(g => ({ key: g.key, label: g.label, items: g.items.filter(i => visible(i.id)).map(toItem) }))
+    // 프로필·관리는 탭 편집 대상이 아니다. 관리자가 아니면 묶음 이름을 '관리'로 표시하지 않는다
+    const fixed: SheetItem[] = [{ id: 'settings', name: t('shell.tab.profile'), route: '/settings', icon: 'user', fixed: true }]
+    if (user?.is_admin) fixed.push({ id: 'admin', name: t('nav.admin'), route: '/admin', icon: 'settings', fixed: true })
+    out.push({ key: 'system', label: t(user?.is_admin ? 'shell.navGroup.system' : 'shell.tab.profile'), items: fixed })
+    return out.filter(g => g.items.length)
     // inTabs 는 tabs(= flat·pinnedTab·모듈 활성화)에서 파생된다
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flat, editing, t, user?.is_admin, pinnedTab, isModuleEnabled])
+  }, [groups, editing, t, user?.is_admin, pinnedTab, isModuleEnabled])
 
   // 탭 밖 모듈(파일·연락처 등)에 있으면 "전체"가 활성(시안)
   const allActive = showAll || !tabs.some(routeMatches)

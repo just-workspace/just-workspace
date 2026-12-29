@@ -1,4 +1,4 @@
-// 관리 › 사용자 › Git 계정 연결 — 상태 표시 · 지정(PUT) · 해제 · 토큰 범위 부족 안내. $fetch 는 가짜.
+// 관리 › 사람·권한 › 사용자 › Git 계정 연결 — 상태 표시 · 지정(PUT) · 해제 · 토큰 범위 부족 안내. $fetch 는 가짜.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 

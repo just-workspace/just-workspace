@@ -1,4 +1,4 @@
-// 판 전체는 components/dashboard/DashboardHome(관리 › 설정 › 대시보드도 동일한 판을 mode="admin" 으로 사용한다).
+// 판 전체는 components/dashboard/DashboardHome(관리 › 워크스페이스 › 대시보드 구성도 동일한 판을 mode="admin" 으로 사용한다).
 import { useI18n } from '~/i18n'
 import { useRoute } from '~/lib/router'
 import { useHead } from '~/lib/head'

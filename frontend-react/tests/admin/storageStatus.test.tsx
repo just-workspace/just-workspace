@@ -1,4 +1,4 @@
-// 저장소 상태 — 관리 › 저장소의 상태 카드(정상·끊김·쓰기 실패), 파일 탭의 끊김 안내와 쓰기 동작 비활성화,
+// 저장소 상태 — 관리 › 인프라 › 저장소·백업의 상태 카드(정상·끊김·쓰기 실패), 파일 탭의 끊김 안내와 쓰기 동작 비활성화,
 // 관리자 알림 띠, 끊김 신호(503 storage_unavailable)와 자동 해제. $fetch 는 모의(mock).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
@@ -59,7 +59,7 @@ beforeEach(() => {
 })
 afterEach(() => { storage._resetStorageStatus() })
 
-describe('관리 › 저장소 — 상태 카드', () => {
+describe('관리 › 인프라 › 저장소·백업 — 상태 카드', () => {
   it('정상 · 네트워크 저장소: 종류·위치·연결·여유 공간·마지막 확인', async () => {
     api.routes[`GET ${S}`] = () => state()
     render(<AdminStorageStatus />)

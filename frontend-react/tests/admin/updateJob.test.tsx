@@ -1,4 +1,4 @@
-// 관리 › 업데이트 — 적용 진행(단계 네 상태, 이미지별 진행, 실패의 두 분기, 중간 버전, 예고 중 "지금 바로"),
+// 관리 › 시스템 › 업데이트 — 적용 진행(단계 네 상태, 이미지별 진행, 실패의 두 분기, 중간 버전, 예고 중 "지금 바로"),
 // 롤백(자동 진행·완료·실패), 수동 복원(목록·확인 창·진행·완료·실패), 시험판 이전 상태로 복원, 서버 교체 중 상태 유지.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, fireEvent, waitFor, within } from '@testing-library/react'

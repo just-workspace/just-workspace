@@ -1,4 +1,4 @@
-// 관리 › 보안·SSL — 외부 IdP, 비밀번호 로그인의 차단, SSO 앱 등록부.
+// 관리 › 로그인·보안 — 외부 IdP, 비밀번호 로그인의 차단, SSO 앱 등록부.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, cleanup, within } from '@testing-library/react'
 
@@ -23,7 +23,8 @@ vi.mock('~/composables/useDialog', async orig => ({
   choose: async (o: any) => { dialog.asked.push(o); return dialog.answer },
 }))
 
-const { AdminIdpPanel, IdpTestCard, LocalLoginCard } = await import('~/components/admin/security/AdminIdpPanel')
+const { AdminIdpPanel, IdpTestCard } = await import('~/components/admin/security/AdminIdpPanel')
+const { LocalLoginCard } = await import('~/components/admin/security/LocalLoginCard')
 const { AdminSsoPanel, SsoKeysCard } = await import('~/components/admin/security/AdminSsoPanel')
 const T = await import('~/components/admin/security/ssoTypes')
 const ko = (await import('~/i18n/locales/ko.json')).default as any
@@ -290,7 +291,7 @@ describe('SSO 앱', () => {
     render(<AdminSsoPanel />)
     fireEvent.click(await screen.findByRole('button', { name: '앱 등록' }))
     expect(screen.queryByRole('radio', { name: /SAML/ })).toBeNull()
-    expect(screen.getByText(/관리 › 구역에서 SSO·LDAP 제공을 추가/)).toBeTruthy()
+    expect(screen.getByText(/관리 › 시스템 › 구역에서 SSO·LDAP 제공을 추가/)).toBeTruthy()
   })
 
   it('서명 키의 교체와 폐기는 확인한 후 실행한다', async () => {

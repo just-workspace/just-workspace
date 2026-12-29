@@ -1,4 +1,4 @@
-// 관리 › 업데이트 — 현황(최신/새 버전/확인 중/확인 실패/대기/차단), 새 버전 안내, 설정, 앱 배포, 기록, 적용된 버전의 변경 내용,
+// 관리 › 시스템 › 업데이트 — 현황(최신/새 버전/확인 중/확인 실패/대기/차단), 새 버전 안내, 설정, 앱 배포, 기록, 적용된 버전의 변경 내용,
 // 야간 자동 업데이트 결과 띠와 "다시 활성화", 설치 관리자 없음/미지원 안내. $fetch 는 모의(mock), 응답은 계약에 맞춰 구성한 픽스처(fixtures).
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, fireEvent, waitFor, within } from '@testing-library/react'

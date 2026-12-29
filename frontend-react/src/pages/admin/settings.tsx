@@ -1,8 +1,7 @@
 /**
- * 관리 › 설정 › 일반. 본문 720, 카드별 저장.
- *  ① 로그인 방식(순서·사용 여부) + LDAP 연결 = AdminLoginMethods
- *  ② 대시보드 문구·공지(공지 한 계통 + "표시 위치": 상단 띠 = general.announcement / 대시보드 = appcfg dash.notice_banner)
- *  ③ 가입·세션·파일 보관
+ * 관리 › 워크스페이스 › 일반. 본문 720, 카드별 저장. 로그인 방식과 LDAP 연결은 관리 › 로그인·보안 › 로그인 방식에 있다.
+ *  ① 대시보드 문구·공지(공지 한 계통 + "표시 위치": 상단 띠 = general.announcement / 대시보드 = appcfg dash.notice_banner)
+ *  ② 가입·세션·파일 보관
  * 구 딥링크 /admin/settings#ai 는 /admin/ai 로 리다이렉트한다.
  */
 import { useEffect, useState } from 'react'
@@ -14,7 +13,6 @@ import { useAuth } from '~/composables/useAuth'
 import { useSiteConfig, refetchAppConfig } from '~/composables/useSiteConfig'
 import { addToast } from '~/composables/useToast'
 import { AdminPageShell } from '~/components/admin/AdminPageShell'
-import { AdminLoginMethods } from '~/components/admin/AdminLoginMethods'
 import { SettingsCard } from '~/components/settings/SettingsCard'
 import { UiSkeleton } from '~/components/ui/Skeleton'
 import { UiErrorTile } from '~/components/ui/ErrorTile'
@@ -64,7 +62,7 @@ export default function AdminSettingsPage() {
 
   function flash(set: (v: boolean) => void) { set(true); setTimeout(() => { set(false) }, 2000) }
 
-  // ── ② 대시보드 문구 · 공지 ──
+  // ── ① 대시보드 문구 · 공지 ──
   const [copy, setCopy] = useState<Copy>({ ...COPY_EMPTY })
   const [copyOrig, setCopyOrig] = useState<Copy>({ ...COPY_EMPTY })
   const [copyLoading, setCopyLoading] = useState(true)
@@ -77,7 +75,7 @@ export default function AdminSettingsPage() {
   const WHERES = [{ value: 'band', label: t('admin.settings.copy.whereBand') }, { value: 'dash', label: t('admin.settings.copy.whereDash') }, { value: 'both', label: t('admin.settings.copy.whereBoth') }]
   const GREETINGS = [{ value: 'date', label: t('admin.settings.copy.greetAuto') }, { value: 'custom', label: t('admin.settings.copy.greetCustom') }, { value: 'none', label: t('admin.settings.copy.greetHidden') }]
 
-  // ── ③ 가입·세션·파일 ──
+  // ── ② 가입·세션·파일 ──
   const [general, setGeneral] = useState<General>({ ...GEN_DEFAULT })
   const [generalOrig, setGeneralOrig] = useState<General>({ ...GEN_DEFAULT })
   const [genSaving, setGenSaving] = useState(false)
@@ -165,8 +163,6 @@ export default function AdminSettingsPage() {
   if (!user?.is_admin) return null
   return (
     <AdminPageShell title={t('admin.settings.general.title')} subtitle={t('admin.settings.pageSubtitle')} width="form">
-      <AdminLoginMethods />
-
       {/* 대시보드 문구 · 공지 */}
       <SettingsCard
         title={t('admin.settings.copy.title')}

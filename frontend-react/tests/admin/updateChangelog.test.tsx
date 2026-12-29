@@ -1,4 +1,4 @@
-// 관리 › 업데이트의 변경 내용 서식 — 변경 기록 절(마크다운)을 제목·목록·굵게·코드로 표시하고, HTML 은 해석하지 않는다.
+// 관리 › 시스템 › 업데이트의 변경 내용 서식 — 변경 기록 절(마크다운)을 제목·목록·굵게·코드로 표시하고, HTML 은 해석하지 않는다.
 import { describe, it, expect } from 'vitest'
 import { render } from '@testing-library/react'
 import { parseChangelog, parseChangelogInline } from '~/composables/useSystemUpdate'

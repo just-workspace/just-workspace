@@ -61,12 +61,12 @@ export function buildOpsTiles(o: AdminOps, t: T, today = new Date()): OpsTile[] 
       tone: (b == null ? (b === null ? 'warning' : 'neutral') : b.status === 'success' ? 'success' : b.status === 'running' ? 'neutral' : 'warning') as OpsTone,
     },
     {
-      key: t('admin.dashboard.tileSsl'), icon: 'shield', action: t('admin.dashboard.actionRenew'), to: '/admin/security',
+      key: t('admin.dashboard.tileSsl'), icon: 'shield', action: t('admin.dashboard.actionRenew'), to: '/admin/security/ssl',
       // 서버가 인증서를 읽지 못하면(헤어핀 NAT 없이 공개 주소 접속 실패 등) "확인 불가" — 만료로 오인하지 않도록 중립색 사용
       value: !s ? (o.loaded ? failed : '…') : s.unknown || sslDays == null ? t('admin.dashboard.sslUnknown')
         : sslDays < 0 ? t('admin.common.expired')
           : t('admin.dashboard.sslDays', { d: sslDays, date: mmdd(s.notAfter!) }),
-      // 임시(자체 서명) 인증서는 만료일과 무관하게 주의 — 관리 › 보안의 인증서 카드와 동일한 판정
+      // 임시(자체 서명) 인증서는 만료일과 무관하게 주의 — 관리 › 로그인·보안 › SSL 인증서의 인증서 카드와 동일한 판정
       hint: s?.unknown ? t('admin.dashboard.sslUnknownHint') : s?.temporary ? t('admin.dashboard.sslTemporaryHint') : undefined,
       tone: (!s || s.unknown || sslDays == null ? 'neutral' : sslDays < 0 ? 'danger' : sslDays <= 30 || s.temporary ? 'warning' : 'success') as OpsTone,
     },

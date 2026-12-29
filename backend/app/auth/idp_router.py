@@ -50,7 +50,7 @@ router = APIRouter(tags=["auth"])
 
 FLOW = "idp"
 FLOW_PATH = "/api/auth/idp/"
-ADMIN_PAGE = "/admin/security?tab=idp"
+ADMIN_PAGE = "/admin/security/sources"
 
 
 def _ip(request: Request) -> str | None:

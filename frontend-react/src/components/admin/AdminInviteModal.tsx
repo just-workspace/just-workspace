@@ -1,5 +1,5 @@
 /**
- * 사용자 초대 모달(관리 › 사용자 헤더 [사용자 초대]).
+ * 사용자 초대 모달(관리 › 사람·권한 › 사용자 헤더 [사용자 초대]).
  * 디자인에 해당 화면이 없어 기존 폼·표 규격으로 구성.
  * 탭 2개: 새 초대(POST /api/admin/invites) · 보낸 초대(GET /api/admin/invites, 열린 초대 회수 DELETE /invites/{id}).
  * 새 초대: 이메일 복수 입력(쉼표·줄바꿈) — 비우면 메일 없이 링크만 n개 생성. 만료 일수 · 넣을 그룹 · 초대 메일 보내기.
@@ -26,7 +26,7 @@ import { UiButton } from '~/components/ui/Button'
 import { writeClipboard } from '~/lib/clipboard'
 
 export interface AdminInviteModalProps {
-  /** 넣을 그룹 선택지(관리 › 사용자 화면이 조회해 둔 그룹) */
+  /** 넣을 그룹 선택지(관리 › 사람·권한 › 사용자 화면이 조회해 둔 그룹) */
   groups: { id: string; name: string }[]
   /** 닫기 */
   onClose?: () => void

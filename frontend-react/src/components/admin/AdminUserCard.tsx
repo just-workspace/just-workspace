@@ -1,12 +1,12 @@
 /**
- * 관리 › 사용자 모바일 카드 한 장 — 아바타 36 · 이름 15/600 + 상태 배지 · 이메일 · ⋮ 40,
+ * 관리 › 사람·권한 › 사용자 모바일 카드 한 장 — 아바타 36 · 이름 15/600 + 관리자·상태 배지 · 아이디와 2단계 인증 · 이메일 · ⋮ 40,
  * 승인 대기면 아래에 [승인][거절] 40. 모바일 카드 스택의 한 항목.
  */
 import { useI18n } from '~/i18n'
 import { UiAvatar } from '~/components/ui/Avatar'
 import { UiBadge } from '~/components/ui/Badge'
 import { UiMenu, type UiMenuItem } from '~/components/ui/Menu'
-import { initialOf, nameOf, statusMeta, statusOf, type AdminUser } from './adminUsers'
+import { initialOf, mfaBadge, nameOf, statusMeta, statusOf, type AdminUser } from './adminUsers'
 
 export interface AdminUserCardProps {
   /** 사용자 */
@@ -23,6 +23,7 @@ export interface AdminUserCardProps {
 export function AdminUserCard({ user: u, menuItems, busy, onMenu, onApprove, onReject }: AdminUserCardProps) {
   const { t } = useI18n()
   const st = statusMeta(t)[statusOf(u)]
+  const mfa = mfaBadge(u, t)
   return (
     <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-card py-3 pl-3.5 pr-1">
       <div className="flex items-center gap-3">
@@ -30,7 +31,12 @@ export function AdminUserCard({ user: u, menuItems, busy, onMenu, onApprove, onR
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2 text-[15px] font-semibold text-foreground">
             <span className="truncate">{nameOf(u)}</span>
-            <UiBadge tone={st.tone} tint size={18} className="h-5">{st.label}</UiBadge>
+            {u.is_admin && <UiBadge tone="primary" tint size={18} className="shrink-0">{t('common.role.admin')}</UiBadge>}
+            <UiBadge tone={st.tone} tint size={18} className="shrink-0">{st.label}</UiBadge>
+          </div>
+          <div className="truncate text-[13px] text-muted-foreground">
+            <span className="font-mono text-xs">{u.username}</span>
+            {mfa && <> · {t('admin.users.colMfa')} {mfa.label}</>}
           </div>
           <div className="truncate text-[13px] text-muted-foreground">{u.email || u.recovery_email || '—'}</div>
         </div>

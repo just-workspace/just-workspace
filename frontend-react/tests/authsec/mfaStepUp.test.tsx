@@ -311,7 +311,7 @@ describe('설정 › 보안', () => {
   })
 })
 
-describe('관리 › 보안 › 2단계 인증(Duo)', () => {
+describe('관리 › 로그인·보안 › 2단계 인증', () => {
   const CFG = {
     enabled: true, client_id: 'DIAAA', client_secret: '***', has_client_secret: true, api_host: 'api-1.duosecurity.com', scope: 'all', groups: [],
     mode: 'required', failmode: 'closed', username_attr: 'username', break_glass: ['bg'], break_glass_unusable: ['bg'],

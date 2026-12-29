@@ -1,4 +1,4 @@
-// 관리 › 모듈·플러그인 — 서버가 로드하지 않은 플러그인(목록의 skipped)을 사유와 함께 표시. $fetch 는 모의(mock).
+// 관리 › 워크스페이스 › 모듈·플러그인 — 서버가 로드하지 않은 플러그인(목록의 skipped)을 사유와 함께 표시. $fetch 는 모의(mock).
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
@@ -30,7 +30,7 @@ function renderPage() {
   return render(<RouterProvider router={router} />)
 }
 
-describe('관리 › 모듈·플러그인 — 올리지 않은 플러그인', () => {
+describe('관리 › 워크스페이스 › 모듈·플러그인 — 올리지 않은 플러그인', () => {
   beforeEach(() => {
     api.calls.length = 0
     api.routes = {

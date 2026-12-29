@@ -1,5 +1,5 @@
 /**
- * 홈 대시보드 보드 — 홈(/)과 관리 › 설정 › 대시보드가 공용으로 사용한다.
+ * 홈 대시보드 보드 — 홈(/)과 관리 › 워크스페이스 › 대시보드 구성가 공용으로 사용한다.
  *
  * 순서: (편집 바) → 헤더(인사·날짜 + 빠른 만들기 · 편집) → (공지 바) → 오늘 브리핑 칩 → (관리자 운영 바) → (시작하기 전폭) → 카드 보드 → 비어 있는 카드.
  * 카드 보드: 열 = lib/fluid dashColumns, 최대 폭 열 × 520 가운데 정렬, grid-auto-rows 4px + dense,
@@ -8,7 +8,7 @@
  *
  * 편집(mode="user"): 헤더의 layout 버튼 → 편집 바 + 점선 카드(grip 드래그 · 1칸/2칸 · 숨기기) + 오른쪽 320 "카드" 패널.
  *   변경 시마다 /api/me/prefs `dash.layout` 에 즉시 저장(기기 간 동기화). "기본값으로 복원" = 개인 배치를 삭제하여 관리자 기본 배치로 복원.
- * mode="admin"(관리 › 설정 › 대시보드): 항상 편집 상태, 저장 대상은 관리자 기본 배치(appcfg dash.layout), 패널에서 카드 잠금(관리자 고정).
+ * mode="admin"(관리 › 워크스페이스 › 대시보드 구성): 항상 편집 상태, 저장 대상은 관리자 기본 배치(appcfg dash.layout), 패널에서 카드 잠금(관리자 고정).
  */
 import { useZoneConfirmed } from '~/composables/useSiteConfig'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -247,7 +247,7 @@ export function DashboardHome({ mode = 'user' }: { mode?: 'user' | 'admin' }) {
     persist({ ...layout, locked, hidden })
   }
 
-  // 공지(관리 › 일반 "대시보드 문구·공지" — dash.notice_banner). 비우면 렌더링하지 않음.
+  // 공지(관리 › 워크스페이스 › 일반 "대시보드 문구·공지" — dash.notice_banner). 비우면 렌더링하지 않음.
   const noticeBanner = cfg('dash.notice_banner')
   const noticeLevel = cfg('dash.notice_level') || 'warning'
 

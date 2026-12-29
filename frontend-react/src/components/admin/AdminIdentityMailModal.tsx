@@ -1,5 +1,5 @@
 /**
- * 신원 확인 메일 모달(관리 › 사용자 ⋮ › 신원 확인 메일, 승인 대기 사용자 전용).
+ * 신원 확인 메일 모달(관리 › 사람·권한 › 사용자 ⋮ › 신원 확인 메일, 승인 대기 사용자 전용).
  * 저장된 양식이 없으면 화면 언어의 기본 문구를 사용한다. 치환 항목({name} 등)은 서버가 발송할 때 바꾼다.
  *   GET  /api/admin/users/{id}/identity-mail   저장된 양식·받는 주소·답장 주소의 기본값·이전 발송
  *   POST /api/admin/users/{id}/identity-mail   {subject, body, reply_to}

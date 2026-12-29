@@ -2,7 +2,7 @@
  * 관리 › 개요 —
  * 헤더형 + 기간 세그먼트(24시간·7일·30일),
  * 운영 요약 4칸(승인 대기 · 마지막 백업 · SSL D-n · 서비스, 칸별 바로 가기 동작) — GET /api/admin/ops-summary 1회 호출(useAdminOps)
- * → 일별 활동(1.6fr) + 서비스 상태(1fr) → 나머지 분석. 접근 로그는 시스템 › 접근 로그(/admin/logs)로 이전함.
+ * → 묶음 카드(AdminGroupCards — 전체 관리 화면의 링크) → 일별 활동(1.6fr) + 서비스 상태(1fr) → 나머지 분석. 접근 로그는 시스템 › 접근 로그(/admin/logs)로 이전함.
  */
 import { useEffect, useState } from 'react'
 import { useI18n } from '~/i18n'
@@ -23,6 +23,7 @@ import { AdminAnalyticsActiveUsers } from '~/components/admin/AdminAnalyticsActi
 import { AdminAnalyticsRecentLogins } from '~/components/admin/AdminAnalyticsRecentLogins'
 import { AdminAnalyticsGitActivity } from '~/components/admin/AdminAnalyticsGitActivity'
 import { buildOpsTiles, latencyWarnMsOf } from '~/components/admin/dashboardTiles'
+import { AdminGroupCards } from '~/components/admin/AdminGroupCards'
 import { AdminOpsTile } from '~/components/admin/AdminOpsTile'
 import { AdminServiceStatusCard } from '~/components/admin/AdminServiceStatusCard'
 import { UiSegment } from '~/components/ui/Segment'
@@ -84,6 +85,8 @@ export default function AdminDashboardPage() {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {tiles.map(tile => <AdminOpsTile key={tile.key} tile={tile} />)}
       </div>
+
+      <AdminGroupCards />
 
       {/* 일별 활동 + 서비스 상태 */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.6fr_1fr]">

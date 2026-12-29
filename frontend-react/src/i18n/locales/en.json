@@ -645,7 +645,7 @@
         "noAccess": "You don't have access to AI features, so a briefing can't be created.",
         "moduleOff": "AI is turned off, so the briefing can't be created.",
         "externalBlocked": "An admin has blocked sending personal data to external AI, so the briefing can't be created.",
-        "adminHint": "Set it up in Admin › AI to turn it on.",
+        "adminHint": "Set it up in Admin › AI › AI connections & models to turn it on.",
         "userHint": "Ask your administrator.",
         "openAdmin": "AI settings"
       },
@@ -865,7 +865,7 @@
       "manage": "Manage",
       "sslUnknown": "Can't check",
       "sslUnknownHint": "The server couldn't read the certificate expiry. When a front proxy terminates TLS and there is no hairpin NAT, the public address can't be checked. Set SSL_CERT_PATH (certificate file) or SSL_CHECK_HOST (proxy's internal address) on the server.",
-      "sslTemporaryHint": "This is a temporary (self-signed) certificate, so browsers show a warning. Issue or upload a certificate under Admin › Security.",
+      "sslTemporaryHint": "This is a temporary (self-signed) certificate, so browsers show a warning. Issue or upload a certificate under Admin › Sign-in & security › SSL certificate.",
       "servicesDown": "Down: {names}",
       "openInvites": "{n} open invite(s)"
     },
@@ -1016,7 +1016,7 @@
         "upload": "Upload",
         "nginxHint": "A nginx restart may be required after uploading certificates"
       },
-      "pageSubtitle": "Sign-in methods and dashboard text",
+      "pageSubtitle": "Notices, dashboard text, sign-up, sessions and file retention",
       "genTitle": "Sign-up · sessions · files",
       "copy": {
         "levelInfo": "Info (info)",
@@ -1121,8 +1121,6 @@
       "revokeTitle": "Sign this device out remotely?",
       "unknownDevice": "Unknown device",
       "justNow": "Now",
-      "subtitleCount": "{n} users",
-      "subtitleWithPending": "{n} users · {p} pending approval",
       "logoutAllButton": "Force sign-out all",
       "inviteTooltip": "The server doesn't support invites yet",
       "invite": "Invite users",
@@ -1138,9 +1136,7 @@
       "addToGroup": "Add to group",
       "clearSelection": "Clear selection",
       "selectAllVisible": "Select all visible users",
-      "colName": "Name",
       "colGroup": "Group",
-      "colLastSeen": "Last seen",
       "selectUser": "Select {name}",
       "rowMenuFull": "{name} menu — role, sessions, suspend",
       "groupModalHint": "Add the {n} selected user(s) to this group.",
@@ -1289,7 +1285,18 @@
         "loadError": "Could not load the linked accounts",
         "none": "No linked external accounts.",
         "unlinkBody": "This user will no longer be able to sign in with {name}. A user without a password cannot sign in until linked again. Current sessions are not ended."
-      }
+      },
+      "pageDesc": "Approve accounts and manage groups, admin rights, sessions and two-step verification",
+      "tabsAria": "User status",
+      "colUser": "User",
+      "colLogin": "Sign-in",
+      "colMfa": "Two-step",
+      "colLastLogin": "Last sign-in",
+      "loginLocal": "Local",
+      "loginIdp": "External IdP",
+      "loginDisabled": "{name} (unavailable)",
+      "mfaTotp": "OTP app",
+      "mfaNone": "None"
     },
     "analytics": {
       "overview": {
@@ -1390,11 +1397,7 @@
     "appBuild": {
       "title": "App build",
       "subtitle": "Desktop and mobile app distribution",
-      "pageTitle": "Settings › App builds"
-    },
-    "index": {
-      "adminBy": "Admin · {name}",
-      "pendingMeta": "{n} pending"
+      "pageTitle": "App build"
     },
     "branding": {
       "subtitle": "Name, logo, color and sign-in background",
@@ -1411,7 +1414,7 @@
       "textTitle": "Name · color · theme",
       "pickColor": "Pick color",
       "pickAccent": "Pick accent color",
-      "pageTitle": "Settings › Branding",
+      "pageTitle": "Branding",
       "nameTitle": "Name & logo",
       "nameDesc": "Used on the sign-in screen, rail and mail headers",
       "siteName": "Workspace name",
@@ -1533,7 +1536,7 @@
       "smtpLoadError": "Couldn't load SMTP settings",
       "fromAddr": "From address",
       "account": "Account",
-      "pageTitle": "Settings › Outgoing mail",
+      "pageTitle": "Outgoing mail",
       "modeLabel": "Mode",
       "externalOption": "External IMAP/SMTP (per-user accounts)",
       "neverTested": "Not tested yet",
@@ -1552,7 +1555,6 @@
       "notifyLoadError": "Couldn't load notification email settings"
     },
     "security": {
-      "title": "Security & SSL",
       "subtitle": "HTTPS certificate and expiry",
       "pickBoth": "Choose both a certificate and a key file",
       "removeBody": "HTTPS connections may stop working.",
@@ -1561,16 +1563,12 @@
       "noKey": "No key file.",
       "hasKey": "Key file present.",
       "uploadDesc": "Choose both a certificate (.pem, .crt) and a key (.pem, .key).",
-      "tabGeneral": "General",
-      "tabMfa": "Two-step verification (Duo)",
       "stepup": "Re-authentication before sensitive actions",
       "stepupDesc": "Asks people to verify themselves before changing a password or two-step verification, or issuing app passwords and personal tokens. Accounts without an OTP app verify with their password.",
       "stepupWindow": "Re-authentication window",
       "stepupWindowDesc": "People are not asked again for this long after verifying.",
       "stepupAdmin": "Also apply to administration",
-      "stepupAdminDesc": "Also asks for verification before opening administration or changing settings.",
-      "tabIdp": "External IdP",
-      "tabApps": "SSO apps"
+      "stepupAdminDesc": "Also asks for verification before opening administration or changing settings."
     },
     "scim": {
       "title": "SCIM provisioning",
@@ -1600,7 +1598,7 @@
       "scopeGroups": "Members of selected groups",
       "scopeAllShort": "All users",
       "scopeGroupsShort": "{n} groups",
-      "noGroups": "There are no groups. Create one under Admin › Groups first.",
+      "noGroups": "There are no groups. Create one under Admin › People & access › Groups first.",
       "pushGroups": "Also push groups",
       "pushGroupsHint": "Pushes groups with their members. With the “selected groups” scope only those groups are pushed.",
       "pushGroupsShort": "Groups included",
@@ -1686,7 +1684,7 @@
       "s3Note": "After switching to S3, new files go to S3. Files on the file system stay safe as they are.",
       "testing": "Testing…",
       "test": "Test connection",
-      "pageTitle": "Settings › Storage & backup",
+      "pageTitle": "Storage & backup",
       "externalTitle": "External storage"
     },
     "system": {
@@ -1737,8 +1735,6 @@
       "numberError": "Enter a whole number, 0 or more"
     },
     "sslPage": {
-      "pageTitle": "Settings › Security & SSL",
-      "subtitle": "Certificates, sign-in protection and sessions",
       "certTitle": "SSL certificate",
       "certDesc": "{name} · {issuer} · uploaded to this server",
       "certDescNone": "No certificate uploaded to this server",
@@ -1785,7 +1781,18 @@
       "hours": "{n} h",
       "scopeNone": "None",
       "require2faDesc": "People in scope must set up two-step verification before using anything else",
-      "uploadCert": "Upload certificate"
+      "uploadCert": "Upload certificate",
+      "policySubtitle": "Sign-in protection, re-authentication, blocking password sign-in, session length",
+      "sourcesSubtitle": "Which accounts people can sign in with, and in what order",
+      "mfaSubtitle": "How the second step is chosen, and Duo integration",
+      "appsSubtitle": "Services that sign in with workspace accounts, and signing keys",
+      "sslSubtitle": "Certificate status for the workspace address, issuing and uploading",
+      "logoutAllDesc": "Ends every sign-in session. You will need to sign in again too.",
+      "turnNote": "Automatic certificate reload for the meeting server (TURN) is set in:",
+      "mfaOrder": "How the second step is chosen",
+      "mfaOrderIdp": "Skipped when the user signed in through an external IdP whose second factor is trusted.",
+      "mfaOrderDuo": "Users in the Duo scope use Duo. Under the optional policy they can also use an enrolled OTP app.",
+      "mfaOrderTotp": "Everyone else uses their enrolled OTP app. Enrollment can be made mandatory."
     },
     "sslUpload": {
       "title": "Upload SSL certificate",
@@ -1853,7 +1860,7 @@
         "reconnectAria": "Reconnect {name}"
       },
       "caution": {
-        "cert_temporary": "A temporary certificate is in use, so browsers show a warning. You can issue one under Admin › Security.",
+        "cert_temporary": "A temporary certificate is in use, so browsers show a warning. You can issue one under Admin › Sign-in & security › SSL certificate.",
         "git_sso_needs_trusted_cert": "Sign-in integration for code hosting does not work with a temporary certificate. The zone turns on with the link on hold; reconnect it after a certificate is issued.",
         "router_port_forward": "Forward these ports on your router to this server so it can be reached from outside: {ports}",
         "proxy_side_certs_self_signed": "Names that do not go through the proxy ({names}) use a self-signed certificate. Mail apps may show a certificate warning.",
@@ -2137,7 +2144,7 @@
         "reconnect": "Reconnect zones"
       },
       "warn": {
-        "git_sso_pending": "Sign-in integration for code hosting is still not connected. You can reconnect it under Admin › Zones.",
+        "git_sso_pending": "Sign-in integration for code hosting is still not connected. You can reconnect it under Admin › System › Zones.",
         "other": "Something needs your attention. ({key})"
       },
       "fail": {
@@ -2440,11 +2447,11 @@
       "warning": {
         "mail_sender_login": {
           "title": "System mail may be rejected",
-          "body": "The sending account ({login}) is not allowed to send as {from}, so invitation and password reset mail is rejected. Either set the From address to the sending account in Admin › Mail delivery, or add MAIL_SYSTEM_LOGINS={logins} to .env and recreate the mail server container. No action is needed if the From address is an alias of the sending account."
+          "body": "The sending account ({login}) is not allowed to send as {from}, so invitation and password reset mail is rejected. Either set the From address to the sending account in Admin › Infrastructure › Outgoing mail, or add MAIL_SYSTEM_LOGINS={logins} to .env and recreate the mail server container. No action is needed if the From address is an alias of the sending account."
         },
         "mail_sender_directory": {
           "title": "System mail may be rejected",
-          "body": "The sending account ({login}) is not allowed to send as {from}, so invitation and password reset mail is rejected. In Admin › Mail delivery, set the From address to the sending account or to an address in this server's domain that is not a personal mailbox."
+          "body": "The sending account ({login}) is not allowed to send as {from}, so invitation and password reset mail is rejected. In Admin › Infrastructure › Outgoing mail, set the From address to the sending account or to an address in this server's domain that is not a personal mailbox."
         },
         "mail_directory_mismatch": {
           "title": "The mail directory modes do not match",
@@ -2948,7 +2955,7 @@
       "saveFailed": "Could not save the external IdP settings",
       "deleteTitle": "Delete {name}?",
       "deleteBody": "{n} linked account(s) are unlinked and are not restored if you add it again. To pause it, turn it off instead.",
-      "deleteOnly": "{n} of them have no password and will be unable to sign in. Issue reset links in Admin › Users.",
+      "deleteOnly": "{n} of them have no password and will be unable to sign in. Issue reset links in Admin › People & access › Users.",
       "deleteFailed": "Could not delete the external IdP",
       "linksTitle": "Keep the {n} linked account(s)?",
       "linksBody": "The issuer or the unique ID claim is changing. Keep the links if only the address of the same IdP changed. If this is a different IdP, remove them: someone else with the same unique ID could sign in to an existing account.",
@@ -3078,7 +3085,7 @@
       "empty": "No connected apps",
       "add": "Register app",
       "pickDesc": "Choose the service to connect. Services that need no input are registered right away.",
-      "pickDescNoSaml": "Choose the service to connect. SAML services become available after you add SSO & LDAP in Admin › Zones.",
+      "pickDescNoSaml": "Choose the service to connect. SAML services become available after you add SSO & LDAP in Admin › System › Zones.",
       "back": "SSO apps",
       "loadError": "Could not load the SSO apps",
       "samlEnvError": "SAML_SPS_JSON in the configuration file cannot be read. Check its format.",
@@ -3266,6 +3273,21 @@
           "docs": "Read the SP metadata file of the app, or enter the values yourself.",
           "paste": "Enter these in the SAML settings of the app. If it accepts a metadata URL, that is enough."
         }
+      }
+    },
+    "storageUsage": {
+      "title": "Usage by component",
+      "measuring": "Measuring. This can take a few minutes with many files.",
+      "measuredAt": "Measured {t}",
+      "remeasure": "Measure again",
+      "loadError": "Couldn't measure usage",
+      "unknown": "Unknown",
+      "item": {
+        "mail": "Mail",
+        "storage": "Files",
+        "gitea": "Repositories",
+        "postgres": "Database",
+        "redis": "Redis (memory)"
       }
     }
   },
@@ -4010,7 +4032,7 @@
         "staleRefresh": "Refresh",
         "lockedBanner": "“{name}” is above your highest role ({top}), so you can’t change it. View only.",
         "lockedShort": "Above your highest role",
-        "managedBanner": "This role is linked to the “{group}” group. Change its members in Admin › Groups.",
+        "managedBanner": "This role is linked to the “{group}” group. Change its members in Admin › People & access › Groups.",
         "everyoneNote": "Always at the bottom · can’t be deleted or moved",
         "groupBadge": "Group",
         "groupBadgeTitle": "Managed by a group",
@@ -7642,13 +7664,13 @@
       "wsLocal": "Data never leaves the workspace",
       "wsExternal": "External provider · data tools need consent",
       "wsShared": "Model connected by your admin",
-      "personalDesc": "Uses the key in Settings › AI",
+      "personalDesc": "Uses the key in Settings › AI settings",
       "personalEmpty": "Personal model",
-      "personalSetup": "Add a key in Settings › AI",
+      "personalSetup": "Add a key in Settings › AI settings",
       "tools": "Tools for this conversation",
       "noTools": "No tools available",
       "useDefault": "Default model",
-      "useDefaultDesc": "Follows your default model in Settings › AI",
+      "useDefaultDesc": "Follows your default model in Settings › AI settings",
       "defaultTag": "Default",
       "changed": "This chat now uses {name}",
       "changeFailed": "Couldn't change the model: {msg}"
@@ -8094,7 +8116,7 @@
       "undo": "Undo",
       "undone": "Memory removed",
       "title": "Memory",
-      "crumb": "Settings › AI",
+      "crumb": "Settings › AI settings",
       "desc": "What the AI remembers from your chats. Only you can see it — admins can't read it. Temporary chats never read or write memory.",
       "switch": "Use memory",
       "switchDesc": "When off, nothing new is remembered and saved items aren't used. Nothing is deleted.",
@@ -8614,7 +8636,7 @@
       "next": "Next — Branding"
     },
     "branding": {
-      "subtitle": "You can change this later in Admin › Branding.",
+      "subtitle": "You can change this later in Admin › Workspace › Branding.",
       "siteName": "Service name",
       "color": "Primary color",
       "pickColor": "Pick primary color",
@@ -8640,7 +8662,7 @@
     },
     "modules": {
       "title": "Choose features",
-      "subtitle": "You can change this later in Admin › Modules.",
+      "subtitle": "You can change this later in Admin › Workspace › Modules & plugins.",
       "next": "Next — Finish",
       "items": {
         "mail": {
@@ -8884,7 +8906,6 @@
       "module": "Module"
     },
     "announcementClose": "Dismiss announcement",
-    "backToAdminMenu": "Back to admin menu",
     "backToSettingsList": "Back to settings",
     "toHome": "Go home",
     "palette": {
@@ -8907,13 +8928,16 @@
       "footNavigate": "↑↓ Navigate",
       "footOpen": "↵ Open",
       "footNewTab": "Ctrl ↵ New tab",
-      "modesHint": "> commands · {'@'} people · # channels"
+      "modesHint": "> commands · {'@'} people · # channels",
+      "kindAdmin": "Admin · {group}"
     },
     "navGroup": {
       "communication": "Communication",
-      "content": "Docs & content",
+      "content": "Content",
       "work": "Work",
-      "plugin": "Plugins",
+      "creative": "Creative",
+      "security": "Security",
+      "plugin": "Other",
       "tools": "Tools",
       "system": "Admin"
     },
@@ -8944,12 +8968,9 @@
       "home": "Home",
       "mainMenu": "Main menu",
       "allMenu": "All apps",
-      "groupTalk": "Communicate",
-      "groupDocs": "Docs",
       "profile": "Profile",
       "editTabs": "Edit tabs",
       "editHint": "Choose a module for the 4th tab.",
-      "other": "Other",
       "mailUnread": "{n} unread emails"
     },
     "settingsNav": {
@@ -8958,8 +8979,9 @@
       "results": "Results",
       "noMatch": "No matching settings",
       "group": {
-        "personal": "Personal",
-        "modules": "Modules",
+        "account": "My account",
+        "connect": "Connections",
+        "modules": "App settings",
         "ai": "AI"
       },
       "label": {
@@ -8969,7 +8991,7 @@
         "display": "Display",
         "apps": "Connected apps",
         "mail": "Mail",
-        "ai": "AI",
+        "ai": "AI settings",
         "calendar": "Calendar",
         "chat": "Chat",
         "aiMemory": "Memory",
@@ -8993,10 +9015,12 @@
       "menu": "Admin menu",
       "sslExpired": "Expired",
       "group": {
-        "ops": "Operations",
-        "settings": "Settings",
-        "system": "System",
-        "rbi": "Isolated browser"
+        "people": "People & access",
+        "auth": "Sign-in & security",
+        "workspace": "Workspace",
+        "ai": "AI",
+        "infra": "Infrastructure",
+        "system": "System"
       },
       "label": {
         "dashboard": "Overview",
@@ -9007,39 +9031,49 @@
         "branding": "Branding",
         "mail": "Outgoing mail",
         "storage": "Storage & backup",
-        "security": "Security & SSL",
         "scim": "SCIM provisioning",
-        "ai": "AI",
+        "ai": "AI connections & models",
         "appBuild": "App build",
         "rbi": "Isolated browser",
-        "dashLayout": "Dashboard",
+        "dashLayout": "Dashboard layout",
         "system": "Service status",
         "logs": "Access logs",
         "aiOps": "AI operations",
         "zones": "Zones",
-        "update": "Updates"
+        "update": "Updates",
+        "secPolicy": "Sign-in policy",
+        "secSources": "Sign-in methods",
+        "secMfa": "Two-step verification",
+        "secApps": "SSO apps",
+        "secSsl": "SSL certificate"
       },
       "kw": {
         "scim": "SCIM,provisioning,sync,IdP,account push,user sync",
         "dashboard": "dashboard,analytics,visits,stats,ops summary",
-        "users": "approve,invite,admin,suspend,sessions,force sign-out",
+        "users": "approve,invite,admin,suspend,sessions,force sign-out,identity check email,code hosting account,external account",
         "groups": "permissions,roles,members,RBAC",
         "modules": "features,enable,disable,plugins,install,extensions",
-        "settings": "sign-in method,auth order,LDAP,SSO,announcement,greeting,dashboard text,slow threshold,sign-up,sessions,upload,trash,retention",
+        "settings": "announcement,greeting,dashboard text,slow threshold,sign-up,sessions,upload,trash,retention,bundle,repository visibility",
         "branding": "logo,color,site name,favicon,theme",
-        "mail": "SMTP,mail mode,built-in mail server,OAuth,Gmail,Microsoft",
+        "mail": "SMTP,mail mode,built-in mail server,OAuth,Gmail,Microsoft,notification email,test email",
         "storage": "storage,S3,MinIO,backup,schedule,storage status,NFS,NAS,connection,free space",
-        "security": "certificate,SSL,TLS,expiry",
-        "ai": "models,providers",
+        "ai": "models,providers,AI connection,API key,LLM",
         "appBuild": "APK,Android,mobile app",
         "rbi": "RBI,isolation,browser,remote browser,KasmVNC",
         "dashLayout": "home,cards,layout,default layout,pinned card,lock",
-        "system": "services,restart,response time",
+        "system": "services,restart,response time,meeting server,TURN,certificate reload,license",
         "logs": "logs,IP,requests,audit",
-        "aiOps": "AI usage,audit log,feedback,PII masking,writes,tool calls",
+        "aiOps": "AI usage,audit log,feedback,PII masking,writes,tool calls,MCP,connector writes,policy",
         "zones": "zones,install,enable,disable,mail,meetings,AI,code hosting,add-on,SSO,LDAP,isolated browser,memory,ports",
-        "update": "update,version,release,channel,stable,beta,automatic update,rollback,restore,offline,bundle,app installers,history"
-      }
+        "update": "update,version,release,channel,stable,beta,automatic update,rollback,restore,offline,bundle,app installers,history",
+        "secPolicy": "security,sign-in protection,lockout,failed attempts,new device,re-authentication,block password sign-in,emergency account,require two-step,session,idle sign-out,stay signed in,access log retention,sign out everyone",
+        "secSources": "sign-in order,local account,password,LDAP,Active Directory,external IdP,OpenID Connect,OIDC,SSO,Google Workspace,Entra ID,Okta,Keycloak,test sign-in,mailbox",
+        "secMfa": "two-step,MFA,2FA,Duo,OTP,TOTP,OTP app,emergency account,enrollment,admin API",
+        "secApps": "SSO,OAuth,OpenID Connect,OIDC,client,SAML,service provider,metadata,signing key,single logout,WebFinger,dynamic registration",
+        "secSsl": "certificate,SSL,TLS,HTTPS,expiry,reissue,upload,Let's Encrypt"
+      },
+      "groupTabs": "Admin sections",
+      "groupAttention": "Needs attention"
     },
     "shortcuts": {
       "title": "Keyboard shortcuts",
@@ -9205,11 +9239,9 @@
     "backup": {
       "kindManual": "Manual",
       "kindScheduled": "Scheduled",
-      "failedComponents": "Failed: {list}",
       "runFailed": "Backup failed: {error}",
       "deleteConfirm": "This deletes the {when} backup file. This cannot be undone.",
       "deleteTitle": "Delete this backup?",
-      "title": "Automatic backups",
       "saveSchedule": "Save schedule",
       "running": "Backing up…",
       "runNow": "Back up now",
@@ -9217,17 +9249,30 @@
       "scheduleDaily": "Scheduled backup (daily)",
       "retentionDays": "Retention (days)",
       "empty": "No backups yet",
-      "rowMenu": "{when} backup menu",
       "download": "Download",
-      "descOn": "Daily at {time} · {target}",
-      "descOff": "Automatic backups are off — turn them on with the switch",
-      "target": "Destination",
+      "descOff": "Scheduled backups are off",
+      "target": "Stored in",
       "retention": "Keep",
       "time": "Time (this browser's time zone)",
       "keepDays": "Keep {n} days",
       "runConfirmTitle": "Back up now?",
       "runConfirmBody": "Copies the database, settings, mail, code repositories, certificates and (when stored on this server) file storage to the server's backup volume. Sign-in sessions and caches are not included. The code repository service pauses briefly during the backup. It can take minutes and slow the server meanwhile.",
-      "cardTitle": "Backup"
+      "cardTitle": "Backup",
+      "includeFiles": "Include file storage",
+      "includeFilesHint": "Applies only when files are on this server. Back up network storage separately.",
+      "skip": "skipped",
+      "fail": "failed",
+      "item": {
+        "db": "Database",
+        "config": "Settings",
+        "mail": "Mail",
+        "gitea": "Repositories",
+        "plugins-data": "Plugins",
+        "certs": "Certificates",
+        "app-signing": "App signing keys",
+        "sso": "SSO",
+        "files": "Files"
+      }
     },
     "loginMethods": {
       "local": "Local accounts",
@@ -9266,7 +9311,8 @@
       "timeout": "Response timeout (seconds)",
       "timeoutHint": "1 to 120 seconds. If the server is an authentication proxy that waits for a push approval, such as Duo Authentication Proxy, 60 to 90 seconds is recommended.",
       "localBlocked": "Password sign-in blocked (except emergency accounts)",
-      "idpManaged": "Change this in Security & SSL › External IdP"
+      "idpManaged": "Change this in the External IdP card below",
+      "localManaged": "Change this in Sign-in policy"
     },
     "mailOAuth": {
       "saveError": "Couldn't save",
@@ -9889,7 +9935,7 @@
     }
   },
   "aiAdmin": {
-    "pageTitle": "Settings › AI",
+    "pageTitle": "AI connections & models",
     "modelsTitle": "Workspace models",
     "modelsDesc": "Models users see as \"provided by the workspace\"",
     "base": "Workspace default",
@@ -10063,7 +10109,7 @@
       "memory": "Memory (MB)",
       "allowedGroups": "Allowed groups",
       "allowedUsers": "Allowed users",
-      "allowedIdsHint": "Comma-separated IDs from Admin › Groups / Users",
+      "allowedIdsHint": "Comma-separated IDs from Admin › People & access › Groups / Users",
       "privateIp": "Private IP",
       "publicIp": "Public address — not what the isolated browser is for (internal assets)",
       "save": "Save",

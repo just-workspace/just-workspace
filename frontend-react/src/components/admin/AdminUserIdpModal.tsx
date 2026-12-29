@@ -1,4 +1,4 @@
-/** 관리 › 사용자 › 외부 계정 연결 — 사용자가 직접 해제할 수 없는 연결을 관리자가 해제한다. */
+/** 관리 › 사람·권한 › 사용자 › 외부 계정 연결 — 사용자가 직접 해제할 수 없는 연결을 관리자가 해제한다. */
 import { useEffect, useState } from 'react'
 import { useI18n } from '~/i18n'
 import { $fetch } from '~/lib/api'

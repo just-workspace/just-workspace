@@ -1,4 +1,4 @@
-// 관리 › 업데이트 › 오프라인 — 업로드 방식과 경로 방식 각각의 전체 상태(올리는 중·검증 중·검증됨·서명 불일치·버전 낮음·파일 없음),
+// 관리 › 시스템 › 업데이트 › 오프라인 — 업로드 방식과 경로 방식 각각의 전체 상태(올리는 중·검증 중·검증됨·서명 불일치·버전 낮음·파일 없음),
 // 추가로 필요한 이미지의 상태별 표시(있음·없음·검증 중·해시 불일치·필요 없음), 전부 구비되어야 적용되는 차단.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, fireEvent, waitFor, within, act } from '@testing-library/react'

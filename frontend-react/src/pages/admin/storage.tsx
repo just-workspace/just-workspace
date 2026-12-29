@@ -1,8 +1,8 @@
 /**
- * 관리 › 설정 › 저장소·백업. 폼 720.
+ * 관리 › 인프라 › 저장소·백업. 폼 720.
  *  ⓪ 저장소 상태 = AdminStorageStatus(종류·위치·연결·여유 공간, 연결 단절 시 경고).
- *  ① 저장소 — 행(min 52): 전체 사용량 "사용 / 전체 · n%" + 상태 배지, 사용자 기본 할당 [변경], 휴지통 보관 [변경](소형 모달).
- *  ② 자동 백업 = AdminBackup(#backup).
+ *  ① 저장소 — 행(min 52): 전체 사용량 "사용 / 전체 · n%" + 상태 배지, 구성 요소별 사용량(AdminStorageUsage), 사용자 기본 할당 [변경], 휴지통 보관 [변경](소형 모달).
+ *  ② 백업 = AdminBackup(#backup).
  *  ③ 외부 저장소(파일 시스템 / S3·MinIO) — 백업 카드 아래 별도 카드.
  */
 import { useEffect, useState } from 'react'
@@ -16,6 +16,7 @@ import { useSiteConfig } from '~/composables/useSiteConfig'
 import { addToast } from '~/composables/useToast'
 import { AdminPageShell } from '~/components/admin/AdminPageShell'
 import { AdminBackup } from '~/components/admin/AdminBackup'
+import { AdminStorageUsage } from '~/components/admin/AdminStorageUsage'
 import { AdminStorageStatus } from '~/components/admin/AdminStorageStatus'
 import { SettingsCard } from '~/components/settings/SettingsCard'
 import { UiTrans } from '~/components/ui/Trans'
@@ -151,6 +152,7 @@ export default function AdminStoragePage() {
               </span>
               <UiBadge tone={usageTone} tint>{usageTone === 'success' ? t('admin.storageSummary.plenty') : t('admin.storageSummary.low')}</UiBadge>
             </div>
+            <AdminStorageUsage />
             <div className="flex min-h-[52px] items-center gap-3 border-t border-border px-5 py-2 text-[13px]">
               <span className="min-w-0 flex-1">
                 <b className="block font-semibold text-foreground">{t('admin.storageSummary.quota')}</b>
@@ -169,7 +171,7 @@ export default function AdminStoragePage() {
         )}
       </SettingsCard>
 
-      {/* ② 자동 백업 */}
+      {/* ② 백업 */}
       <AdminBackup id="backup" className="scroll-mt-4" />
 
       {/* ③ 외부 저장소(백업 카드 아래 별도 카드) */}

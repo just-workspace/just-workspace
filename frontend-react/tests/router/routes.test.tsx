@@ -28,6 +28,7 @@ vi.mock('~/lib/api', async (orig) => {
     // /code/owner/repo — 저장소 상세는 owner.login 필수(없으면 예외 발생)
     if (url === '/api/git/repos/owner/repo') return { name: 'repo', full_name: 'owner/repo', owner: { login: 'owner' }, default_branch: 'main' }
     // 파일 모듈(r1/files-office): 목록은 { path, items } 모양
+    if (url === '/api/admin/auth/local-login') return { disabled: false, break_glass: [], break_glass_unusable: [] }
     if (url === '/api/files/list') return { path: 'my', items: [] }
     return {}
   }
@@ -85,7 +86,8 @@ describe('모든 라우트가 렌더된다', () => {
       if (def.redirect) {
         await waitFor(() => expect(router.state.location.pathname).toBe(def.redirect))
       } else {
-        expect(router.state.location.pathname).toBe(url)
+        // 알 수 없는 하위 경로는 로그인 정책으로 이동한다(securityRoutes)
+        await waitFor(() => expect(router.state.location.pathname).toBe(def.path === '/admin/security/*' ? '/admin/security/policy' : url))
         expect(router.state.errors).toBeNull()
         await waitFor(() => expect(container.innerHTML.length).toBeGreaterThan(0))
       }

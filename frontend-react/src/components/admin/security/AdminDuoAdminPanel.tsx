@@ -1,4 +1,4 @@
-/** 관리 › 보안 › 2단계 인증(Duo) — Duo 관리 API 의 자격, 계정 정지·삭제의 반영, 인증 로그 수집(모두 선택). */
+/** 관리 › 로그인·보안 › 2단계 인증 — Duo 관리 API 의 자격, 계정 정지·삭제의 반영, 인증 로그 수집(모두 선택). */
 import { useEffect, useState } from 'react'
 import { useI18n } from '~/i18n'
 import { $fetch } from '~/lib/api'

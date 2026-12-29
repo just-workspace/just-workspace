@@ -212,7 +212,7 @@ export default function Page() {
         </>
       ) : mfa ? (
         <LoginMfaStep
-          username={username.trim() || (idps.length === 1 ? idps[0].name : t('admin.security.tabIdp'))}
+          username={username.trim() || (idps.length === 1 ? idps[0].name : t('admin.users.loginIdp'))}
           login={mfa}
           duoRedirect={`/login?duo_done=1${redirectTo === '/' ? '' : `&redirect=${encodeURIComponent(redirectTo)}`}`}
           onVerifying={(busy) => { loggingIn.current = busy }}

@@ -1,4 +1,4 @@
-// 관리 › 설정 계열(로그인 방식·백업·앱 빌드·브랜딩·서비스 상태·메일 OAuth) 순수 로직 + 렌더
+// 관리 화면(로그인 방식·백업·앱 빌드·브랜딩·서비스 상태·메일 OAuth) 순수 로직 + 렌더
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import { i18n } from '~/i18n'

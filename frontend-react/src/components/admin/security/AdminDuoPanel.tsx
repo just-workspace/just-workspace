@@ -1,5 +1,5 @@
 /**
- * 관리 › 보안 › 2단계 인증(Duo) — 연결 상태와 사용 스위치, 애플리케이션 정보, 적용 범위와 정책.
+ * 관리 › 로그인·보안 › 2단계 인증 — 연결 상태와 사용 스위치, 애플리케이션 정보, 적용 범위와 정책.
  *
  * 스위치는 즉시 저장하며, 끌 때는 OTP 앱이 없는 사용자의 수를 확인 창에 표시한다. 나머지는 카드의 [저장]으로 저장한다.
  * 서버의 거부 사유(예: 차단 정책에는 비상 계정이 필요함)는 그대로 표시한다.
@@ -122,7 +122,7 @@ export function AdminDuoPanel({ summary }: AdminDuoPanelProps) {
     <>
       <section className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-5 py-4">
         <UiIcon name="shield" className="h-5 w-5 shrink-0 text-primary" />
-        <span className="min-w-0 flex-1">
+        <span className="min-w-0 flex-1 basis-40">
           <span className="flex flex-wrap items-center gap-2 text-[13px] font-semibold text-foreground">
             {t('admin.duo.title')}
             <UiBadge tone={badge.tone} tint size={18}>{badge.text}</UiBadge>

@@ -1,5 +1,5 @@
 /**
- * AI 시스템 설정 — 관리 › 설정 › AI(/admin/ai). 자기완결, 본 화면에서만 사용.
+ * AI 시스템 설정 — 관리 › AI › AI 연결·모델(/admin/ai). 자기완결, 본 화면에서만 사용.
  *  ① 워크스페이스 모델 — 행(min 52): 워크스페이스 기본 · 워크스페이스 고급(이름 600 + "로컬/외부 · 연결 · 모델" 12 muted, 상태 배지
  *     정상 success · 느림 n.ns warning · 연결 안 됨 danger — POST /api/ai/config/test 로 측정), 개인 API 키 허용 스위치.
  *     행 ⋮ 메뉴 "변경" → 등록 연결의 노출 모델 중에서 선택하는 모달(PUT /api/ai/model-defaults).

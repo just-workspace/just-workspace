@@ -1,4 +1,4 @@
-// AiAdminSettings(관리 › AI 의 본문, 소유 = AI 모듈): 설정·상태·연결을 조회하여 모델 행·상태 배지·연결 목록·기능별 모델·도구 스위치를 렌더링하고,
+// AiAdminSettings(관리 › AI › AI 연결·모델 의 본문, 소유 = AI 모듈): 설정·상태·연결을 조회하여 모델 행·상태 배지·연결 목록·기능별 모델·도구 스위치를 렌더링하고,
 // 도구 묶음 스위치는 즉시 PUT /api/ai/governance(전체 허용이면 빈 목록), 기능별 모델은 PUT /api/ai/model-defaults. $fetch 는 모의(mock).
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, waitFor, fireEvent, act } from '@testing-library/react'

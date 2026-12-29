@@ -1,4 +1,4 @@
-// 관리 › 업데이트 테스트 공용 준비물 — 모의 $fetch 의 응답 표와 화면 렌더링.
+// 관리 › 시스템 › 업데이트 테스트 공용 준비물 — 모의 $fetch 의 응답 표와 화면 렌더링.
 // vi.mock('~/lib/api') 는 각 테스트 파일에서 선언한다(hoist 때문) — 여기의 fakeFetch 를 전달하여 사용한다.
 import { render } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'

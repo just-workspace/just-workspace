@@ -757,7 +757,7 @@ async def test_trial_login_reports_without_changing_anything(client, op):
     op.claims = {"email": "new@corp.example", "email_verified": True, "preferred_username": "trial", "acr": "2"}
     r = await client.post("/api/admin/auth/idp/corp/test", headers=web())
     r = await client.get("/api/auth/idp/corp/callback", params=op.approve(r.json()["auth_url"]))
-    assert r.headers["location"].startswith("/admin/security?tab=idp&idp_test=")
+    assert r.headers["location"].startswith("/admin/security/sources?idp_test=")
     handle = r.headers["location"].split("idp_test=")[1]
     result = (await client.get(f"/api/admin/auth/idp/test/{handle}")).json()
     assert result["ok"] and result["how"] == "jit" and result["mfa_evidence"] is True and result["claims"]["email_ok"] is True

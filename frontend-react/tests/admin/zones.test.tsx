@@ -1,4 +1,4 @@
-// 관리 › 구역 — 목록(설치 관리자 있음/없음), 켜기 창의 단계와 비활성 버튼·사유, 메모리 초과 차단, 연결 확인 상태,
+// 관리 › 시스템 › 구역 — 목록(설치 관리자 있음/없음), 켜기 창의 단계와 비활성 버튼·사유, 메모리 초과 차단, 연결 확인 상태,
 // 진행·실패·완료 직후, 끄기 확인과 끄는 중, 설정 다시 열기, 서버 재시작 중 상태 유지. $fetch 는 모의(mock).
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
@@ -85,7 +85,7 @@ beforeEach(() => {
   setUser({ id: 'a', username: 'admin', display_name: '관리자', email: null, primary_email: null, avatar_url: null, recovery_email: null, is_admin: true, last_login_at: null })
 })
 
-describe('관리 › 구역 — 목록', () => {
+describe('관리 › 시스템 › 구역 — 목록', () => {
   it('서버가 준 구역과 애드온을 그린다: 이름·설명·권장 메모리·상태·합계', async () => {
     renderPage()
     expect(await screen.findByText('메일')).toBeTruthy()
@@ -142,7 +142,7 @@ describe('관리 › 구역 — 목록', () => {
   })
 })
 
-describe('관리 › 구역 — 켜기 창', () => {
+describe('관리 › 시스템 › 구역 — 켜기 창', () => {
   it('회의: 설정(1/3) → 메모리와 포트 확인(2/3) → 켜면 창이 닫히고 행에서 진행', async () => {
     api.routes[`GET ${B}/zones/meetings/settings`] = () => ({ zone: 'meetings', enabled: false, settings: { turn: true, lossless_audio: false, public_ip: null }, detected: { public_ip: '203.0.113.24' } })
     api.routes[`POST ${B}/zones/meetings/check`] = () => check({ ports: ['7881/tcp', '7882-7892/udp', '4433/udp'] })
@@ -346,7 +346,7 @@ describe('관리 › 구역 — 켜기 창', () => {
   })
 })
 
-describe('관리 › 구역 — 진행 · 실패 · 완료 직후', () => {
+describe('관리 › 시스템 › 구역 — 진행 · 실패 · 완료 직후', () => {
   it('돌아오면 목록이 알려 준 진행 중 작업을 이어 받고, 끝나면 메뉴를 새로 받는다', async () => {
     let current = job()
     let done = false
@@ -464,7 +464,7 @@ describe('관리 › 구역 — 진행 · 실패 · 완료 직후', () => {
   })
 })
 
-describe('관리 › 구역 — 끄기', () => {
+describe('관리 › 시스템 › 구역 — 끄기', () => {
   it('확인 창을 거쳐 끄고, 끄는 중과 끄기 완료를 행에서 보여 준다', async () => {
     let current: any = null
     api.routes[`GET ${B}/zones`] = () => listing({ docs: current?.status === 'done' ? { enabled: false, job: current } : {} })
@@ -523,7 +523,7 @@ describe('관리 › 구역 — 끄기', () => {
   })
 })
 
-describe('관리 › 구역 — 켜진 구역의 설정 다시 열기', () => {
+describe('관리 › 시스템 › 구역 — 켜진 구역의 설정 다시 열기', () => {
   it('AI 도우미: 나중에 → 지금 연결. 바꾼 내용이 없으면 [저장]이 꺼져 있다', async () => {
     api.routes[`GET ${B}/zones`] = () => listing({ ai: { enabled: true } })
     api.routes[`GET ${B}/zones/ai/settings`] = () => ({ zone: 'ai', enabled: true, settings: { mode: 'later', provider: null, api_key_set: false }, detected: {} })
@@ -594,7 +594,7 @@ describe('관리 › 구역 — 켜진 구역의 설정 다시 열기', () => {
   })
 })
 
-describe('관리 › 구역 — 검증된 버전 · 켜기 전 주의', () => {
+describe('관리 › 시스템 › 구역 — 검증된 버전 · 켜기 전 주의', () => {
   it('Git: "검증된 버전" 옆에 실제 버전 글자가 보인다(설정이 알려 준 값이 우선, 없으면 목록의 값)', async () => {
     api.routes[`GET ${B}/zones`] = () => listing({}, { git_verified_version: '1.25.3' })
     api.routes[`GET ${B}/zones/git/settings`] = () => ({ zone: 'git', enabled: false, settings: { version: 'tested' }, detected: {}, verified_version: '1.25.4' })
@@ -669,7 +669,7 @@ describe('관리 › 구역 — 검증된 버전 · 켜기 전 주의', () => {
   })
 })
 
-describe('관리 › 구역 — 연결 보류 · 다시 연결', () => {
+describe('관리 › 시스템 › 구역 — 연결 보류 · 다시 연결', () => {
   const pendingGit = { git: { enabled: true, pending: true, pending_reason: 'cert_untrusted' } }
   const connJob = (o: Record<string, unknown> = {}) => job({ id: 'conn1', kind: 'reconnect', zone: 'git', stages: [{ id: 'connect', status: 'running' }], ...o })
 

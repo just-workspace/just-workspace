@@ -1,4 +1,4 @@
-// 관리 › 보안 — 인증서 카드: 상태(임시·자동·만료 임박), 재발급과 진행·완료·실패, 인증서 업로드와 검증 실패 항목,
+// 관리 › 로그인·보안 › SSL 인증서 — 인증서 카드: 상태(임시·자동·만료 임박), 재발급과 진행·완료·실패, 인증서 업로드와 검증 실패 항목,
 // 화면 재진입 시의 최근 작업, 프록시가 담당하는 설치, 설치 관리자가 없는 설치(구 카드로 표시). $fetch 는 모의(mock).
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
@@ -472,16 +472,16 @@ describe('인증서 카드 — 인증서 올리기', () => {
   })
 })
 
-describe('관리 › 보안 — 인증서 카드와 예전 SSL 카드', () => {
+describe('관리 › 로그인·보안 › SSL 인증서 — 인증서 카드와 예전 SSL 카드', () => {
   function renderPage() {
-    const router = createMemoryRouter([{ path: '*', element: <AdminSecurityPage /> }], { initialEntries: ['/admin/security'] })
+    const router = createMemoryRouter([{ path: '*', element: <AdminSecurityPage /> }], { initialEntries: ['/admin/security/ssl'] })
     return render(<RouterProvider router={router} />)
   }
 
   it('설치 관리자가 인증서를 맡으면 인증서 카드만 보인다', async () => {
     renderPage()
     expect(await screen.findByTestId('cert-card')).toBeTruthy()
-    expect(screen.queryByRole('heading', { name: 'SSL 인증서' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'SSL 인증서', level: 3 })).toBeNull()
     expect(screen.getAllByRole('button', { name: '인증서 업로드' })).toHaveLength(1)
   })
 
@@ -489,7 +489,7 @@ describe('관리 › 보안 — 인증서 카드와 예전 SSL 카드', () => {
     api.routes[`GET ${B}/cert`] = () => { throw fail(503, 'installer_unavailable') }
     renderPage()
     expect(await screen.findByTestId('cert-legacy')).toBeTruthy()
-    expect(await screen.findByRole('heading', { name: 'SSL 인증서' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'SSL 인증서', level: 3 })).toBeTruthy()
     expect(screen.queryByTestId('cert-card')).toBeNull()
   })
 })

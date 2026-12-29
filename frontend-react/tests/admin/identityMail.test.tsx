@@ -1,4 +1,4 @@
-// 관리 › 사용자 ⋮ › 신원 확인 메일 — 양식, 받는 주소, 이전 발송, 발송과 양식 저장
+// 관리 › 사람·권한 › 사용자 ⋮ › 신원 확인 메일 — 양식, 받는 주소, 이전 발송, 발송과 양식 저장
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 

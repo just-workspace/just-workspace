@@ -12,7 +12,7 @@ import { useSiteConfig } from '~/composables/useSiteConfig'
 import { useAuth } from '~/composables/useAuth'
 import { useNav, isNavActive, type NavItem } from '~/composables/useNav'
 import { useSidebar } from '~/composables/useSidebar'
-import { useRailTools } from '~/composables/useRailTools'
+import { mergeToolItems, useRailTools } from '~/composables/useRailTools'
 import { useChat } from '~/composables/useChat'
 import { useMyStatus } from '~/composables/useMyStatus'
 import { useMeetingCall } from '~/composables/useMeetingCall'
@@ -41,9 +41,9 @@ export function LayoutSidebar({ wide, onNavigate, className, footerSlot }: Layou
   const { appName, brandLogo, config } = useSiteConfig()
   const { user } = useAuth()
   // 레일은 rail:false(연락처 등 하위 모듈)를 제외한 묶음
-  const { home, railGroups: groups } = useNav()
+  const { home, railGroups: groups, orders } = useNav()
   const { pinned, togglePin } = useSidebar()
-  // '도구' 묶음(격리 브라우저·네트워크 랩 — 외부 출처 새 탭). 없으면 null
+  // 도구 묶음의 외부 링크(격리 브라우저·네트워크 랩 — 외부 출처 새 탭). 없으면 null
   const tools = useRailTools()
   // 채팅 항목 배지 = 본인이 언급된 건(멘션 + DM) — 채팅 시안 레일 규칙. 회의 항목 = 통화 중이면 초록 점.
   const { totalMentions: chatMentions, callStates } = useChat()
@@ -87,10 +87,14 @@ export function LayoutSidebar({ wide, onNavigate, className, footerSlot }: Layou
     }
   }
   const navGroups: UiAppRailGroup[] = groups.map(g => ({ key: g.key, label: g.label, items: g.items.map(toItem) }))
-  // 도구 묶음은 관리(system) 묶음 바로 앞 — 관리가 없으면 맨 끝
+  // 도구 묶음 = category "tools" 플러그인 + 외부 링크. 플러그인이 없으면 관리(system) 묶음 바로 앞, 관리가 없으면 맨 끝
   if (tools) {
-    const at = navGroups.findIndex(g => g.key === 'system')
-    navGroups.splice(at < 0 ? navGroups.length : at, 0, tools)
+    const ti = navGroups.findIndex(g => g.key === 'tools')
+    if (ti >= 0) navGroups[ti] = { ...navGroups[ti], items: mergeToolItems(navGroups[ti].items, id => orders[id], tools.items) }
+    else {
+      const at = navGroups.findIndex(g => g.key === 'system')
+      navGroups.splice(at < 0 ? navGroups.length : at, 0, tools)
+    }
   }
   if (approvalsPending > 0) {
     const approvals: UiAppRailItem = {

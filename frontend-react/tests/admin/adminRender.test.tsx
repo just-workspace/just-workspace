@@ -23,7 +23,9 @@ describe('AdminUsersTable', () => {
     expect(screen.getByText('lee')).toBeTruthy()
     expect(screen.getByText(t('admin.users.emailUnverified'))).toBeTruthy()
     expect(screen.getByText(t('admin.users.tabs.pending'))).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(t('admin.users.colLastSeen')) }))
+    // 표시 이름이 없으면 아이디를 한 번만 표시한다
+    expect(screen.getAllByText('lee')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(t('admin.users.colLastLogin')) }))
     expect(onSort).toHaveBeenCalledWith('last')
     fireEvent.click(screen.getByLabelText(t('admin.users.selectAllVisible')))
     expect(onToggleAll).toHaveBeenCalledWith(true)

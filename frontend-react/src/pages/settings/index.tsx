@@ -37,7 +37,7 @@ export default function SettingsIndexPage() {
     <div className="flex flex-col gap-2 md:hidden">
       <SettingsProfileHead avatarUrl={user?.avatar_url} name={displayName} email={user?.primary_email || user?.email} />
       {groups.map(g => (
-        <Fragment key={g.label}>
+        <Fragment key={g.key}>
           <SettingsNavGroupCard label={g.label} items={g.items.map(it => ({ to: it.to, label: it.label, meta: meta(it.to) }))} />
         </Fragment>
       ))}

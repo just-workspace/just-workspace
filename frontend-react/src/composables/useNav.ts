@@ -1,6 +1,6 @@
 /**
  * 사이드바(데스크탑)·하단 탭바(모바일)가 공유하는 그룹 네비 모델.
- * 레일 묶음 순서는 아래 GROUPS 를 따른다. 모바일 "전체" 시트는 별도 묶음을 사용한다(MobileTabBar).
+ * 묶음과 순서는 아래 NAV_GROUPS 를 따르며 레일·모바일 "전체" 시트·명령 팔레트가 공용한다.
  * 그룹/순서는 본 모듈에서 결정하고, 표시(활성 표시·카운트 등)는 각 컴포넌트가 담당한다.
  *
  * React: const { home, groups, railGroups, flat } = useNav()   — groups·railGroups·flat 은 배열 값
@@ -42,7 +42,7 @@ const RAIL_HIDDEN = new Set(['contacts'])
  * 워크스페이스 내비게이션(레일·모바일 탭·명령 팔레트)에 포함하지 않는 모듈.
  * rbi(격리 브라우저)는 전용 출처(rbi.<도메인>)에서 별도로 열린다 — 사용자는 해당 주소로 직접 접속하며(또는 사용자 메뉴 "격리 브라우저 열기"·
  * 데스크톱 레일 '도구' 묶음의 새 탭 항목 — composables/useRailTools),
- * 관리자는 관리 › 격리 브라우저에서 접근한다. /rbi 경로는 구 링크용 런처로만 유지한다.
+ * 관리자는 관리 › 인프라 › 격리 브라우저에서 접근한다. /rbi 경로는 구 링크용 런처로만 유지한다.
  */
 export const NAV_EXCLUDED = new Set(['rbi'])
 const ALSO_MATCH: Record<string, string[]> = { mail: ['/contacts'] }
@@ -54,15 +54,20 @@ export interface NavGroup {
 }
 
 // 그룹 이름은 i18n 키 shell.navGroup.<key> (groups 계산 내부에서 t 호출 — 로캘 전환에 반응)
-// 레일 순서·구분선: 홈 | 메일·채팅·캘린더·회의 | 파일·위키·게시판 | 작업·Git·AI | 관리.
-// 연락처는 소통 묶음 끝(레일에서는 숨김), 메모 등 플러그인은 카테고리 성격에 따라 묶음 끝에 추가한다.
-const GROUPS: { key: string; ids: string[]; categories: string[] }[] = [
+// 순서: 홈 | 소통 | 자료 | 업무 | 창작 | 보안 | 기타 | 도구 | 관리. 항목이 없는 묶음은 표시하지 않는다.
+// 내장 모듈은 id 로, 플러그인은 manifest 의 category 로 묶음을 판정한다(docs/extensions.md 의 표). category 가 없거나 알 수 없는 값이면 '기타'이다.
+// 연락처는 소통 묶음 끝(레일에서는 숨김). '도구' 묶음에는 레일에서만 외부 출처의 링크를 order 위치에 추가한다(useRailTools).
+export const NAV_GROUPS: { key: string; ids: string[]; categories: string[] }[] = [
   { key: 'communication', ids: ['mail', 'chat', 'calendar', 'meetings', 'contacts'], categories: ['communication'] },
   { key: 'content', ids: ['files', 'wiki', 'board', 'notes'], categories: ['collaboration', 'content'] },
   { key: 'work', ids: ['tasks', 'git', 'ai'], categories: ['ai', 'system'] },
+  { key: 'creative', ids: [], categories: ['creative'] },
+  { key: 'security', ids: [], categories: ['security'] },
   { key: 'plugin', ids: [], categories: [] },
+  { key: 'tools', ids: [], categories: ['tools'] },
   { key: 'system', ids: ['admin'], categories: [] },
 ]
+const GROUPS = NAV_GROUPS
 
 function groupOf(id: string, category?: string): string {
   const byId = GROUPS.find(g => g.ids.includes(id))
@@ -101,6 +106,11 @@ export function useNav() {
   // 로캘 변경 시 재계산되도록 컴포넌트용 t 를 사용한다
   const { t, te } = useI18n()
   const isAdmin = !!user?.is_admin
+
+  // 플러그인의 manifest order(id → order) — 레일 '도구' 묶음에 외부 링크를 추가할 위치의 판정에 사용한다(mergeToolItems)
+  const orders = useMemo<Record<string, number | null>>(() => Object.fromEntries(
+    enabledModules.filter(m => m.type === 'plugin').map(m => [m.id, typeof m.order === 'number' ? m.order : null]),
+  ), [enabledModules])
 
   const groups = useMemo<NavGroup[]>(() => {
     // 내장 모듈 이름은 서버 registry(한국어 고정) 대신 i18n nav.<id> 를 사용한다 — 시안 표기(작업·회의)와 로캘을 따른다. 플러그인은 서버 이름을 그대로 사용한다.
@@ -142,5 +152,5 @@ export function useNav() {
     .map(g => ({ ...g, items: g.items.filter(i => i.rail !== false) }))
     .filter(g => g.items.length), [groups])
 
-  return { home: navHome, groups, railGroups, flat }
+  return { home: navHome, groups, railGroups, flat, orders }
 }

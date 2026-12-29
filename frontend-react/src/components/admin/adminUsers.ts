@@ -1,5 +1,5 @@
 /**
- * 관리 › 사용자 화면의 순수 로직(화면 컴포넌트와 테스트 공용).
+ * 관리 › 사람·권한 › 사용자 화면의 순수 로직(화면 컴포넌트와 테스트 공용).
  */
 import type { UiMenuItem } from '~/components/ui/Menu'
 
@@ -25,13 +25,23 @@ export interface AdminUser {
   has_2fa?: boolean
   /** 외부 IdP 계정과 연결된 사용자인지 여부 */
   idp_linked?: boolean
+  /** 로그인 방식. 첫 항목이 계정의 출처이며, disabled 는 차단되었거나 꺼져 현재 사용할 수 없는 방식이다 */
+  login_methods?: LoginMethod[]
+  /** 로그인 시 먼저 요구하는 2단계 수단과 선택할 수 있는 수단 전체 */
+  mfa?: 'duo' | 'totp' | 'none'
+  mfa_methods?: ('duo' | 'totp')[]
 }
+
+export interface LoginMethod { kind: 'local' | 'ldap' | 'idp'; name?: string; disabled?: boolean }
 
 export interface AdminUserGroup { id: string; name: string }
 
 export interface AdminSessionInfo { sid: string; ip: string; hostname: string; ua: string; created: number; last_seen: number }
 
 export type UserSortKey = 'name' | 'last'
+
+/** 상태 탭 */
+export type UserTab = 'all' | 'pending' | 'suspended'
 
 export const PAGE_SIZE = 50
 
@@ -42,6 +52,23 @@ export function statusMeta(t: T): Record<UserStatus, { label: string; tone: 'suc
     pending: { label: t('admin.users.tabs.pending'), tone: 'warning' },
     suspended: { label: t('admin.users.statusSuspended'), tone: 'danger' },
   }
+}
+
+/** 로그인 방식의 표시 이름. 서버가 값을 반환하지 않으면 빈 배열 */
+export function loginMethodLabels(u: AdminUser, t: T): { text: string; disabled: boolean }[] {
+  return (u.login_methods ?? []).map(m => ({
+    text: m.kind === 'local' ? t('admin.users.loginLocal') : m.kind === 'ldap' ? 'LDAP' : m.name || t('admin.users.loginIdp'),
+    disabled: !!m.disabled,
+  }))
+}
+
+/** 2단계 인증 열의 배지. 서버가 값을 반환하지 않으면 null */
+export function mfaBadge(u: AdminUser, t: T): { label: string; tone: 'success' | 'warning'; title?: string } | null {
+  if (!u.mfa) return null
+  if (u.mfa === 'none') return { label: t('admin.users.mfaNone'), tone: 'warning' }
+  const name = (m: string) => (m === 'duo' ? 'Duo' : t('admin.users.mfaTotp'))
+  const all = u.mfa_methods ?? []
+  return { label: name(u.mfa), tone: 'success', title: all.length > 1 ? all.map(name).join(' · ') : undefined }
 }
 
 /** 서버 status 기준. 이전 버전 서버(필드 없음)는 로그인 이력으로 판별한다. */

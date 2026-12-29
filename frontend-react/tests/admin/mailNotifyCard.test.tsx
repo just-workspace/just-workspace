@@ -1,4 +1,4 @@
-// 관리 › 메일 발송 — 알림 메일 카드: 서버 값 표시, 변경 후 저장 요청
+// 관리 › 인프라 › 메일 발송 — 알림 메일 카드: 서버 값 표시, 변경 후 저장 요청
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'

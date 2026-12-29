@@ -369,6 +369,16 @@ DB 는 `migrate` 단계까지 통과하여야 확정된다. 그 이전의 실패
 - 따라서 롤백은 다음 두 작업의 조합이다: 이전 이미지 + `restore <직전 pre-update 백업>`(이전 이미지의 일회용 컨테이너에서 실행). 백업의 스키마 버전은 이전 코드의 버전과 동일하므로 판정을 통과한다.
 - 업데이트 시작 시점부터 롤백 시점까지 발생한 변경은 소실된다. 업데이트 중의 쓰기 차단은 설치 관리자의 책임이다.
 
+**Redis 의 데이터.** Redis 는 상위 버전이 저장한 RDB 형식을 하위 버전이 읽지 못한다("Can't handle RDB format version"). AOF 의 기준 파일도 RDB 형식이므로, 상위 버전이 기준 파일을 다시 쓴 후에 이전 이미지로 교체하면 Redis 가 기동하지 않는다. 설치 관리자의 롤백과 복원은 Redis 이미지가 달라지는 경우 이전 이미지로 교체하기 전에 모든 버전이 읽을 수 있는 명령 형식으로 다시 기록한다(`update_engine._portable_redis`). 설치 관리자를 사용하지 않는 서버에서는 이전 이미지로 교체하기 전에 다음을 실행한다.
+
+```bash
+docker exec ws-redis redis-cli config set aof-use-rdb-preamble no
+docker exec ws-redis redis-cli bgrewriteaof
+docker exec ws-redis redis-cli info persistence | grep aof_     # aof_rewrite_in_progress:0, aof_last_bgrewrite_status:ok 확인
+```
+
+이미 교체하여 기동하지 않으면 새 이미지로 되돌려 위 명령을 실행한 후 다시 교체한다. Redis 에는 세션, 접속 상태, 대기 중인 작업이 저장되며 영구 데이터는 없다.
+
 ---
 
 ## 6. 검증

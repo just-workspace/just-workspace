@@ -651,6 +651,41 @@ def test_manual_restore_to_a_restore_point(host):
     assert mgr.status()["available"]["version"] == "1.0.1"        # 재업데이트 가능
 
 
+@pytest.mark.parametrize("running,converted", [("redis:9@sha256:new", True), ("redis:8@sha256:old", False)])
+def test_restore_rewrites_redis_data_for_the_older_image(host, running, converted):
+    """Redis 이미지가 달라지는 복원 — 새 버전이 기록한 RDB 를 이전 버전이 읽지 못하므로, 이전 이미지로 교체하기 전에 명령 형식으로 다시 기록한다."""
+    compose = host.paths.stack / "docker-compose.yml"
+    compose.write_text("services:\n  redis:\n    image: redis:8@sha256:old   # 고정\n", encoding="utf-8")
+    mgr = ready(host, "1.0.0", "1.0.1")
+    mgr, _ = run_to_end(host, mgr, lambda m: m.apply("1.0.1", "now", None))
+    r = host.runner
+    r.on("container", "inspect", "ws-redis", out=json.dumps([{"State": {"Running": True, "Health": {"Status": "healthy"}},
+                                                               "Config": {"Image": running}}]))
+    r.on("exec", "ws-redis", "config", "set", out="OK\n")
+    r.on("exec", "ws-redis", "info", out="# Persistence\r\naof_rewrite_in_progress:0\r\naof_rewrite_scheduled:0\r\naof_last_bgrewrite_status:ok\r\n")
+    r.calls.clear(), r.inputs.clear()
+    point = mgr.restore_points()["points"][0]
+    mgr, job_id = run_to_end(host, mgr, lambda m: m.start_restore(point["id"], "now", None))
+    assert mgr.job_raw(job_id)["status"] == "done"
+    assert bool(r.find("exec", "ws-redis", "redis-cli", "bgrewriteaof")) is converted
+    if converted:
+        order = [r.index("compose", "stop"), r.index("exec", "ws-redis", "config", "set", "aof-use-rdb-preamble", "no"),
+                 r.index("exec", "ws-redis", "bgrewriteaof"), r.index("compose", "up", "postgres", "redis")]
+        assert order == sorted(order)
+
+
+def test_restore_continues_when_redis_cannot_be_converted(host):
+    (host.paths.stack / "docker-compose.yml").write_text("services:\n  redis:\n    image: redis:8@sha256:old\n", encoding="utf-8")
+    mgr = ready(host, "1.0.0", "1.0.1")
+    mgr, _ = run_to_end(host, mgr, lambda m: m.apply("1.0.1", "now", None))
+    host.runner.on("container", "inspect", "ws-redis", out=json.dumps([{"State": {"Running": True}, "Config": {"Image": "redis:9"}}]))
+    host.runner.on("exec", "ws-redis", "config", "set", rc=1, err="ERR")
+    point = mgr.restore_points()["points"][0]
+    mgr, job_id = run_to_end(host, mgr, lambda m: m.start_restore(point["id"], "now", None))
+    assert mgr.job_raw(job_id)["status"] == "done"
+    assert any("Redis 의 데이터를 다시 기록하지 못했습니다" in line for line in mgr.read_log(job_id))
+
+
 def test_verify_waits_for_docs_server(host):
     """문서 구역이 활성화된 설치 — 확인 단계는 문서 서버가 준비(`/healthcheck` = true)된 후 완료로 판정한다.
     상한 내에 준비되지 않으면 업데이트는 완료하고 확인 단계에 주의를 기록한다(롤백하지 않는다)."""

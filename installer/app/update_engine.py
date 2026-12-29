@@ -1504,6 +1504,39 @@ class UpdateManager:
             r = self.docker.compose("stop", *services, timeout=600, on_line=log)
             if not r.ok:
                 raise fail("service_stop_failed", r.err)
+        self._portable_redis(job, log)
+
+    def _portable_redis(self, job: dict, log) -> None:
+        """이전 버전의 Redis 가 읽을 수 있는 형식으로 데이터를 다시 기록한다 — Redis 이미지가 달라지는 롤백·복원에서만.
+
+        AOF 의 기준 파일은 RDB 형식이며, 새 버전이 기록한 RDB(예: 8.12 의 형식 17)를 이전 버전은 읽지 못하고 기동에 실패한다. 이전
+        이미지로 교체하기 전에, 실행 중인 새 버전이 명령 형식(모든 버전이 읽는다)으로 다시 기록하게 한다. 실패하면 기록만 남기고
+        계속한다 — 새 버전이 기준 파일을 다시 쓴 적이 없으면(업데이트 직후의 롤백) 변환하지 않아도 이전 버전이 읽는다.
+        """
+        container = self.docker.inspect("container", "ws-redis") or {}
+        point = self.point(job["ctx"].get("point") or "") or {}
+        try:
+            before = (Path(point.get("snapshot") or "") / "docker-compose.yml").read_text(encoding="utf-8")
+        except OSError:
+            return
+        found = re.search(r"(?m)^  redis:\n(?:\s*#.*\n)*    image: (\S+)", before)
+        current = (container.get("Config") or {}).get("Image") or ""
+        if not found or not (container.get("State") or {}).get("Running") or current == found.group(1):
+            return
+        redis = lambda *args: self.docker.exec("ws-redis", ["redis-cli", *args], timeout=60)  # noqa: E731
+        log("Redis 의 데이터를 이전 버전이 읽을 수 있는 형식으로 다시 기록합니다")
+        if redis("config", "set", "aof-use-rdb-preamble", "no").out.strip() == "OK" and redis("bgrewriteaof").ok:
+            waited = 0
+            while waited < 120:
+                self.sleep(1)
+                waited += 1
+                info = dict(x.strip().split(":", 1) for x in redis("info", "persistence").out.splitlines() if ":" in x)
+                if info.get("aof_rewrite_in_progress") == "0" and info.get("aof_rewrite_scheduled") == "0":
+                    if info.get("aof_last_bgrewrite_status") == "ok":
+                        log("Redis 의 데이터를 다시 기록했습니다")
+                        return
+                    break
+        log("주의: Redis 의 데이터를 다시 기록하지 못했습니다 — 이전 버전의 Redis 가 기동하지 않으면 ws-redis 의 로그를 확인하십시오")
 
     def revert_images(self, job: dict, step: dict, log) -> None:
         if job["ctx"].get("light"):

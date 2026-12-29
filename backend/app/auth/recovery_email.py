@@ -38,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import password_policy
 from app.auth.deps import get_current_user
 from app.auth.password import verify_password
+from app.auth.stepup import require_recent_mfa_for
 from app.config import get_settings
 from app.db.models import User
 from app.db.session import get_db
@@ -76,19 +77,23 @@ def normalize_email(v: str | None) -> str:
 
 
 async def reauth_method(db: AsyncSession, user: User) -> str:
-    """해당 계정의 본인 확인 수단 — "password" | "totp" | "none".
+    """해당 계정의 본인 확인 수단 — "password" | "password_totp" | "totp" | "none".
 
     - 로컬 비밀번호가 있고 사용이 허용된 계정, 그리고 LDAP 계정(디렉터리 비밀번호): password
-    - 비밀번호 확인 수단이 없고 2단계 인증을 사용하는 계정: totp
+    - 위의 계정 중 OTP 앱을 등록한 계정: password_totp — 비밀번호와 함께 OTP 앱 코드(또는 복구 코드)를 확인한다.
+      복구 이메일은 비밀번호 재설정 링크의 수신처이므로, 비밀번호만 탈취한 자가 변경하면 2단계 인증이 무력화된다.
+    - 비밀번호 확인 수단이 없고 OTP 앱을 등록한 계정: totp
     - 둘 다 없으면 none — 사용자가 직접 변경할 수 없다(관리자에게 요청)
     """
     from app.auth.router import local_password_allowed
 
+    has_password = False
     if await local_password_allowed(db, user):
-        if user.password_hash:
-            return "password"
+        has_password = bool(user.password_hash)
     elif user.auth_source == "ldap":
-        return "password"            # LDAP 이 활성화된 LDAP 계정 — 디렉터리에 조회한다
+        has_password = True          # LDAP 이 활성화된 LDAP 계정 — 디렉터리에 조회한다
+    if has_password:
+        return "password_totp" if user.totp_secret else "password"
     return "totp" if user.totp_secret else "none"
 
 
@@ -103,9 +108,25 @@ async def _check_password(db: AsyncSession, user: User, password: str) -> bool:
 
 
 def _check_totp(user: User, code: str) -> bool:
-    """인증 앱 코드만 허용한다 — 복구 코드는 여기서 소모하지 않는다(로그인용으로 보존)."""
+    """OTP 앱 코드(6자리)."""
     code = (code or "").replace(" ", "").strip()
     return bool(user.totp_secret) and bool(code) and pyotp.TOTP(user.totp_secret).verify(code, valid_window=1)
+
+
+def _check_second_factor(user: User, code: str) -> str | None:
+    """OTP 앱 코드 또는 복구 코드. 일치하면 "totp"|"recovery_code", 일치하지 않으면 None.
+
+    OTP 앱을 분실한 사용자도 복구 코드로 주소를 변경할 수 있다. 복구 코드는 일치하는 즉시 소모된다
+    (커밋은 호출자 — 로그인과 같은 규칙: 사용한 코드는 다시 사용할 수 없다).
+    """
+    if not user.totp_secret or not (code or "").strip():
+        return None
+    if _check_totp(user, code):
+        return "totp"
+    from app.auth import two_factor
+    if two_factor.consume(user, code):
+        return "recovery_code"
+    return None
 
 
 async def _reserve_attempt(user_id: str) -> None:
@@ -239,7 +260,7 @@ class RecoveryEmailRequest(BaseModel):
     # 빈 값 = 복구 이메일 삭제(동일한 본인 확인 후 즉시 적용 — 확인할 새 주소가 없음)
     recovery_email: str = Field(default="", max_length=320)
     current_password: str | None = Field(default=None, max_length=password_policy.MAX_LENGTH)
-    # 비밀번호 확인 수단이 없는 계정 전용 — 인증 앱 코드
+    # OTP 앱을 등록한 계정 — OTP 앱 코드 또는 복구 코드(xxxx-xxxx)
     code: str | None = Field(default=None, max_length=16)
 
     @field_validator("recovery_email")
@@ -299,9 +320,12 @@ async def request_change(
             status_code=400,
             detail="이 계정은 비밀번호나 2단계 인증으로 본인 확인을 할 수 없어 복구 이메일을 직접 변경할 수 없습니다. 관리자에게 요청하십시오",
         )
+    # 재인증 정책이 켜져 있으면 최근 본인 확인을 요구한다 — OTP 앱 없이 Duo 만 사용하는 계정에도 2단계 확인이 적용된다
+    await require_recent_mfa_for(request, db, user)
     # 시도를 먼저 집계한다(잠금 상태이면 429, Redis 부재 시 503) — 비밀번호 검증은 그 이후에만 수행
     await _reserve_attempt(user.id)
-    if method == "password":
+    factor: str | None = None
+    if method in ("password", "password_totp"):
         try:
             ok = bool(body.current_password) and await _check_password(db, user, body.current_password)
         except Exception as e:  # noqa: BLE001 — 디렉터리 조회 불가: 불일치로 판정하지 않는다
@@ -309,8 +333,15 @@ async def request_change(
             await _release_attempt(user.id)
             raise HTTPException(status_code=503, detail="지금은 비밀번호를 확인할 수 없습니다. 잠시 후 다시 시도하십시오")
         fail_msg = "현재 비밀번호가 올바르지 않습니다"
+        if ok and method == "password_totp":
+            # 비밀번호가 일치해도 2단계 인증 코드를 확인한다 — 일치하지 않으면 같은 실패로 집계한다
+            factor = _check_second_factor(user, body.code or "")
+            if not factor:
+                ok = False
+                fail_msg = "인증 코드가 올바르지 않습니다"
     else:
-        ok = _check_totp(user, body.code or "")
+        factor = _check_second_factor(user, body.code or "")
+        ok = bool(factor)
         fail_msg = "인증 코드가 올바르지 않습니다"
     if not ok:
         from app.admin import audit
@@ -318,6 +349,9 @@ async def request_change(
                                {"method": method}, _ip(request) or None)
         raise HTTPException(status_code=400, detail=fail_msg)
     await _clear_fail(user.id)
+    if factor == "recovery_code":
+        # 사용한 복구 코드는 이후 단계(메일 발송 등)가 실패해도 복원하지 않는다
+        await db.commit()
 
     if not new:
         # 삭제 — 본인 확인이 완료되었으므로 즉시 적용. 대기 중이던 변경 요청·이전 주소로 송신된 재설정 링크도 함께 폐기한다

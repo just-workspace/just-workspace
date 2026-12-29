@@ -139,6 +139,24 @@ describe('설정 › 계정 — 복구 이메일 변경', () => {
     renderAt(AccountPage, '/settings/account')
     await waitFor(() => expect(emailInput().disabled).toBe(true))
   })
+
+  it('2단계 인증 사용자 — 비밀번호와 OTP 앱 코드를 함께 전송한다', async () => {
+    api.routes[PENDING] = () => ({ pending_email: null, expires_in: 0, reauth: 'password_totp' })
+    api.routes[REQUEST] = () => ({ message: 'ok', pending_email: 'new@ex.com', expires_in: 3600 })
+    renderAt(AccountPage, '/settings/account')
+    await waitFor(() => expect(callsTo('/api/auth/recovery-email/pending')).toHaveLength(1))
+    fireEvent.change(emailInput(), { target: { value: 'new@ex.com' } })
+    fireEvent.change(await screen.findByLabelText(/현재 비밀번호/), { target: { value: 'pw' } })
+    // 코드 없이 저장하면 보내지 않는다
+    submit()
+    await screen.findByText('OTP 앱 코드를 입력하십시오')
+    expect(callsTo('/api/auth/recovery-email/request', 'POST')).toHaveLength(0)
+    fireEvent.change(await screen.findByLabelText(/OTP 앱 코드/), { target: { value: 'abcd-efgh' } })
+    submit()
+    await screen.findByTestId('recovery-pending')
+    expect(callsTo('/api/auth/recovery-email/request', 'POST')[0].opts?.body)
+      .toEqual({ recovery_email: 'new@ex.com', current_password: 'pw', code: 'abcd-efgh' })
+  })
 })
 
 describe('설정 › 계정 — 복구 이메일 비우기', () => {

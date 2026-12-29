@@ -493,3 +493,42 @@ async def test_passwordless_account_uses_totp_or_is_refused(env):
         await _request(db, code="000000" if pyotp.TOTP(secret).now() != "000000" else "111111")
     await _request(db, code=pyotp.TOTP(secret).now())
     assert mails[-1][0] == "new@ex.com"
+
+
+# ── OTP 앱을 등록한 사용자는 비밀번호 + OTP 앱 코드(또는 복구 코드) ──
+
+
+@pytest.mark.asyncio
+async def test_two_factor_user_needs_password_and_code(env):
+    from app.auth import two_factor
+
+    db, _r, mails = env
+    kim = await db.get(User, "kim")
+    secret = pyotp.random_base32()
+    kim.totp_secret = secret
+    codes = two_factor.issue_new_codes(kim)
+    await db.commit()
+    assert await re_mod.reauth_method(db, kim) == "password_totp"
+    st = await re_mod.pending(user=kim, db=db)
+    assert st["reauth"] == "password_totp"
+
+    wrong = "000000" if pyotp.TOTP(secret).now() != "000000" else "111111"
+    # 비밀번호만 / 코드만 / 코드 틀림 / 비밀번호 틀림 — 전부 거부, 메일 없음
+    for proof in ({"current_password": PW}, {"code": pyotp.TOTP(secret).now()},
+                  {"current_password": PW, "code": wrong},
+                  {"current_password": "wrong", "code": pyotp.TOTP(secret).now()}):
+        with pytest.raises(HTTPException) as e:
+            await _request(db, **proof)
+        assert e.value.status_code == 400
+    assert mails == []
+    await re_mod._clear_fail("kim")
+
+    await _request(db, current_password=PW, code=pyotp.TOTP(secret).now())
+    assert mails[-1][0] == "new@ex.com"
+
+    # 복구 코드도 허용한다 — 한 번 사용하면 소모된다
+    await _request(db, email="other@ex.com", current_password=PW, code=codes[0])
+    assert mails[-1][0] == "other@ex.com"
+    assert two_factor.remaining(await db.get(User, "kim")) == len(codes) - 1
+    with pytest.raises(HTTPException):
+        await _request(db, email="third@ex.com", current_password=PW, code=codes[0])

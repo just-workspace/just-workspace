@@ -56,12 +56,14 @@ export default function SettingsAccountPage() {
   const changes = Number(nameChanged) + Number(emailChanged)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [fieldError, setFieldError] = useState<{ recovery_email?: string; proof?: string }>({})
+  const [fieldError, setFieldError] = useState<{ recovery_email?: string; proof?: string; code?: string }>({})
 
   // 복구 이메일 변경 — 본인 확인 수단(서버가 반환)과 확인 대기 중인 새 주소
   const [reauth, setReauth] = useState<RecoveryReauth>('password')
   const [pendingEmail, setPendingEmail] = useState<string | null>(null)
   const [proof, setProof] = useState('')
+  // OTP 앱을 등록한 사용자(password_totp)의 두 번째 입력란 — OTP 앱 코드 또는 복구 코드
+  const [proofCode, setProofCode] = useState('')
   const [cancelling, setCancelling] = useState(false)
   useEffect(() => {
     let alive = true
@@ -71,7 +73,7 @@ export default function SettingsAccountPage() {
     return () => { alive = false }
   }, [])
 
-  function reset() { setForm({ ...original }); setProof(''); setError(''); setFieldError({}) }
+  function reset() { setForm({ ...original }); setProof(''); setProofCode(''); setError(''); setFieldError({}) }
   async function save() {
     setError(''); setFieldError({})
     const email = form.recovery_email.trim()
@@ -81,12 +83,18 @@ export default function SettingsAccountPage() {
         : t('settings.account.recovery.passwordRequired', '현재 비밀번호를 입력하십시오') })
       return
     }
+    if (emailChanged && reauth === 'password_totp' && !proofCode.trim()) {
+      setFieldError({ code: t('settings.account.recovery.codeRequired', 'OTP 앱 코드를 입력하십시오') })
+      return
+    }
     setSaving(true)
     try {
       // 복구 이메일 요청을 선행한다 — 이름 저장이 먼저 완료되면 사용자 정보가 재조회되어 수정 중이던 주소가 원래 값으로 복원된다
       if (emailChanged) {
-        const r = await requestRecoveryEmailChange(email, reauth === 'totp' ? { code: proof.trim() } : { current_password: proof })
-        setProof('')
+        const r = await requestRecoveryEmailChange(email, reauth === 'totp' ? { code: proof.trim() }
+          : reauth === 'password_totp' ? { current_password: proof, code: proofCode.trim() }
+          : { current_password: proof })
+        setProof(''); setProofCode('')
         if (r?.cleared) {
           // 주소를 비운 경우 — 확인할 새 주소가 없어 즉시 적용된다(사용자 정보가 재조회되어 폼이 빈 값으로 갱신된다)
           setPendingEmail(null)
@@ -101,7 +109,8 @@ export default function SettingsAccountPage() {
       const msg = Array.isArray(detail)
         ? detail.map((d: { msg?: string }) => d.msg?.replace('Value error, ', '') || d.msg).join(', ')
         : (typeof detail === 'string' ? detail : t('profile.updateError'))
-      if (emailChanged && /비밀번호|password|인증 코드|본인 확인/i.test(msg)) setFieldError({ proof: msg })
+      if (emailChanged && reauth === 'password_totp' && /인증 코드|code/i.test(msg)) setFieldError({ code: msg })
+      else if (emailChanged && /비밀번호|password|인증 코드|본인 확인/i.test(msg)) setFieldError({ proof: msg })
       else if (/email|이메일|메일|주소/i.test(msg)) setFieldError({ recovery_email: msg })
       else setError(msg)
     } finally { setSaving(false) }
@@ -152,6 +161,22 @@ export default function SettingsAccountPage() {
                 ? t('settings.account.recovery.proofHint', '복구 이메일을 변경하려면 본인 확인이 필요합니다. 저장하면 새 주소로 확인 메일을 보내고, 메일의 링크를 눌러야 변경됩니다.')
                 : t('settings.account.recovery.clearHint', '복구 이메일을 삭제하면 비밀번호를 잊었을 때 재설정 링크를 받을 수 없습니다. 저장하면 바로 삭제됩니다.')}
               error={fieldError.proof}
+              className="sm:col-span-2"
+            />
+          )}
+          {/* OTP 앱을 등록한 사용자 — 비밀번호와 함께 OTP 앱 코드(또는 복구 코드)를 확인한다 */}
+          {emailChanged && reauth === 'password_totp' && (
+            <UiInput
+              id="recovery_proof_code"
+              modelValue={proofCode}
+              onUpdateModelValue={setProofCode}
+              type="text"
+              autocomplete="one-time-code"
+              mono
+              required
+              label={t('settings.account.recovery.code', 'OTP 앱 코드')}
+              hint={t('settings.account.recovery.codeOrRecoveryHint', '2단계 인증을 사용하는 계정은 OTP 앱 코드도 필요합니다. OTP 앱을 사용할 수 없으면 복구 코드를 입력하십시오.')}
+              error={fieldError.code}
               className="sm:col-span-2"
             />
           )}

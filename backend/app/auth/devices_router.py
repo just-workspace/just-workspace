@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
@@ -30,6 +30,19 @@ class DeviceRegister(BaseModel):
     name: str = Field(max_length=200)
     platform: str = Field(default="", max_length=32)
     app_version: str = Field(default="", max_length=32)
+    # 이 기기가 받은 리프레시 토큰의 SHA-256(hex). 토큰 원문은 전송하지 않는다 — 서버도 해시만 저장한다
+    # (oauth_store.hash_refresh_token). 이 연결이 있어야 기기 해지가 해당 기기의 토큰만 폐기한다. 0.5.6 이하의 앱은 전송하지 않는다.
+    refresh_token_hash: str | None = Field(default=None, min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+
+
+async def _own_token_hash(db: AsyncSession, user_id: str, token_hash: str | None) -> str | None:
+    """전송된 해시가 이 사용자에게 발급된 리프레시 토큰이면 그대로, 아니면 None(다른 사용자의 토큰과 연결하는 것을 방지한다)."""
+    if not token_hash:
+        return None
+    row = (await db.execute(
+        select(OAuthRefreshToken.user_id).where(OAuthRefreshToken.token_hash == token_hash)
+    )).scalar_one_or_none()
+    return token_hash if row == user_id else None
 
 
 class DeviceOut(BaseModel):
@@ -77,10 +90,13 @@ async def register_device(
     ).scalar_one_or_none()
 
     now = datetime.now(timezone.utc)
+    token_hash = await _own_token_hash(db, user.id, body.refresh_token_hash)
     if existing:
         existing.app_version = body.app_version
         existing.last_seen_at = now
         existing.revoked_at = None
+        if token_hash:
+            existing.refresh_token_hash = token_hash
         await db.commit()
         return _out(existing)
 
@@ -90,6 +106,7 @@ async def register_device(
         platform=body.platform,
         app_version=body.app_version,
         last_seen_at=now,
+        refresh_token_hash=token_hash,
     )
     db.add(dev)
     await db.commit()
@@ -110,6 +127,15 @@ async def list_devices(
         )
     ).scalars().all()
     return {"devices": [_out(d) for d in rows]}
+
+
+async def _live_count(db: AsyncSession, user_id: str) -> int:
+    from sqlalchemy import func
+
+    return int((await db.execute(
+        select(func.count()).select_from(OAuthRefreshToken).where(
+            OAuthRefreshToken.user_id == user_id, OAuthRefreshToken.revoked_at.is_(None))
+    )).scalar_one())
 
 
 @router.delete("/{device_id}")
@@ -135,18 +161,20 @@ async def revoke_device(
 
     revoked = 0
     if dev.refresh_token_hash:
-        # 회전된 후속 토큰까지 폐기해야 한다. 현재 저장된 해시는 마지막으로 발급된
-        # 토큰의 것이므로, 동일 사용자·클라이언트의 유효한 토큰을 함께 정리한다.
-        result = await db.execute(
-            update(OAuthRefreshToken)
-            .where(
-                OAuthRefreshToken.user_id == user.id,
-                OAuthRefreshToken.revoked_at.is_(None),
+        # 저장된 해시는 등록 시 받은 토큰의 것이다. 앱은 갱신할 때마다 토큰을 회전하므로(rotated_from 으로 연결)
+        # 해당 해시만 폐기하면 현재 사용하는 후속 토큰은 유효하다 — 회전 사슬 전체를 폐기한다.
+        from app.auth.oauth_store import _revoke_chain
+
+        row = (await db.execute(
+            select(OAuthRefreshToken).where(
                 OAuthRefreshToken.token_hash == dev.refresh_token_hash,
+                OAuthRefreshToken.user_id == user.id,
             )
-            .values(revoked_at=now)
-        )
-        revoked = result.rowcount or 0
+        )).scalar_one_or_none()
+        if row is not None:
+            live_before = await _live_count(db, user.id)
+            await _revoke_chain(db, row)
+            revoked = live_before - await _live_count(db, user.id)
 
     await db.commit()
     logger.info(

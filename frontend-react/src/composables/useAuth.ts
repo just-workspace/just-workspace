@@ -247,8 +247,9 @@ export async function updateProfile(data: { display_name?: string; recovery_emai
 }
 
 // ── 복구 이메일 변경: 본인 확인 → 새 주소로 확인 링크 → 링크를 눌러야 실제로 변경된다 ──
-/** 본인 확인 수단 — password(현재 비밀번호) · totp(비밀번호 확인이 불가한 계정: OTP 앱 코드) · none(직접 변경 불가) */
-export type RecoveryReauth = 'password' | 'totp' | 'none'
+/** 본인 확인 수단 — password(현재 비밀번호) · password_totp(비밀번호 + OTP 앱 코드 또는 복구 코드)
+ *  · totp(비밀번호 확인이 불가한 계정: OTP 앱 코드) · none(직접 변경 불가) */
+export type RecoveryReauth = 'password' | 'password_totp' | 'totp' | 'none'
 export interface RecoveryEmailPending { pending_email: string | null; expires_in: number; reauth: RecoveryReauth }
 
 export async function getRecoveryEmailPending(): Promise<RecoveryEmailPending> {

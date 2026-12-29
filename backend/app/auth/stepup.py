@@ -5,7 +5,7 @@
   auth.stepup.window_minutes  유효 시간(분, 1~120, 기본 10)
   auth.stepup.admin           관리 API 전체에 적용(기본 true). 끄면 아래의 개별 작업에만 적용한다
 
-적용 위치: 관리 API(app/auth/admin_guard.py), 비밀번호 변경, 2단계 인증의 등록·해제·기본 수단 변경, 앱 비밀번호·개인 토큰 발급,
+적용 위치: 관리 API(app/auth/admin_guard.py), 비밀번호·복구 이메일 변경, 2단계 인증의 등록·해제·기본 수단 변경, 앱 비밀번호·개인 토큰 발급,
 인증 관련 설정(Duo·LDAP·보안 정책) 변경. 거부는 403 과 헤더 X-Stepup-Required 로 응답한다.
   1        재인증 필요. 화면이 확인 창을 표시하고 같은 요청을 한 번 다시 보낸다
   locked   2단계 인증의 연속 실패로 잠긴 상태

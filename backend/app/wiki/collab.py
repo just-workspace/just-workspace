@@ -133,17 +133,23 @@ async def _watch_access(ws: WebSocket, user_id: str, page_id: str, state: dict) 
 
 @router.websocket("/ws/wiki/collab")
 async def wiki_collab_ws(ws: WebSocket, page_id: str = Query(...)):
+    from app.auth.ws_auth import accept_subprotocol
+
+    async def reject(code: int, reason: str) -> None:
+        # 수락하기 전에 닫으면 브라우저에는 닫힘 코드가 1006 으로 전달되어 사유를 알 수 없고 재접속을 반복한다
+        await ws.accept(subprotocol=accept_subprotocol(ws))
+        await ws.close(code=code, reason=reason)
+
     auth = await _auth_ws(ws)
     if not auth:
-        await ws.close(code=4001, reason="Unauthorized")
+        await reject(4001, "Unauthorized")
         return
     user, identity = auth
     access = await _page_access(user, page_id)
     if access is None:
-        await ws.close(code=4003, reason="Forbidden")
+        await reject(4003, "Forbidden")
         return
 
-    from app.auth.ws_auth import accept_subprotocol
     await ws.accept(subprotocol=accept_subprotocol(ws))
     member = await relay.join(page_id, ws, user.id)
     logger.info(

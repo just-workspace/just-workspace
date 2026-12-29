@@ -33,7 +33,7 @@ import { AdminCertCard } from '~/components/admin/AdminCertCard'
 
 interface Effective { not_after: string | null; days_left: number | null; source: string | null; name?: string | null; issuer?: string | null }
 interface Ssl { installed: boolean; subject?: string; issuer?: string; not_before?: string; not_after?: string; has_key?: boolean; error?: string; effective?: Effective }
-interface Policy { require_2fa: 'off' | 'admins' | 'all'; lockout_enabled: boolean; new_device_alert: boolean; idle_timeout_minutes: number; lockout_threshold: number; lockout_minutes: number; idle_choices: number[]; protocol_ip_fail_limit: number; protocol_ip_block_minutes: number; ldap_ip_fail_limit: number; protocol_ip_fail_choices?: number[] }
+interface Policy { require_2fa: 'off' | 'admins' | 'all'; lockout_enabled: boolean; new_device_alert: boolean; idle_timeout_minutes: number; lockout_threshold: number; lockout_minutes: number; idle_choices: number[]; protocol_ip_fail_limit: number; protocol_ip_block_minutes: number; ldap_ip_fail_limit: number; protocol_ip_fail_choices?: number[]; access_log_retention_days?: number; access_log_retention_choices?: number[] }
 interface Shown { name: string; issuer: string; notAfter: string; source: string }
 
 const SRC_KEY: Record<string, string> = { file: 'srcFile', local: 'srcLocal', probe: 'srcProbe', remote: 'srcRemote' }
@@ -133,6 +133,9 @@ export default function AdminSecurityPage() {
   const ipFailOptions = (pol?.protocol_ip_fail_choices ?? [0, 10, 20, 50, 100]).map(n => ({
     value: String(n),
     label: n === 0 ? t('admin.sslPage.idleOff') : t('admin.sslPage.ipFailTimes', { n }),
+  }))
+  const retentionOptions = (pol?.access_log_retention_choices ?? [365, 730, 1095, 1825]).map(d => ({
+    value: String(d), label: t('admin.sslPage.retentionYears', { n: Math.round(d / 365) }),
   }))
   const idleOptions = (pol?.idle_choices ?? [0, 15, 30, 60, 120, 240, 480]).map(m => ({
     value: String(m),
@@ -261,6 +264,22 @@ export default function AdminSecurityPage() {
               </span>
               <UiSwitch modelValue={pol.new_device_alert} ariaLabel={t('admin.sslPage.newDevice')} onUpdateModelValue={v => { void putPolicy({ new_device_alert: v }) }} />
             </div>
+            {pol.access_log_retention_days !== undefined && (
+              <div className="flex min-h-[52px] flex-wrap items-center gap-3 border-t border-border px-5 py-2 text-[13px]">
+                <span className="min-w-0 flex-1">
+                  <b className="block font-semibold text-foreground">{t('admin.sslPage.accessLogRetention')}</b>
+                  <span className="block text-xs text-muted-foreground">{t('admin.sslPage.accessLogRetentionDesc')}</span>
+                </span>
+                <UiSelect
+                  modelValue={String(pol.access_log_retention_days)}
+                  onUpdateModelValue={v => { void putPolicy({ access_log_retention_days: Number(v) }) }}
+                  options={retentionOptions}
+                  size="sm"
+                  aria-label={t('admin.sslPage.accessLogRetention')}
+                  className="w-40"
+                />
+              </div>
+            )}
           </>
         )}
       </SettingsCard>

@@ -1,6 +1,7 @@
 """Plugin admin API — list/enable/disable, serve bundles, 업로드 설치/삭제(플러그앤플레이)."""
 
 import asyncio
+import hashlib
 import io
 import json
 import logging
@@ -13,7 +14,9 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin import audit
 from app.auth.deps import get_current_user
+from app.auth.sessions import client_ip
 from app.db.models import User
 from app.db.session import get_db
 from app.plugins.loader import (
@@ -36,6 +39,10 @@ async def _schedule_restart(delay: float = 2.0) -> None:
         await proc.wait()
     except Exception as e:
         logger.error("[Plugins] backend restart failed: %s", e)
+
+
+def _ip(request: Request) -> str | None:
+    return client_ip(request) or None
 
 
 @router.get("/api/admin/plugins")
@@ -73,6 +80,7 @@ class PluginToggleRequest(BaseModel):
 async def toggle_plugin(
     plugin_id: str,
     body: PluginToggleRequest,
+    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -86,9 +94,12 @@ async def toggle_plugin(
     if not found:
         raise HTTPException(status_code=404, detail="플러그인을 찾을 수 없습니다")
 
+    was = is_module_enabled(plugin_id)
     ok = await set_module_enabled(db, plugin_id, body.enabled)
     if not ok:
         raise HTTPException(status_code=500, detail="상태 변경에 실패했습니다")
+    await audit.log_action(db, user.id, "plugin.toggle", "plugin", plugin_id,
+                           {"enabled": body.enabled, "was": was}, _ip(request))
 
     status = "활성화" if body.enabled else "비활성화"
     return {"ok": True, "message": f"{plugin_id} 플러그인이 {status}되었습니다"}
@@ -162,7 +173,8 @@ def _check_zip_limits(zf: zipfile.ZipFile) -> None:
 
 
 @router.post("/api/admin/plugins/install", status_code=202)
-async def install_plugin(file: UploadFile = File(...), user: User = Depends(get_current_user)):
+async def install_plugin(request: Request, file: UploadFile = File(...), user: User = Depends(get_current_user),
+                         db: AsyncSession = Depends(get_db)):
     """플러그인 패키지(.zip: manifest.json + backend/ + frontend/dist/plugin.mjs) 업로드 설치."""
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="관리자 권한이 필요합니다")
@@ -196,6 +208,14 @@ async def install_plugin(file: UploadFile = File(...), user: User = Depends(get_
         raise HTTPException(status_code=400, detail="backend/router.py가 패키지에 없습니다")
 
     target = UPLOADED_DIR / pid
+    # 설치는 서버에서 실행되는 코드의 반입이므로 파일을 변경하기 전에 기록한다. 기록에 실패하면 설치하지 않는다(감사 63)
+    await audit.log_action(
+        db, user.id, "plugin.install", "plugin", pid,
+        {"name": manifest.get("name"), "version": manifest.get("version"), "api_prefix": manifest.get("api_prefix"),
+         "sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "replaced": target.exists(),
+         "filename": (file.filename or "")[:200]},
+        _ip(request),
+    )
     try:
         UPLOADED_DIR.mkdir(parents=True, exist_ok=True)
         if target.exists():
@@ -227,13 +247,15 @@ async def install_plugin(file: UploadFile = File(...), user: User = Depends(get_
 
 
 @router.delete("/api/admin/plugins/{plugin_id}", status_code=202)
-async def uninstall_plugin(plugin_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def uninstall_plugin(plugin_id: str, request: Request, user: User = Depends(get_current_user),
+                           db: AsyncSession = Depends(get_db)):
     """업로드 설치된 플러그인 삭제(번들 플러그인은 삭제 불가)."""
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="관리자 권한이 필요합니다")
     target = UPLOADED_DIR / plugin_id
     if not target.is_dir():
         raise HTTPException(status_code=404, detail="삭제 가능한 업로드 플러그인이 아닙니다(번들 플러그인은 삭제 불가)")
+    await audit.log_action(db, user.id, "plugin.uninstall", "plugin", plugin_id, None, _ip(request))
     try:
         await run_plugin_hook(plugin_id, "on_uninstall")
     except Exception:

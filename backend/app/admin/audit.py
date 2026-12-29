@@ -20,6 +20,10 @@ def stage_action(
     ip: str | None = None,
 ) -> AuditLog:
     """감사 행을 세션에 추가만 한다 — 커밋은 호출자가 수행한다(변경과 기록이 함께 남거나 함께 취소된다)."""
+    if resource_id is not None and len(str(resource_id)) > 36:
+        # resource_id 열은 36자이다. 플러그인 id 처럼 더 긴 식별자는 전체 값을 details 에 남긴다(PostgreSQL 은 초과 시 저장을 거부한다)
+        details = {**(details or {}), "resource_id_full": str(resource_id)[:500]}
+        resource_id = str(resource_id)[:36]
     entry = AuditLog(
         id=str(uuid.uuid4()),
         actor_id=actor_id,

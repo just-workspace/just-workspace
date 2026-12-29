@@ -1,6 +1,7 @@
 """Admin API routes: user approval, management, analytics, settings."""
 
 import asyncio
+import json
 import logging
 import os
 import secrets
@@ -17,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
 from app.auth.sessions import client_ip as _sess_client_ip
-from app.db.models import AccessLog, User
+from app.db.models import AccessLog, AuditLog, User
 from app.db.session import get_db
 from app.config import get_settings
 from app.admin.settings import (
@@ -684,7 +685,7 @@ _PRIVATE_PREFIXES = (
 )
 
 
-def _exclude_private_ip():
+def _exclude_private_ip(col=None):
     """SQLAlchemy filter: exclude Docker-internal IPs only (172.x bridge)."""
     docker_prefixes = (
         "172.16.", "172.17.", "172.18.", "172.19.",
@@ -692,7 +693,8 @@ def _exclude_private_ip():
         "172.25.", "172.26.", "172.27.", "172.28.", "172.29.",
         "172.30.", "172.31.", "127.",
     )
-    return and_(*(~AccessLog.ip_address.startswith(p) for p in docker_prefixes))
+    col = AccessLog.ip_address if col is None else col
+    return and_(*(~col.startswith(p) for p in docker_prefixes))
 
 
 # ── GET /api/admin/analytics/overview ─────────────────────
@@ -895,7 +897,7 @@ async def analytics_active_users(
     )
     return [
         ActiveUser(
-            user_id=row[0], username=row[1], display_name=row[2],
+            user_id=row[0], username=row[1] or "", display_name=row[2],
             path=row[3], ip_address=row[4],
             last_seen=row[5].isoformat() if row[5] else "",
         )
@@ -906,39 +908,63 @@ async def analytics_active_users(
 # ── GET /api/admin/analytics/recent-logins ────────────────
 
 
+def _details_username(details: str | None) -> str:
+    try:
+        return str((json.loads(details) or {}).get("username") or "") if details else ""
+    except (AttributeError, TypeError, ValueError):
+        return ""
+
+
 @router.get("/analytics/recent-logins", response_model=list[RecentLogin])
 async def analytics_recent_logins(
     limit: int = Query(20, ge=1, le=100),
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(
-        select(
-            AccessLog.user_id,
-            User.username,
-            User.display_name,
-            AccessLog.ip_address,
-            AccessLog.created_at,
-        )
-        .outerjoin(User, User.id == AccessLog.user_id)
+    """최근 로그인 — 감사 기록 auth.login 에서 조회한다(감사 62).
+
+    접속 기록에서 경로로 추출하면 로그인 방식이 추가될 때마다 누락된다. auth.login 기록이 존재하기 전의 로그인은
+    접속 기록에서 채운다(중복을 피하기 위해 첫 auth.login 기록 이전 구간만).
+    """
+    rows = (await db.execute(
+        select(AuditLog.actor_id, User.username, User.display_name, AuditLog.ip_address, AuditLog.created_at,
+               AuditLog.details)
+        .outerjoin(User, User.id == AuditLog.actor_id)
         .where(and_(
+            AuditLog.action == "auth.login", AuditLog.actor_id.isnot(None), AuditLog.ip_address.isnot(None),
+            _exclude_private_ip(AuditLog.ip_address),
+        ))
+        .order_by(AuditLog.created_at.desc())
+        .limit(limit)
+    )).all()
+    out = [(uid, name or _details_username(d), dn, ip, at) for uid, name, dn, ip, at, d in rows]
+    if len(out) < limit:
+        first = await db.scalar(select(func.min(AuditLog.created_at)).where(AuditLog.action == "auth.login"))
+        conds = [
             AccessLog.user_id.isnot(None),
             # 세션이 실제로 생성되는 두 지점(2단계 계정은 /2fa/verify). 사용자 칸은 로그인 처리기가
             # 요청 상태에 기록한 값으로 채워진다(middleware/access_log._extract_user_id).
             AccessLog.path.in_(["/api/auth/login", "/api/auth/2fa/verify"]),
             AccessLog.status_code < 400,
             _exclude_private_ip(),
-        ))
-        .order_by(AccessLog.created_at.desc())
-        .limit(limit)
-    )
+        ]
+        if first is not None:
+            conds.append(AccessLog.created_at < first)
+        out += [tuple(r) for r in (await db.execute(
+            select(AccessLog.user_id, User.username, User.display_name, AccessLog.ip_address, AccessLog.created_at)
+            .outerjoin(User, User.id == AccessLog.user_id)
+            .where(and_(*conds))
+            .order_by(AccessLog.created_at.desc())
+            .limit(limit - len(out))
+        )).all()]
     return [
         RecentLogin(
-            user_id=row[0], username=row[1], display_name=row[2],
-            ip_address=row[3],
+            # 삭제된 사용자의 기록은 보존되므로 사용자명이 없을 수 있다
+            user_id=row[0], username=row[1] or "", display_name=row[2],
+            ip_address=row[3] or "",
             login_at=row[4].isoformat() if row[4] else "",
         )
-        for row in result.all()
+        for row in out
     ]
 
 

@@ -155,9 +155,49 @@ async def run_log_flusher() -> None:
         await _flush_buffer()
 
 
+# 접속 기록 보관 기간(일). 대한민국의 개인정보의 안전성 확보조치 기준은 접속기록을 최소 1년(5만 명 이상·고유식별정보·
+# 민감정보 처리 시 2년) 보관하도록 규정한다. 이전에는 90일로 고정되어 있었다(감사 60).
+# 관리 › 보안에서 선택한다(app/admin/settings_ext.py).
+RETENTION_KEY = "logs.access_retention_days"
+RETENTION_DEFAULT = 365
+RETENTION_CHOICES = (365, 730, 1095, 1825)
+_CLEANUP_BATCH = 20000
+
+
+def retention_days(v) -> int:
+    """설정값 → 보관 일수. 선택 항목에 없거나 잘못된 값은 기본값(1년)으로 처리한다."""
+    try:
+        n = int(str(v).strip())
+    except (TypeError, ValueError):
+        return RETENTION_DEFAULT
+    return n if n in RETENTION_CHOICES else RETENTION_DEFAULT
+
+
+async def get_retention_days(db) -> int:
+    from app.admin.settings import get_setting
+
+    return retention_days(await get_setting(db, RETENTION_KEY))
+
+
+async def cleanup_once(session) -> int:
+    """보관 기간이 지난 접속 기록을 삭제한다. 긴 트랜잭션을 피하기 위해 묶음 단위로 나누어 커밋한다."""
+    from sqlalchemy import delete, select
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=await get_retention_days(session))
+    total = 0
+    while True:
+        batch = select(AccessLog.id).where(AccessLog.created_at < cutoff).limit(_CLEANUP_BATCH)
+        n = (await session.execute(
+            delete(AccessLog).where(AccessLog.id.in_(batch)).execution_options(synchronize_session=False)
+        )).rowcount or 0
+        await session.commit()
+        total += n
+        if n < _CLEANUP_BATCH:
+            return total
+
+
 async def run_log_cleanup() -> None:
-    """Background task: delete logs older than 90 days, runs daily at 03:00 KST."""
-    from sqlalchemy import delete, text
+    """보관 기간이 지난 접속 기록을 매일 03:00 KST 에 삭제한다."""
     while True:
         # Sleep until next 03:00 KST (UTC+9 = 18:00 UTC)
         now = datetime.now(timezone.utc)
@@ -177,13 +217,8 @@ async def run_log_cleanup() -> None:
             if not await try_acquire("access_log:cleanup", ttl=3600):
                 continue
             async with async_session() as session:
-                result = await session.execute(
-                    delete(AccessLog).where(
-                        AccessLog.created_at < text("NOW() - INTERVAL '90 days'")
-                    )
-                )
-                await session.commit()
-                if result.rowcount:
-                    logger.info("Cleaned up %d old access logs", result.rowcount)
+                n = await cleanup_once(session)
+                if n:
+                    logger.info("Cleaned up %d old access logs", n)
         except Exception as e:
             logger.error("Log cleanup failed: %s", e)

@@ -188,7 +188,8 @@ async def oauth_get_config(user: User = Depends(get_current_user), db: AsyncSess
 
 
 @router.put("/config")
-async def oauth_put_config(body: OAuthConfig, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def oauth_put_config(body: OAuthConfig, request: Request, user: User = Depends(get_current_user),
+                           db: AsyncSession = Depends(get_db)):
     if not user.is_admin:
         raise HTTPException(403, "관리자만 가능합니다")
     if body.provider not in PROVIDERS:
@@ -200,7 +201,17 @@ async def oauth_put_config(body: OAuthConfig, user: User = Depends(get_current_u
         await _set(db, p + "client_secret", encrypt_password(body.client_secret))
     if body.tenant is not None:
         await _set(db, p + "tenant", body.tenant.strip() or "common")
-    await db.commit()
+    from app.admin import audit
+    from app.auth.sessions import client_ip
+
+    # 비밀값은 기록하지 않는다 — 변경 여부만 남긴다(감사 63). 설정 변경과 같은 트랜잭션에 저장한다
+    await audit.log_action(
+        db, user.id, "settings.mail_oauth.update", "settings", f"mail_oauth.{body.provider}",
+        {"provider": body.provider,
+         "client_id": body.client_id.strip() if body.client_id is not None else None,
+         "secret_changed": bool(body.client_secret), "tenant": body.tenant},
+        client_ip(request) or None,
+    )
     return {"ok": True}
 
 

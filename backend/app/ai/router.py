@@ -11,7 +11,7 @@ admin 권한만으로 접근 가능 — 모듈 활성화 전에도 제공자 구
 import json
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import delete, func, select
@@ -746,8 +746,20 @@ async def get_config(user: User = Depends(get_current_user), db: AsyncSession = 
     return await _admin_config(db)
 
 
+async def _audit_settings(db: AsyncSession, request: Request | None, user: User, target: str, details: dict) -> None:
+    """AI 설정 변경의 감사 기록 — API 키는 값을 남기지 않고 변경 여부만 남긴다."""
+    from app.admin import audit
+    from app.auth.sessions import client_ip
+
+    d = {k: v for k, v in details.items() if v is not None and k != "api_key"}
+    if details.get("api_key") is not None:
+        d["api_key_changed"] = True
+    await audit.log_action(db, user.id, "settings.ai.update", "settings", target, d,
+                           (client_ip(request) or None) if request is not None else None)
+
+
 @router.put("/config")
-async def put_config(body: AIConfigUpdate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def put_config(body: AIConfigUpdate, request: Request = None, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """기존 단일 제공자 설정 + 기능별 모델. 제공자 필드는 "기존 설정" 연결로 동기화된다(신규 화면은 /connections)."""
     _require_admin(user)
     legacy = body.model_dump(exclude={"features"}, exclude_none=True)
@@ -763,6 +775,7 @@ async def put_config(body: AIConfigUpdate, user: User = Depends(get_current_user
             await ai_features.set_feature_refs(db, body.features)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    await _audit_settings(db, request, user, "config", body.model_dump(exclude_none=True))
     return await _admin_config(db)
 
 
@@ -800,7 +813,7 @@ async def list_connections_admin(user: User = Depends(get_current_user), db: Asy
 
 
 @router.post("/connections", status_code=201)
-async def create_connection_admin(body: ConnectionBody, user: User = Depends(get_current_user),
+async def create_connection_admin(body: ConnectionBody, request: Request = None, user: User = Depends(get_current_user),
                                   db: AsyncSession = Depends(get_db)):
     _require_admin(user)
     await ai_conn.ensure_migrated(db)
@@ -808,11 +821,12 @@ async def create_connection_admin(body: ConnectionBody, user: User = Depends(get
         c = await ai_conn.create_connection(db, _body_dict(body))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    await _audit_settings(db, request, user, c.id, {"op": "connection_create", **_body_dict(body)})
     return {**await _connections_payload(db), "id": c.id}
 
 
 @router.put("/connections/{cid}")
-async def update_connection_admin(cid: str, body: ConnectionBody, user: User = Depends(get_current_user),
+async def update_connection_admin(cid: str, body: ConnectionBody, request: Request = None, user: User = Depends(get_current_user),
                                   db: AsyncSession = Depends(get_db)):
     _require_admin(user)
     c = await _admin_connection(db, cid)
@@ -820,22 +834,26 @@ async def update_connection_admin(cid: str, body: ConnectionBody, user: User = D
         await ai_conn.update_connection(db, c, _body_dict(body))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    await _audit_settings(db, request, user, cid, {"op": "connection_update", **_body_dict(body)})
     return await _connections_payload(db)
 
 
 @router.delete("/connections/{cid}")
-async def delete_connection_admin(cid: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def delete_connection_admin(cid: str, request: Request = None, user: User = Depends(get_current_user),
+                                  db: AsyncSession = Depends(get_db)):
     _require_admin(user)
     c = await _admin_connection(db, cid)
+    name, kind = c.name, c.kind
     try:
         await ai_conn.delete_connection(db, c)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    await _audit_settings(db, request, user, cid, {"op": "connection_delete", "name": name, "kind": kind})
     return await _connections_payload(db)
 
 
 @router.put("/model-defaults")
-async def put_model_defaults(body: ModelDefaultsBody, user: User = Depends(get_current_user),
+async def put_model_defaults(body: ModelDefaultsBody, request: Request = None, user: User = Depends(get_current_user),
                              db: AsyncSession = Depends(get_db)):
     """워크스페이스 기본·고급 모델과 기능별 모델 지정."""
     _require_admin(user)
@@ -846,6 +864,7 @@ async def put_model_defaults(body: ModelDefaultsBody, user: User = Depends(get_c
             await ai_features.set_feature_refs(db, body.features)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    await _audit_settings(db, request, user, "model_defaults", body.model_dump(exclude_none=True))
     return await _connections_payload(db)
 
 
@@ -927,7 +946,8 @@ async def connection_wif_test(cid: str, user: User = Depends(get_current_user), 
 
 
 @router.put("/governance")
-async def put_governance(body: GovernanceUpdate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def put_governance(body: GovernanceUpdate, request: Request = None, user: User = Depends(get_current_user),
+                         db: AsyncSession = Depends(get_db)):
     _require_admin(user)
     try:
         await ai_config.set_governance(
@@ -942,6 +962,7 @@ async def put_governance(body: GovernanceUpdate, user: User = Depends(get_curren
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    await _audit_settings(db, request, user, "governance", body.model_dump(exclude_none=True))
     return await _admin_config(db)
 
 

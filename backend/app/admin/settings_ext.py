@@ -39,6 +39,8 @@ class SecurityPolicyUpdate(BaseModel):
     protocol_ip_fail_limit: int | None = None
     protocol_ip_block_minutes: int | None = None
     ldap_ip_fail_limit: int | None = None
+    # 접속 기록 보관 기간(일, 365·730·1095·1825) — app/middleware/access_log.py 가 집행
+    access_log_retention_days: int | None = None
 
 
 def _policy_out(pol: dict) -> dict:
@@ -52,9 +54,19 @@ def _policy_out(pol: dict) -> dict:
     }
 
 
+async def _policy_out_full(db: AsyncSession, pol: dict) -> dict:
+    from app.middleware import access_log
+
+    return {
+        **_policy_out(pol),
+        "access_log_retention_days": await access_log.get_retention_days(db),
+        "access_log_retention_choices": list(access_log.RETENTION_CHOICES),
+    }
+
+
 @router.get("/settings/security-policy")
 async def get_security_policy(admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    return _policy_out(await security_policy.get_policy(db))
+    return await _policy_out_full(db, await security_policy.get_policy(db))
 
 
 @router.put("/settings/security-policy")
@@ -64,6 +76,10 @@ async def put_security_policy(
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
+    from app.middleware import access_log
+
+    if body.access_log_retention_days not in (None, *access_log.RETENTION_CHOICES):
+        raise HTTPException(status_code=400, detail="접속 기록 보관 기간은 1·2·3·5년 중에서 선택하십시오")
     if body.require_2fa is not None:
         if security_policy.totp_setup_required({"require_2fa": body.require_2fa}, admin):
             raise HTTPException(
@@ -83,12 +99,14 @@ async def put_security_policy(
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    if body.access_log_retention_days is not None:
+        await set_setting(db, access_log.RETENTION_KEY, str(body.access_log_retention_days))
     await audit.log_action(
         db, admin.id, "settings.security_policy.update", "settings", "security_policy",
         {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None},
         _client_ip(request),
     )
-    return _policy_out(pol)
+    return await _policy_out_full(db, pol)
 
 
 class QuotaUpdate(BaseModel):

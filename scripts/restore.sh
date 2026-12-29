@@ -8,6 +8,7 @@
 #   --with-config        설정(.env — 암호화 키 포함)도 복원한다. 완료 후 스택을 재생성한다
 #   --password-file F    설정 항목이 암호로 보호된 경우
 #   --allow-key-mismatch 백업과 현재의 암호화 키가 상이해도 진행한다
+#   --in-place           메일·Git·파일 등의 기존 내용을 먼저 삭제한다(공간이 부족한 경우 — 실패하면 되돌릴 수 없다)
 #   --yes                확인 질문 없이 진행
 #   --inspect            복원하지 않고 내용만 조회한다
 #
@@ -36,17 +37,18 @@ while [[ $# -gt 0 ]]; do
         --items)              ARGS+=(--items "$2"); shift 2 ;;
         --with-config)        WITH_CONFIG=true; ARGS+=(--with-config); shift ;;
         --allow-key-mismatch) ARGS+=(--allow-key-mismatch); shift ;;
+        --in-place)           ARGS+=(--in-place); shift ;;
         --yes)                ARGS+=(--yes); shift ;;
         --password-file)      PASSWORD_FILE="$2"; shift 2 ;;
         --inspect)            INSPECT=true; shift ;;
-        -h|--help)            sed -n '2,21p' "$0"; exit 0 ;;
+        -h|--help)            sed -n '2,22p' "$0"; exit 0 ;;
         -*)                   err "모르는 옵션: $1"; exit 2 ;;
         *)                    SOURCE="$1"; shift ;;
     esac
 done
 
 if [[ -z "$SOURCE" ]]; then
-    sed -n '5,12p' "$0"
+    sed -n '5,13p' "$0"
     echo ""
     echo "호스트의 백업 파일:"
     ls -1 "$COMPOSE_DIR"/backups/*.jwbak 2>/dev/null | sed 's/^/  /' || echo "  ($COMPOSE_DIR/backups 에 없음)"

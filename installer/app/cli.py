@@ -461,7 +461,7 @@ def cmd_restore(args) -> int:
 
     try:
         result = rl.run(svc, updates, source, items=items, password_host_path=password,
-                        allow_key_mismatch=args.allow_key_mismatch, log=log)
+                        allow_key_mismatch=args.allow_key_mismatch, in_place=args.in_place, log=log)
     except rl.LocalRestoreError as e:
         print(RESTORE_ERRORS.get(e.code, e.code), file=sys.stderr)
         return 1
@@ -653,6 +653,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--yes", action="store_true", help="목록을 확인했고 삭제한다")
     s.set_defaults(func=cmd_reinstall)
     s = sub.add_parser("restore", help="이 서버의 데이터를 백업 시점으로 복원한다(설정은 그대로)")
+    s.add_argument("--in-place", action="store_true",
+                   help="메일·Git·파일 등의 기존 내용을 먼저 삭제하고 복원한다(공간이 부족한 경우 — 실패하면 되돌릴 수 없다)")
     s.add_argument("backup", nargs="?", help="서버에 있는 백업 파일·폴더의 절대 경로, 또는 백업 볼륨 안의 이름")
     s.add_argument("--list", action="store_true", help="백업 볼륨에 있는 백업 목록")
     s.add_argument("--items", metavar="a,b", help="이 항목만(기본: 백업에 포함된 것 모두, 설정 제외)")

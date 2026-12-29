@@ -125,7 +125,7 @@ def list_backups(updates) -> list[dict]:
 
 
 def run(svc, updates, source: Source, *, items: list[str] | None = None, password_host_path: str | None = None,
-        allow_key_mismatch: bool = False, log: Callable[[str], None] = lambda line: None) -> dict:
+        allow_key_mismatch: bool = False, in_place: bool = False, log: Callable[[str], None] = lambda line: None) -> dict:
     """복원을 실행하고 backend 의 결과를 그대로 반환한다.
 
     {"ok": True, "items", "schema": [전, 후], "safety_dump", "notes"} 또는
@@ -140,6 +140,8 @@ def run(svc, updates, source: Source, *, items: list[str] | None = None, passwor
         argv += ["--items", ",".join(items)]
     if allow_key_mismatch:
         argv.append("--allow-key-mismatch")
+    if in_place:
+        argv.append("--in-place")
     run_args = list(source.run_args)
     if password_host_path:
         run_args += ["-v", f"{password_host_path}:{PASSWORD_MOUNT}:ro"]

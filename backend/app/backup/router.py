@@ -13,12 +13,16 @@ from app.admin import audit
 from app.auth.deps import get_current_user
 from app.auth.sessions import client_ip
 from app.backup import format as backup_format
+from app.backup import runner
 from app.backup import service as backup_service
 from app.backup.models import BackupRecord
 from app.db.models import SystemSetting, User
 from app.db.session import async_session, get_db
 
 router = APIRouter(prefix="/api/admin/backup", tags=["backup"])
+
+
+_jobs: set[asyncio.Task] = set()
 
 
 def _require_admin(user: User) -> None:
@@ -62,6 +66,8 @@ async def list_backups(user: User = Depends(get_current_user), db: AsyncSession 
 @router.post("/run", status_code=202)
 async def run_backup(request: Request = None, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     _require_admin(user)
+    if await asyncio.to_thread(runner.full_backup_running, backup_service.BACKUP_ROOT):
+        raise HTTPException(status_code=409, detail="다른 백업이 진행 중입니다. 완료된 후 다시 시도하십시오")
     uid = user.id
     await audit.log_action(db, uid, "backup.run", "backup", None, None, _ip(request))
 
@@ -69,13 +75,19 @@ async def run_backup(request: Request = None, user: User = Depends(get_current_u
         async with async_session() as bdb:
             await backup_service.run_backup(bdb, kind="manual", user_id=uid)
 
-    asyncio.create_task(_job())
+    task = asyncio.create_task(_job())
+    _jobs.add(task)                       # 참조가 없으면 실행 도중 수집될 수 있다
+    task.add_done_callback(_jobs.discard)
     return {"ok": True, "message": "백업을 시작했습니다"}
 
 
 @router.delete("/{backup_id}", status_code=204)
 async def delete_backup(backup_id: str, request: Request = None, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     _require_admin(user)
+    rec = await db.get(BackupRecord, backup_id)
+    if rec is not None and rec.status == "running" \
+            and await asyncio.to_thread(runner.full_backup_running, backup_service.BACKUP_ROOT):
+        raise HTTPException(status_code=409, detail="진행 중인 백업은 삭제할 수 없습니다")
     if not await backup_service.delete_backup(db, backup_id):
         raise HTTPException(status_code=404, detail="백업을 찾을 수 없습니다")
     await audit.log_action(db, user.id, "backup.delete", "backup", backup_id, None, _ip(request))

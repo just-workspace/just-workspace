@@ -125,6 +125,12 @@ async def _backup_loop():
     await asyncio.sleep(60)
     while True:
         try:
+            # 재시작으로 중단된 백업의 정리 — 중지된 Git 을 즉시 다시 시작해야 하므로 주기 락과 무관하게 수행한다
+            async with _s() as db:
+                await bsvc.recover(db)
+        except Exception as e:
+            _logger.error("Interrupted backup cleanup failed: %s", e)
+        try:
             # ran_today 검사는 커밋 전 경합에 취약하다. 워커 둘이 동일 시각에 진입하면
             # 백업이 2회 실행된다. 락 TTL 은 백업 소요 시간을 포괄하도록 주기와 유사하게 설정한다.
             if not await try_acquire("backup:scheduled", ttl=1700):
@@ -140,10 +146,7 @@ async def _backup_loop():
                     ran_today = any(r.created_at and r.created_at.date() == now.date() for r in rows)
                     if not ran_today:
                         _logger.info("[backup] scheduled run starting")
-                        await bsvc.run_backup(db, kind="scheduled")
-                        removed = await bsvc.apply_retention(db, cfg["retention_days"])
-                        if removed:
-                            _logger.info("[backup] retention removed %d", removed)
+                        await bsvc.run_scheduled(db, cfg["retention_days"])
         except Exception as e:
             _logger.error("Scheduled backup check failed: %s", e)
         await asyncio.sleep(1800)

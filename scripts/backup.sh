@@ -84,13 +84,26 @@ if ! docker exec "$BACKEND" python -m app.cli backup verify "$INNER" >/dev/null;
     exit 1
 fi
 SUM_IN="$(docker exec "$BACKEND" sha256sum "$INNER" | cut -d' ' -f1)"
-docker cp "$BACKEND:$INNER" "$OUT_DIR/$NAME"
-chmod 600 "$OUT_DIR/$NAME"
-SUM_OUT="$(sha256sum "$OUT_DIR/$NAME" | cut -d' ' -f1)"
-if [[ -z "$SUM_IN" || "$SUM_IN" != "$SUM_OUT" ]]; then
-    err "꺼낸 백업 파일이 원본과 다릅니다(컨테이너 안의 $INNER 는 남겨 두었습니다): $OUT_DIR/$NAME"
+# 불완전한 파일이 백업으로 보이지 않도록 임시 이름으로 추출하고, 해시를 확인한 뒤 이름을 변경한다
+PART="$OUT_DIR/$NAME.part"
+trap 'rm -f "$PART"' EXIT
+NEED_KB="$(docker exec "$BACKEND" du -k "$INNER" | cut -f1)"
+FREE_KB="$(df -Pk "$OUT_DIR" | awk 'NR==2 {print $4}')"
+if [[ "$NEED_KB" =~ ^[0-9]+$ && "$FREE_KB" =~ ^[0-9]+$ && "$FREE_KB" -lt "$NEED_KB" ]]; then
+    err "$OUT_DIR 의 여유 공간이 부족합니다(필요 ${NEED_KB}KB, 남은 공간 ${FREE_KB}KB). 백업은 컨테이너 안에 남겨 두었습니다: $INNER"
     exit 1
 fi
+if ! docker cp "$BACKEND:$INNER" "$PART"; then
+    err "백업 파일을 꺼내지 못했습니다(컨테이너 안의 $INNER 는 남겨 두었습니다)"
+    exit 1
+fi
+chmod 600 "$PART"
+SUM_OUT="$(sha256sum "$PART" | cut -d' ' -f1)"
+if [[ -z "$SUM_IN" || "$SUM_IN" != "$SUM_OUT" ]]; then
+    err "꺼낸 백업 파일이 원본과 다릅니다(컨테이너 안의 $INNER 는 남겨 두었습니다)"
+    exit 1
+fi
+mv -f "$PART" "$OUT_DIR/$NAME"
 docker exec "$BACKEND" rm -f "$INNER"
 
 if [[ "$KEEP_DAYS" =~ ^[0-9]+$ && "$KEEP_DAYS" -gt 0 ]]; then

@@ -35,7 +35,7 @@ ARCHIVE_SUFFIX = ".jwbak"
 SOURCE_MOUNT = "/restore-src"
 FILES_MEMBER = "files.tar"                    # 백업 형식에서 정의한 이름(docs/data-safety.md)
 # backend CLI 로 복원하는 항목(설정은 병합하여 별도 기록하고, 파일은 files 단계가 담당). certs 는 조건부.
-DATA_ITEMS = ("db", "mail", "gitea", "plugins-data", "app-signing")
+DATA_ITEMS = ("db", "mail", "gitea", "plugins-data", "app-signing", "sso")
 META = "restore.json"
 MAX_PASSWORD = 1024
 
@@ -659,7 +659,7 @@ def step_database(ctx: eng.Context) -> None:
     in_backup = list(summary.get("items") or [])
     items = [i for i in DATA_ITEMS if i in in_backup]
     need: list[str] = []
-    for item, service in (("mail", "mailserver"), ("gitea", "gitea")):
+    for item, service in (("mail", "mailserver"), ("gitea", "gitea"), ("sso", "sso")):
         if item in items:
             if service in active:
                 need.append(service)

@@ -13,14 +13,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
 import tarfile
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,6 +34,11 @@ from app.backup import format as fmt
 from app.backup import plan as pl
 from app.backup.format import BackupError
 from app.backup.plan import StackConfig, Step
+
+try:
+    import fcntl
+except ImportError:                       # Windows(개발 환경) — 잠금 없이 동작한다
+    fcntl = None  # type: ignore[assignment]
 
 # 컨테이너 이름 = 접두어 + 서비스. 접두어는 환경변수 JW_CONTAINER_PREFIX(기본 "ws-" — compose 의 container_name).
 ENV_PREFIX = "JW_CONTAINER_PREFIX"
@@ -46,6 +54,14 @@ MAIL_CONFIG_PATH = "mailserver/config"
 SAFETY_DIR = "_pre-restore"
 SAFETY_KEEP = 2
 _SPACE_MARGIN = 64 * 1024 * 1024
+# 백업을 저장한 후에도 남겨야 하는 여유 공간. 백업 볼륨은 통상 DB 와 같은 디스크에 있으므로 가득 차면 서비스 전체가 중단된다.
+CREATE_RESERVE = 1024 ** 3
+# 백업 도중 여유 공간이 이보다 작아지면 중단한다(그 사이 다른 프로그램이 공간을 사용했거나 예상 크기가 부족한 경우)
+GUARD_FREE = 512 * 1024 ** 2
+
+IN_PROGRESS = ".in-progress"              # 작업 중인 폴더의 표시(잠금 파일 겸용). 정상 종료 시 삭제한다
+FULL_LOCK = ".full-backup.lock"           # 전체 백업·복원의 상호 배제
+_CONTAINER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 
 Log = Callable[[str], None]
 
@@ -66,27 +82,184 @@ class Runner(Protocol):
 
 
 class SubprocessRunner:
-    """본 프로세스에서 명령을 실행한다. stdout 은 파일로 수신하거나(대용량 데이터) 문자열로 수신한다(조회)."""
+    """본 프로세스에서 명령을 실행한다. stdout 은 파일로 수신하거나(대용량 데이터) 문자열로 수신한다(조회).
+
+    시간 초과·공간 부족·예외 시 명령을 종료한다. `docker run` 은 CLI 만 종료하면 컨테이너가 계속 실행되므로, 이름을
+    지정하여 실행하고 컨테이너까지 제거한다. guard_free 를 지정하면 stdout 파일을 쓰는 동안 해당 디스크의 여유 공간이 그 값보다
+    작아질 때 중단한다.
+    """
+
+    POLL_SECONDS = 2.0
+
+    def __init__(self, guard_free: int = 0):
+        self.guard_free = guard_free
 
     def run(self, argv, *, stdin=None, stdout=None, timeout=600) -> Completed:
+        argv, container = list(argv), ""
+        if argv[:2] == ["docker", "run"] and "--name" not in argv:
+            container = f"jw-backup-{uuid.uuid4().hex[:12]}"
+            argv[2:2] = ["--name", container]
         fin = open(stdin, "rb") if stdin else None
         fout = open(stdout, "wb") if stdout else None
+        proc = None
         try:
-            proc = subprocess.run(
-                list(argv), stdin=fin if fin else subprocess.DEVNULL,
-                stdout=fout if fout else subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
-            )
+            proc = subprocess.Popen(argv, stdin=fin if fin else subprocess.DEVNULL,
+                                    stdout=fout if fout else subprocess.PIPE, stderr=subprocess.PIPE)
+            deadline = time.monotonic() + timeout
+            while True:
+                left = deadline - time.monotonic()
+                try:
+                    out, err = proc.communicate(timeout=max(0.0, min(self.POLL_SECONDS, left)))
+                    break
+                except subprocess.TimeoutExpired:
+                    if left <= self.POLL_SECONDS and time.monotonic() >= deadline:
+                        self._stop(proc, container)
+                        return Completed(124, err=f"시간 초과({timeout}초)")
+                    if stdout and self.guard_free and shutil.disk_usage(Path(stdout).parent).free < self.guard_free:
+                        self._stop(proc, container)
+                        return Completed(125, err=f"여유 공간이 {_human(self.guard_free)} 미만으로 줄어 중단했습니다")
         except FileNotFoundError:
             return Completed(127, err=f"{argv[0]}: 명령을 찾을 수 없습니다")
-        except subprocess.TimeoutExpired:
-            return Completed(124, err=f"시간 초과({timeout}초)")
+        except BaseException:
+            if proc is not None:
+                self._stop(proc, container)
+            raise
         finally:
             if fin:
                 fin.close()
             if fout:
                 fout.close()
-        out = "" if fout else (proc.stdout or b"").decode("utf-8", "replace")
-        return Completed(proc.returncode, out, (proc.stderr or b"").decode("utf-8", "replace")[-2000:])
+        return Completed(proc.returncode, "" if fout else (out or b"").decode("utf-8", "replace"),
+                         (err or b"").decode("utf-8", "replace")[-2000:])
+
+    @staticmethod
+    def _stop(proc: subprocess.Popen, container: str) -> None:
+        proc.kill()
+        with contextlib.suppress(Exception):
+            proc.communicate(timeout=10)
+        if container:
+            with contextlib.suppress(Exception):
+                subprocess.run(["docker", "rm", "-f", container], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=60)
+
+
+# ─── 중단된 작업 ───
+
+
+def _lock(path: Path):
+    """파일 잠금을 획득하여 열린 파일을 반환한다. 다른 프로세스가 보유 중이면 None. 프로세스가 종료되면 자동으로 해제된다."""
+    f = open(path, "a+", encoding="utf-8")
+    if fcntl is None:
+        return f
+    with contextlib.suppress(OSError):
+        os.chmod(path, 0o666)             # 서버(appuser)와 터미널(root)이 같은 잠금 파일을 사용한다
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
+@contextlib.contextmanager
+def exclusive(dest_root: Path):
+    """전체 백업과 복원은 한 번에 하나만 실행한다 — 겹치면 Git 의 중지·기동과 여유 공간 계산이 서로 어긋난다."""
+    held = None
+    try:
+        dest_root.mkdir(parents=True, exist_ok=True)
+        held = _lock(dest_root / FULL_LOCK)
+        busy = held is None
+    except OSError:
+        busy = False                      # 쓰기 불가 — 이후의 위치 검사가 사유를 보고한다
+    if busy:
+        raise BackupError("다른 전체 백업 또는 복원이 진행 중입니다 — 완료된 후 다시 시도하십시오")
+    try:
+        yield
+    finally:
+        if held is not None:
+            held.close()
+
+
+def full_backup_running(dest_root: Path) -> bool:
+    """전체 백업 또는 복원이 실행 중인지 여부(잠금으로 판정한다)."""
+    try:
+        with exclusive(dest_root):
+            return False
+    except BackupError:
+        return True
+
+
+@contextlib.contextmanager
+def in_progress(root: Path, restart: list[str] | tuple[str, ...] = ()):
+    """작업 폴더에 표시를 남긴다. 프로세스가 종료되어 표시만 남으면 `recover_interrupted` 가 정리한다."""
+    path = root / IN_PROGRESS
+    held = _lock(path)
+    try:
+        path.write_text(json.dumps({"restart": list(restart)}), encoding="utf-8")
+        yield
+    finally:
+        path.unlink(missing_ok=True)
+        if held is not None:
+            held.close()
+
+
+def _start_if_stopped(runner: Runner, names: list[str], log: Log) -> None:
+    for name in names:
+        info = _inspect(runner, "container", name)
+        if info is not None and not _running(info):
+            log(f"[backup] 중지된 {name} 을(를) 다시 시작합니다")
+            runner.run(("docker", "start", name), timeout=300)
+
+
+def recover_interrupted(dest_root: Path, *, runner: Runner | None = None, log: Log = print,
+                        restart: bool = True) -> tuple[list[str], list[str]]:
+    """서버 재시작 등으로 중단된 작업의 폴더를 삭제하고, 그 작업이 중지한 컨테이너를 다시 시작한다.
+
+    실행 중인 작업은 잠금으로 구분하므로 삭제하지 않는다. 반환값: (삭제한 폴더 이름, 중지되어 있던 컨테이너).
+    restart=False 이면 시작하지 않고 목록만 반환한다(복원 — 호출자가 완료 후 시작한다).
+    """
+    removed: list[str] = []
+    stopped: list[str] = []
+    if fcntl is None or not dest_root.is_dir():
+        return removed, stopped
+    runner = runner or SubprocessRunner()
+    for entry in sorted(dest_root.iterdir()):
+        marker = entry / IN_PROGRESS
+        try:
+            if entry.name.endswith(fmt.ARCHIVE_SUFFIX + ".part") and entry.is_file():
+                # 묶는 도중 중단된 파일. 원본 폴더의 표시로 진행 여부를 판정한다
+                source = dest_root / entry.name[: -len(fmt.ARCHIVE_SUFFIX + ".part")]
+                if not (source / IN_PROGRESS).is_file():
+                    entry.unlink()
+                    removed.append(entry.name)
+                continue
+            if not entry.is_dir() or not marker.is_file():
+                continue
+            held = _lock(marker)
+            if held is None:
+                continue
+            try:
+                try:
+                    names = json.loads(marker.read_text(encoding="utf-8")).get("restart") or []
+                except (ValueError, AttributeError):
+                    names = []
+                names = [n for n in names if isinstance(n, str) and _CONTAINER_RE.fullmatch(n)]
+                stopped += [n for n in names if n not in stopped]
+                if restart:
+                    if time.time() - marker.stat().st_mtime < 120:
+                        # 중지 명령이 아직 처리 중일 수 있다 — 완료된 뒤 시작해야 한다
+                        for name in names:
+                            runner.run(("docker", "stop", name), timeout=300)
+                    _start_if_stopped(runner, names, log)
+                shutil.rmtree(entry, ignore_errors=True)
+                (dest_root / (entry.name + fmt.ARCHIVE_SUFFIX + ".part")).unlink(missing_ok=True)
+                removed.append(entry.name)
+                log(f"[backup] 중단된 작업을 정리했습니다: {entry.name}")
+            finally:
+                held.close()
+        except OSError as e:              # 다른 사용자(root)가 생성한 폴더 등 — 건너뛴다
+            log(f"[backup] 중단된 작업을 확인하지 못했습니다: {entry.name} ({type(e).__name__})")
+    return removed, stopped
 
 
 @dataclass
@@ -230,6 +403,11 @@ def discover(runner: Runner, env: dict[str, str] | None = None) -> Discovery:
         cfg.update(gitea_container=gitea_name, gitea_running=_running(gitea), gitea_data=_mount(gitea, "/data")[0],
                    gitea_database="gitea" if has_db.rc == 0 and has_db.out.strip() == "1" else "")
 
+    sso_name = prefix + "sso"
+    sso = _inspect(runner, "container", sso_name)
+    if sso is not None:
+        cfg.update(sso_container=sso_name, sso_running=_running(sso), sso_data=_mount(sso, "/data")[0])
+
     ref = backend or me
     storage_src, storage_type = _mount(ref, "/storage")
     storage = _storage_info(runner, storage_src, storage_type)
@@ -290,7 +468,7 @@ def estimate_bytes(runner: Runner, cfg: StackConfig, plan: pl.BackupPlan, stats:
     total = int(stats.get("db_bytes") or 0) if "db" in plan.items else 0
     sources = {
         "mail": [cfg.mail_data, cfg.mail_state], "gitea": [cfg.gitea_data], "plugins-data": [cfg.plugins_data],
-        "certs": [cfg.certs], "app-signing": [cfg.app_signing], "files": [cfg.storage],
+        "certs": [cfg.certs], "app-signing": [cfg.app_signing], "sso": [cfg.sso_data], "files": [cfg.storage],
     }
     for item in plan.items:
         for source in filter(None, sources.get(item, [])):
@@ -301,7 +479,42 @@ def estimate_bytes(runner: Runner, cfg: StackConfig, plan: pl.BackupPlan, stats:
     return total
 
 
-def check_destination(dest: Path, need_bytes: int) -> None:
+def volume_free_bytes(runner: Runner, cfg: StackConfig, source: str) -> int | None:
+    """볼륨이 위치한 디스크의 여유 공간. 확인할 수 없으면 None."""
+    done = runner.run(pl._helper(cfg, [f"{source}:/v:ro"], ["stat", "-f", "-c", "%a %S", "/v"]), timeout=120)
+    parts = done.out.split() if done.rc == 0 else []
+    return int(parts[0]) * int(parts[1]) if len(parts) == 2 and all(p.isdigit() for p in parts) else None
+
+
+def check_restore_space(runner: Runner, cfg: StackConfig, manifest: fmt.Manifest, chosen: list[str],
+                        files_by_item: dict[str, dict[str, str]], *, in_place: bool) -> None:
+    """복원 전에 DB 와 볼륨의 여유 공간을 확인한다. 부족하면 아무 것도 변경하지 않고 BackupError.
+
+    새 내용을 모두 적재한 뒤 교체하므로 기존 데이터와 새 데이터가 동시에 존재할 공간이 필요하다. 압축된 묶음은 압축된 크기를
+    하한으로 사용한다(추출 후의 크기는 기록되어 있지 않다). 그보다 커서 도중에 부족해지면 해당 항목은 기존 내용을 유지한다.
+    """
+    db_bytes = (manifest.data.get("stats") or {}).get("db_bytes")
+    if "db" in chosen and isinstance(db_bytes, int):
+        done = runner.run(("docker", "exec", cfg.postgres, "sh", "-c", 'stat -f -c "%a %S" "${PGDATA:-/var/lib/postgresql/data}"'),
+                          timeout=60)
+        parts = done.out.split() if done.rc == 0 else []
+        if len(parts) == 2 and all(p.isdigit() for p in parts):
+            free, need = int(parts[0]) * int(parts[1]), int(db_bytes * 1.05) + _SPACE_MARGIN
+            if free < need:
+                raise BackupError(f"DB 를 올릴 여유 공간이 부족합니다: 필요 약 {_human(need)}, 남은 공간 {_human(free)}")
+    if in_place:
+        return
+    sizes = {f["name"]: int(f.get("size") or 0) for i in chosen for f in manifest.items[i]["files"]}
+    for v in pl.restore_volumes(cfg, files_by_item, chosen):
+        free, need = volume_free_bytes(runner, cfg, v["source"]), int(sizes.get(v["file"], 0) * 1.05) + _SPACE_MARGIN
+        if free is not None and free < need:
+            raise BackupError(
+                f"{v['item']} 항목을 복원할 여유 공간이 부족합니다: 필요 약 {_human(need)} 이상, 남은 공간 {_human(free)}. "
+                "공간을 확보하거나, 기존 내용을 먼저 삭제하는 --in-place 를 지정하십시오(실패하면 기존 내용을 되돌릴 수 없습니다)"
+            )
+
+
+def check_destination(dest: Path, need_bytes: int, *, reserve: int = _SPACE_MARGIN) -> None:
     """쓰기 가능 여부와 여유 공간을 확인한다. 미충족 시 BackupError 를 발생시키고 백업을 시작하지 않는다."""
     try:
         dest.mkdir(parents=True, exist_ok=True)
@@ -311,7 +524,7 @@ def check_destination(dest: Path, need_bytes: int) -> None:
     except OSError as e:
         raise BackupError(f"백업 위치에 쓸 수 없습니다: {dest} ({e.strerror or e})") from None
     free = shutil.disk_usage(dest).free
-    need = int(need_bytes * 1.05) + _SPACE_MARGIN
+    need = int(need_bytes * 1.05) + reserve
     if free < need:
         raise BackupError(
             f"백업 위치의 여유 공간이 부족합니다: 필요 약 {_human(need)}, 남은 공간 {_human(free)} ({dest})"
@@ -375,20 +588,31 @@ def create_backup(
     log: Log = print,
     check_space: bool = True,
     now: datetime | None = None,
+    copies: int = 1,
 ) -> BackupResult:
     """백업 하나를 생성한다. DB 덤프 실패(또는 사전 검사 미통과) 시 BackupError 를 발생시키며 디렉터리를 남기지 않는다.
 
     그 외 항목이 실패하면 해당 항목을 제외하고 status="partial" 로 반환한다(제외된 항목은 manifest 와 결과에 기록된다).
+    copies 는 여유 공간 계산에 사용하는 배수이다(이어서 한 파일로 묶으면 2). 전체 백업은 한 번에 하나만 실행한다.
     """
-    runner = runner or SubprocessRunner()
+    if runner is None:
+        runner = SubprocessRunner()
+        runner.guard_free = GUARD_FREE if check_space else 0
     env = dict(os.environ if env is None else env)
     now = now or datetime.now(timezone.utc)
+    recover_interrupted(dest_root, runner=runner, log=log)
+    with exclusive(dest_root) if kind == fmt.KIND_FULL else contextlib.nullcontext():
+        return _create(dest_root, kind, include_files, password, runner, env, log, check_space, now, copies)
+
+
+def _create(dest_root: Path, kind: str, include_files: bool, password: str | None, runner: Runner, env: dict[str, str],
+            log: Log, check_space: bool, now: datetime, copies: int) -> BackupResult:
     found = discover(runner, env)
     cfg = found.config
     plan = pl.plan_backup(cfg, kind, include_files=include_files)
     stats = collect_stats(runner, cfg, measure_storage=kind == fmt.KIND_FULL)
     if check_space:
-        check_destination(dest_root, estimate_bytes(runner, cfg, plan, stats))
+        check_destination(dest_root, estimate_bytes(runner, cfg, plan, stats) * max(1, copies), reserve=CREATE_RESERVE)
     else:
         check_destination(dest_root, 0)
 
@@ -401,53 +625,69 @@ def create_backup(
     root.mkdir(parents=True)
     fmt.restrict(root)
     log(f"[backup] {kind} 백업을 만듭니다: {root}")
+    restart = [cfg.gitea_container] if "gitea" in plan.items and cfg.gitea_running else []
     try:
-        failures = run_steps(plan.steps, root, runner, log, stop_on_failure=False)
-        failed_items = {f.step.item for f in failures if not f.step.always or f.step.stdout}
-        if "db" in failed_items:
-            raise BackupError("DB 를 덤프하지 못했습니다 — " + "; ".join(str(f) for f in failures if f.step.item == "db"))
+        with in_progress(root, restart):
+            failures = run_steps(plan.steps, root, runner, log, stop_on_failure=False)
+            failed_items = {f.step.item for f in failures if not f.step.always or f.step.stdout}
+            if "db" in failed_items:
+                raise BackupError("DB 를 덤프하지 못했습니다 — " + "; ".join(str(f) for f in failures if f.step.item == "db"))
 
-        manifest = fmt.new_manifest(
-            kind=kind, product_version=_product_version(), schema_version=_schema_version(),
-            install_id=env.get("JW_INSTALL_ID", "").strip(), domain=env.get("DOMAIN", ""),
-            app_url=env.get("APP_URL", ""), zones=_zones(env), storage=found.storage, stats=stats,
-            postgres_version=postgres_version(runner, cfg),
-            secret_key_fingerprint=fmt.secret_fingerprint(env.get("SECRET_KEY", "")), created_at=now,
-        )
-        manifest["skipped"] = dict(plan.skipped)
-        for item in plan.items:
-            if item in failed_items:
-                for step in plan.steps:
-                    if step.item == item and step.stdout:
-                        (root / step.stdout).unlink(missing_ok=True)
-                continue
-            files = [(s.stdout, s.role) for s in plan.steps if s.item == item and s.stdout]
-            extra: dict = {}
-            if item == "config" and password:
-                plain = root / "config.tar"
-                (root / "config.tar.enc").write_bytes(fmt.encrypt_bytes(plain.read_bytes(), password))
-                plain.unlink()
-                files, extra = [("config.tar.enc", "config")], {"encrypted": True, "encryption": fmt.ENCRYPTION_LABEL}
-            elif item == "config":
-                extra = {"encrypted": False}
-            fmt.add_item(manifest, root, item, files, **extra)
-        manifest["warnings"] = [str(f) for f in failures]
-        if "config" in manifest["items"]:
-            manifest["warnings"].insert(0, fmt.SECRET_WARNING)
-        for item in failed_items:
-            manifest["skipped"][item] = "failed"
-        fmt.write_manifest(root, manifest)
+            manifest = fmt.new_manifest(
+                kind=kind, product_version=_product_version(), schema_version=_schema_version(),
+                install_id=env.get("JW_INSTALL_ID", "").strip(), domain=env.get("DOMAIN", ""),
+                app_url=env.get("APP_URL", ""), zones=_zones(env), storage=found.storage, stats=stats,
+                postgres_version=postgres_version(runner, cfg),
+                secret_key_fingerprint=fmt.secret_fingerprint(env.get("SECRET_KEY", "")), created_at=now,
+            )
+            manifest["skipped"] = dict(plan.skipped)
+            for item in plan.items:
+                if item in failed_items:
+                    for step in plan.steps:
+                        if step.item == item and step.stdout:
+                            (root / step.stdout).unlink(missing_ok=True)
+                    continue
+                files = [(s.stdout, s.role) for s in plan.steps if s.item == item and s.stdout]
+                extra: dict = {}
+                if item == "config" and password:
+                    plain = root / "config.tar"
+                    (root / "config.tar.enc").write_bytes(fmt.encrypt_bytes(plain.read_bytes(), password))
+                    plain.unlink()
+                    files, extra = [("config.tar.enc", "config")], {"encrypted": True, "encryption": fmt.ENCRYPTION_LABEL}
+                elif item == "config":
+                    extra = {"encrypted": False}
+                fmt.add_item(manifest, root, item, files, **extra)
+            manifest["warnings"] = [str(f) for f in failures]
+            if "config" in manifest["items"]:
+                manifest["warnings"].insert(0, fmt.SECRET_WARNING)
+            for item in failed_items:
+                manifest["skipped"][item] = "failed"
+            fmt.write_manifest(root, manifest)
 
-        problems = fmt.verify(fmt.open_backup(root), password=password)
-        if problems:
-            raise BackupError("만든 백업이 자체 검증을 통과하지 못했습니다 — " + "; ".join(problems))
+            problems = fmt.verify(fmt.open_backup(root), password=password)
+            if problems:
+                raise BackupError("만든 백업이 자체 검증을 통과하지 못했습니다 — " + "; ".join(problems))
     except BaseException:
+        _start_if_stopped(runner, restart, log)
         shutil.rmtree(root, ignore_errors=True)
         raise
     size = sum(f.stat().st_size for f in root.iterdir() if f.is_file())
     status = "partial" if failures or ("config" in plan.skipped and "config" not in manifest["items"]) else "success"
     log(f"[backup] 끝: {status}, {_human(size)}")
     return BackupResult(root, manifest, status, [str(f) for f in failures], size)
+
+
+def pack_backup(root: Path, dest: Path) -> Path:
+    """백업 폴더를 파일 하나로 묶는다. 묶는 동안 표시를 남겨 정리 작업이 진행 중인 파일을 삭제하지 않게 한다."""
+    try:
+        mark = in_progress(root)
+        mark.__enter__()
+    except OSError:                       # 읽기 전용 위치의 백업
+        return fmt.pack(root, dest)
+    try:
+        return fmt.pack(root, dest)
+    finally:
+        mark.__exit__(None, None, None)
 
 
 def list_backups(dest_root: Path) -> list[dict]:
@@ -600,13 +840,45 @@ def restore_backup(
     health_seconds: int = 300,
     sleep: Callable[[float], None] = time.sleep,
     now: datetime | None = None,
+    in_place: bool = False,
 ) -> RestoreResult:
     """백업에서 복원한다. 어느 단계에서든 실패하면 RestoreError(단계 이름·원인·이후 상태)를 발생시킨다.
 
     순서: 검증 → 버전 판정 → (tar 이면 추출) → 현재 DB 안전 덤프 → 서비스 중지 → 별도 DB 에 적재 →
     교체 → 스키마 변경 단계 → 나머지 항목 → 서비스 기동 → 확인 → 정리.
     DB 는 스키마 변경 단계까지 통과해야 확정되며, 그 이전에 실패하면 원래 DB 로 롤백한다.
+    중단 요청(Ctrl+C·컨테이너 중지)도 실패와 동일하게 처리한다 — 원래 DB 로 롤백하고 서비스를 다시 시작한다.
+    전체 백업과 동시에 실행하지 않는다.
     """
+    try:
+        with exclusive(work_root):
+            return _restore(path, work_root, items, with_config, password, allow_key_mismatch, runner, env, migrate, log,
+                            health_seconds, sleep, now, in_place)
+    except BackupError as e:
+        raise RestoreError("compat", str(e), state=STATE_UNTOUCHED) from None
+    except (KeyboardInterrupt, SystemExit):      # 서비스를 중지하기 전에 중단됨(그 이후는 _restore 가 처리한다)
+        raise RestoreError("interrupted", "중단 요청", state=STATE_UNTOUCHED) from None
+
+
+def _settle_renames(runner: Runner, cfg: StackConfig, log: Log) -> None:
+    """이전 복원이 이름 변경 도중 중단되어 DB 가 원래 이름에 없으면 되돌린다. 원래 이름의 DB 가 있으면 변경하지 않는다."""
+    def exists(name: str) -> bool:
+        return _query(runner, cfg, f"SELECT 1 FROM pg_database WHERE datname = {pl._literal(name)}", db="postgres") == "1"
+
+    for live in (cfg.db_name, "gitea"):
+        old = f"{live}_restore_old"
+        if not exists(live) and exists(old):
+            log(f"[restore] 중단된 이전 복원이 옮겨 둔 DB 를 원래 이름({live})으로 되돌립니다")
+            for step in pl.plan_db_undo_rename(live, old, cfg):
+                done = runner.run(step.argv, timeout=step.timeout)
+                if done.rc != 0:
+                    raise BackupError(str(StepFailure(step, done.rc, done.err)))
+
+
+def _restore(path: Path, work_root: Path, items: list[str] | None, with_config: bool, password: str | None,
+             allow_key_mismatch: bool, runner: Runner | None, env: dict[str, str] | None,
+             migrate: Callable[[], tuple[int, int]] | None, log: Log, health_seconds: int,
+             sleep: Callable[[float], None], now: datetime | None, in_place: bool) -> RestoreResult:
     runner = runner or SubprocessRunner()
     env = dict(os.environ if env is None else env)
     now = now or datetime.now(timezone.utc)
@@ -637,12 +909,19 @@ def restore_backup(
     stages.append("verify")
 
     # 2) 버전 판정
+    stopped_before: list[str] = []
     try:
+        _, stopped_before = recover_interrupted(work_root, runner=runner, log=log, restart=False)
+        found = discover(runner, env)
+        _settle_renames(runner, found.config, log)
         found = discover(runner, env)
         cfg = found.config
         check_compat(manifest, schema_version=_schema_version(), pg_version=postgres_version(runner, cfg),
                      secret_key=env.get("SECRET_KEY", ""), items=chosen, with_config=want_config,
                      allow_key_mismatch=allow_key_mismatch)
+        if items is None and "sso" in chosen and not cfg.sso_data:      # SSO 구역을 비활성화한 서버 — 나머지 항목은 복원한다
+            chosen.remove("sso")
+            log("[restore] SSO 구역이 없어 SAML 서명 키는 복원하지 않습니다")
         stops = pl.restore_stops(cfg, chosen)
         if found.self_container and found.self_container in stops:
             raise BackupError(
@@ -650,28 +929,43 @@ def restore_backup(
                 "서버에서 scripts/restore.sh 를 사용하거나 설치 관리자의 복원을 사용하십시오"
             )
         files_by_item = {i: {f["role"]: f["name"] for f in manifest.items[i]["files"]} for i in chosen}
-        item_steps = pl.plan_restore_items(cfg, files_by_item, chosen)
+        item_steps = pl.plan_restore_items(cfg, files_by_item, chosen, in_place=in_place)
+        undo_steps = pl.plan_undo_volumes(cfg, files_by_item, chosen)
         config_steps = pl.plan_config_restore(cfg) if want_config else []
+        check_restore_space(runner, cfg, manifest, chosen, files_by_item, in_place=in_place)
     except (BackupError, ValueError) as e:
+        _start_if_stopped(runner, stopped_before, log)
         raise fail("compat", e) from None
     stages.append("compat")
 
     # 3) tar 이면 작업 폴더에 추출
+    #    작업 폴더의 표시에는 중지할 서비스를 기록한다 — 강제 종료된 뒤 다시 복원하면 그 서비스도 함께 기동한다
+    to_start = [*stops, *(n for n in stopped_before if n not in stops and _inspect(runner, "container", n) is not None)]
     work = work_root / f"_restore-{stamp}"
-    cleanup_work = False
+    marker = contextlib.ExitStack()
+
+    def cleanup() -> None:
+        marker.close()
+        shutil.rmtree(work, ignore_errors=True)
+
     try:
         if backup.is_archive or want_config:
             check_destination(work_root, backup.total_bytes if backup.is_archive else 0)
+        try:
+            work.mkdir(parents=True, exist_ok=True)
+            fmt.restrict(work)
+            marker.enter_context(in_progress(work, to_start))
+        except OSError:
+            if backup.is_archive or want_config:
+                raise
         root = fmt.extract(backup, work) if backup.is_archive else backup.path
-        cleanup_work = backup.is_archive
     except (BackupError, OSError) as e:
-        shutil.rmtree(work, ignore_errors=True)
+        cleanup()
         raise fail("extract", e) from None
+    except BaseException:
+        cleanup()
+        raise
     stages.append("extract")
-
-    def cleanup() -> None:
-        if cleanup_work:
-            shutil.rmtree(work, ignore_errors=True)
 
     def strict(steps: list[Step], base: Path) -> StepFailure | None:
         failures = run_steps(steps, base, runner, log, stop_on_failure=True)
@@ -694,19 +988,22 @@ def restore_backup(
             raise fail("safety-dump", e) from None
         name = f"{stamp}.dump"
         log("[restore] 지금 DB 를 떠 둡니다(되돌림용)")
-        bad = strict(pl.plan_safety_dump(cfg, name), safety_dir)
+        try:
+            bad = strict(pl.plan_safety_dump(cfg, name), safety_dir)
+        except BaseException:
+            (safety_dir / name).unlink(missing_ok=True)
+            cleanup()
+            raise
         if bad:
             cleanup()
             raise fail("safety-dump", bad)
         fmt.restrict(safety_dir / name)
         result.safety_dump = str(safety_dir / name)
-        for old in sorted(safety_dir.glob("*.dump"), reverse=True)[SAFETY_KEEP:]:
-            old.unlink(missing_ok=True)
         stages.append("safety-dump")
 
     # 5) 서비스 중지 — 이 시점부터는 결과와 무관하게 반드시 재기동
     log("[restore] 서비스를 세웁니다: " + (", ".join(stops) or "(없음)"))
-    start_steps = pl.plan_start(list(reversed(stops)))
+    start_steps = pl.plan_start(list(reversed(to_start)))
 
     def start_services() -> list[StepFailure]:
         return run_steps(start_steps, root, runner, log, stop_on_failure=False)
@@ -716,98 +1013,149 @@ def restore_backup(
         cleanup()
         return fail(stage, cause, state)
 
-    bad = strict(pl.plan_stop(stops), root)
+    old_db, new_db = pl.restore_db_name(cfg, "restore_old"), pl.restore_db_name(cfg, "restore_new")
+
+    def exists(name: str) -> bool:
+        return _query(runner, cfg, f"SELECT 1 FROM pg_database WHERE datname = {pl._literal(name)}", db="postgres") == "1"
+
+    # 완료되지 않은 이전 복원이 보존한 원래 DB — 삭제하지 않고 이름을 변경하여 남긴다
+    kept_old = pl.kept_db_name(cfg, stamp) if restore_db and live_exists and exists(old_db) else None
+    if kept_old:
+        result.notes.append(f"완료되지 않은 이전 복원이 보존한 DB 를 {kept_old} 로 남겼습니다 — 필요하지 않으면 직접 삭제하십시오")
+
+    # 중단 요청의 처리 — 확정 전이면 원래 DB 로 롤백하고, 교체 중이던 볼륨을 되돌리고, 서비스를 다시 시작한다
+    phase = "stop"
+
+    def interrupted(cause: BaseException) -> RestoreError:
+        log("[restore] 중단 요청을 받았습니다 — 되돌립니다")
+        state = STATE_UNTOUCHED
+        if phase == "swap" and restore_db:
+            if not exists(new_db) and exists(old_db):            # 교체까지 완료됨 — 스키마 변경 도중
+                failed = run_steps(pl.plan_db_rollback(cfg, swapped=True), root, runner, log, stop_on_failure=False)
+                state = STATE_ROLLBACK_FAILED if failed else STATE_ROLLED_BACK
+            elif not live_exists and exists(cfg.db_name):
+                state = "백업의 DB 만 올라와 있습니다 — 복원을 다시 실행하십시오"
+            else:
+                with contextlib.suppress(BackupError):
+                    _settle_renames(runner, cfg, log)
+        if phase in ("load", "swap") and restore_db:
+            run_steps(pl.plan_db_rollback(cfg, swapped=False), root, runner, log, stop_on_failure=False)
+        if phase == "items":
+            state = kept
+            run_steps(undo_steps, root, runner, log, stop_on_failure=False)
+            with contextlib.suppress(BackupError):
+                _settle_renames(runner, cfg, log)
+        return abort("interrupted", f"중단 요청({type(cause).__name__})", state)
+
+    kept = "DB 는 건드리지 않았습니다"
+    try:
+        bad = strict(pl.plan_stop(stops), root)
+    except (KeyboardInterrupt, SystemExit) as e:
+        raise interrupted(e) from None
     if bad:
         raise abort("stop", bad, STATE_UNTOUCHED)
     stages.append("stop")
 
-    if restore_db:
-        # 6) 별도 DB 에 적재 — 실패해도 사용 중이던 DB 는 유지
-        log("[restore] DB 를 올립니다")
-        bad = strict(pl.plan_db_load(cfg, dump=files_by_item["db"]["dump"]), root)
-        if bad:
-            run_steps(pl.plan_db_rollback(cfg, swapped=False), root, runner, log, stop_on_failure=False)
-            raise abort("db-load", bad, STATE_UNTOUCHED)
-        stages.append("db-load")
+    try:
+        if restore_db:
+            # 6) 별도 DB 에 적재 — 실패해도 사용 중이던 DB 는 유지
+            phase = "load"
+            log("[restore] DB 를 올립니다")
+            bad = strict(pl.plan_db_load(cfg, dump=files_by_item["db"]["dump"]), root)
+            if bad:
+                run_steps(pl.plan_db_rollback(cfg, swapped=False), root, runner, log, stop_on_failure=False)
+                raise abort("db-load", bad, STATE_UNTOUCHED)
+            stages.append("db-load")
 
-        def roll_back() -> str:
-            if not live_exists:
-                return STATE_ROLLBACK_FAILED
-            failed = run_steps(pl.plan_db_rollback(cfg, swapped=True), root, runner, log, stop_on_failure=False)
-            return STATE_ROLLBACK_FAILED if failed else STATE_ROLLED_BACK
+            def roll_back() -> str:
+                if not live_exists:
+                    return STATE_ROLLBACK_FAILED
+                failed = run_steps(pl.plan_db_rollback(cfg, swapped=True), root, runner, log, stop_on_failure=False)
+                return STATE_ROLLBACK_FAILED if failed else STATE_ROLLED_BACK
 
-        # 7) 교체
-        bad = strict(pl.plan_db_swap(cfg, live_exists=live_exists), root)
-        if bad:
-            # 이름 변경이 중간에 중단되었을 수 있음 — 원래 DB 가 이동된 상태이면 복원
-            moved = _query(runner, cfg, "SELECT 1 FROM pg_database WHERE datname = "
-                           + pl._literal(pl.restore_db_name(cfg, "restore_old")), db="postgres") == "1"
-            still = _query(runner, cfg, f"SELECT 1 FROM pg_database WHERE datname = {pl._literal(cfg.db_name)}",
-                           db="postgres") == "1"
-            state = roll_back() if moved and not still else STATE_UNTOUCHED
-            run_steps(pl.plan_db_rollback(cfg, swapped=False), root, runner, log, stop_on_failure=False)
-            raise abort("db-swap", bad, state)
-        stages.append("db-swap")
+            # 7) 교체
+            phase = "swap"
+            bad = strict(pl.plan_db_swap(cfg, live_exists=live_exists, keep_old_as=kept_old), root)
+            if bad:
+                # 이름 변경이 중간에 중단되었을 수 있음 — 원래 DB 가 이동된 상태이면 복원
+                moved = _query(runner, cfg, "SELECT 1 FROM pg_database WHERE datname = "
+                               + pl._literal(pl.restore_db_name(cfg, "restore_old")), db="postgres") == "1"
+                still = _query(runner, cfg, f"SELECT 1 FROM pg_database WHERE datname = {pl._literal(cfg.db_name)}",
+                               db="postgres") == "1"
+                state = roll_back() if moved and not still else STATE_UNTOUCHED
+                run_steps(pl.plan_db_rollback(cfg, swapped=False), root, runner, log, stop_on_failure=False)
+                raise abort("db-swap", bad, state)
+            stages.append("db-swap")
 
-        # 8) 스키마 변경 단계 — 백업 버전이 더 낮으면 이 단계에서 상향
-        log("[restore] 스키마 변경 단계를 적용합니다")
-        try:
-            result.schema_from, result.schema_to = migrate()
-        except Exception as e:  # noqa: BLE001 — 모든 실패는 원래 DB 로 롤백
-            raise abort("migrate", e, roll_back()) from None
-        stages.append("migrate")
+            # 8) 스키마 변경 단계 — 백업 버전이 더 낮으면 이 단계에서 상향
+            log("[restore] 스키마 변경 단계를 적용합니다")
+            try:
+                result.schema_from, result.schema_to = migrate()
+            except Exception as e:  # noqa: BLE001 — 모든 실패는 원래 DB 로 롤백
+                raise abort("migrate", e, roll_back()) from None
+            stages.append("migrate")
 
-    # 9) 나머지 항목 — 롤백 불가 항목이므로 롤백 가능한 단계가 모두 끝난 뒤 수행
-    kept = ("복원한 DB 는 그대로 두었습니다. 복원 전 DB 는 "
-            f"{pl.restore_db_name(cfg, 'restore_old')} 와 {result.safety_dump or '(안전 덤프 없음)'} 에 있습니다"
-            ) if restore_db else "DB 는 건드리지 않았습니다"
-    if item_steps:
-        log("[restore] 나머지 항목을 되돌립니다")
-        bad = strict(item_steps, root)
-        if bad:
-            raise abort("items", bad, kept)
-        stages.append("items")
-    if config_steps:
-        # 설정 묶음은 (복호화하여) 작업 폴더에 임시 추출해 전달한 뒤 즉시 삭제
-        plain = work / "config.tar"
-        try:
-            work.mkdir(parents=True, exist_ok=True)
-            fmt.restrict(work)
-            plain.write_bytes(fmt.read_config_tar(backup, password))
-            fmt.restrict(plain)
-            bad = strict(config_steps, work)
-        except (BackupError, OSError) as e:
-            raise abort("config", e, kept) from None
-        finally:
-            plain.unlink(missing_ok=True)
-            if not cleanup_work:
-                shutil.rmtree(work, ignore_errors=True)
-        if bad:
-            raise abort("config", bad, kept)
-        stages.append("config")
-        result.config_restored = True
-        result.notes.append("설정(.env)을 복원했습니다 — 컨테이너에 반영하려면 스택을 다시 만드십시오(docker compose up -d)")
+        # 9) 나머지 항목 — 롤백 불가 항목이므로 롤백 가능한 단계가 모두 끝난 뒤 수행
+        kept = ("복원한 DB 는 그대로 두었습니다. 복원 전 DB 는 "
+                f"{pl.restore_db_name(cfg, 'restore_old')} 와 {result.safety_dump or '(안전 덤프 없음)'} 에 있습니다"
+                ) if restore_db else "DB 는 건드리지 않았습니다"
+        phase = "items"
+        if item_steps:
+            log("[restore] 나머지 항목을 되돌립니다")
+            bad = strict(item_steps, root)
+            if bad:
+                with contextlib.suppress(BackupError):
+                    _settle_renames(runner, cfg, log)            # Git DB 교체 도중 실패한 경우
+                raise abort("items", bad, kept + (
+                    ". 실패한 항목은 기존 내용이 삭제되었을 수 있습니다(--in-place)" if in_place
+                    else ". 실패한 항목은 기존 내용을 유지합니다"))
+            stages.append("items")
+        if config_steps:
+            # 설정 묶음은 (복호화하여) 작업 폴더에 임시 추출해 전달한 뒤 즉시 삭제
+            plain = work / "config.tar"
+            try:
+                work.mkdir(parents=True, exist_ok=True)
+                fmt.restrict(work)
+                plain.write_bytes(fmt.read_config_tar(backup, password))
+                fmt.restrict(plain)
+                bad = strict(config_steps, work)
+            except (BackupError, OSError) as e:
+                raise abort("config", e, kept) from None
+            finally:
+                plain.unlink(missing_ok=True)
+            if bad:
+                raise abort("config", bad, kept)
+            stages.append("config")
+            result.config_restored = True
+            result.notes.append("설정(.env)을 복원했습니다 — 컨테이너에 반영하려면 스택을 다시 만드십시오(docker compose up -d)")
+    except (KeyboardInterrupt, SystemExit) as e:
+        raise interrupted(e) from None
 
     # 10) 서비스 기동
     log("[restore] 서비스를 다시 띄웁니다")
-    failed = start_services()
-    if failed:
-        cleanup()
-        raise fail("start", failed[0], kept)
-    stages.append("start")
-
-    # 11) 확인
-    if found.backend in stops:
-        problem = _wait_healthy(runner, found.backend, health_seconds, sleep)
-        if problem:
+    try:
+        failed = start_services()
+        if failed:
             cleanup()
-            raise fail("check", f"{found.backend}: {problem}", kept)
-        stages.append("check")
+            raise fail("start", failed[0], kept)
+        stages.append("start")
+
+        # 11) 확인
+        if found.backend in to_start:
+            problem = _wait_healthy(runner, found.backend, health_seconds, sleep)
+            if problem:
+                cleanup()
+                raise fail("check", f"{found.backend}: {problem}", kept)
+            stages.append("check")
+    except (KeyboardInterrupt, SystemExit) as e:
+        raise abort("interrupted", f"중단 요청({type(e).__name__})", kept) from None
 
     # 12) 정리 — 이동해 둔 원래 DB 는 이 단계에서 삭제(안전 덤프는 보존)
     if restore_db:
         if run_steps(pl.plan_db_cleanup(cfg), root, runner, log, stop_on_failure=False):
             result.notes.append(f"옮겨 둔 원래 DB({pl.restore_db_name(cfg, 'restore_old')})를 삭제하지 못했습니다 — 직접 삭제하십시오")
+    for old in sorted((work_root / SAFETY_DIR).glob("*.dump"), reverse=True)[SAFETY_KEEP:]:
+        old.unlink(missing_ok=True)
     cleanup()
     result.notes.insert(0, "세션은 백업하지 않습니다 — 모든 사용자가 다시 로그인해야 합니다")
     if "files" in chosen and manifest.data.get("install_id"):

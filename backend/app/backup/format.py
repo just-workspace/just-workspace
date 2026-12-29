@@ -36,7 +36,7 @@ KIND_FULL = "full"                  # 전체 백업·서버 이전용
 KINDS = (KIND_PRE_UPDATE, KIND_FULL)
 
 # 항목 id(순서 = 백업 수행 순서). 포함 내용은 docs/data-safety.md.
-ITEMS = ("db", "config", "mail", "gitea", "plugins-data", "certs", "app-signing", "files")
+ITEMS = ("db", "config", "mail", "gitea", "plugins-data", "certs", "app-signing", "sso", "files")
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _CHUNK = 1024 * 1024
@@ -355,12 +355,16 @@ def pack(root: Path, dest: Path) -> Path:
     """백업 디렉터리를 tar 한 개로 병합한다(manifest.json 이 첫 멤버)."""
     backup = open_backup(root)
     tmp = dest.with_name(dest.name + ".part")
-    with tarfile.open(tmp, "w:") as tar:
-        tar.add(root / MANIFEST_NAME, arcname=MANIFEST_NAME)
-        for f in backup.manifest.files():
-            tar.add(root / f["name"], arcname=f["name"])
-    restrict(tmp)
-    os.replace(tmp, dest)
+    try:
+        with tarfile.open(tmp, "w:") as tar:
+            tar.add(root / MANIFEST_NAME, arcname=MANIFEST_NAME)
+            for f in backup.manifest.files():
+                tar.add(root / f["name"], arcname=f["name"])
+        restrict(tmp)
+        os.replace(tmp, dest)
+    except BaseException:                 # 공간 부족·중단 — 불완전한 파일을 남기지 않는다
+        tmp.unlink(missing_ok=True)
+        raise
     return dest
 
 

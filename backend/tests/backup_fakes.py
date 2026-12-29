@@ -42,9 +42,13 @@ class FakeStack:
         self.dbs: dict[str, bytes] = {"workspace": b"LIVE-DB", "gitea": b"GITEA-DB", "postgres": b""}
         self.users = 7
         self.pg_version = 160004
+        self.pg_free: int | None = None                 # DB 디스크의 여유 공간(None = 확인 불가)
+        self.volume_free: dict[str, int] = {}           # 볼륨 → 여유 공간
+        self.interrupt = ""                             # argv 에 이 문자열이 포함되면 실행 후 KeyboardInterrupt
         self.volumes: dict[str, bytes] = {
             "ws-storage-data": b"FILES", "ws-plugins-data": b"PLUGINS", "ws-certbot-data": b"CERTS",
             "ws-mail-data": b"MAILBOXES", "ws-mail-state": b"MAILSTATE", "ws-gitea-data": b"REPOS",
+            "ws-sso-data": b"SAMLKEY",
         }
         self.volume_options: dict[str, dict] = {}
         if nfs:
@@ -58,7 +62,7 @@ class FakeStack:
             "ws-backend": container("ws-backend", health="healthy", mounts={
                 "/storage": "ws-storage-data", "/plugins-data": "ws-plugins-data", "/backups": "ws-backups"}),
             "ws-nginx": container("ws-nginx", mounts={"/etc/letsencrypt": "ws-certbot-data"}),
-            "ws-sso": container("ws-sso"),
+            "ws-sso": container("ws-sso", mounts={"/data": "ws-sso-data"}),
             "oneoff": container("oneoff", mounts={"/storage": "ws-storage-data", "/plugins-data": "ws-plugins-data"}),
         }
         if mail:
@@ -81,6 +85,9 @@ class FakeStack:
                 return Completed(rc, err=f"simulated failure: {needle}")
         data = Path(stdin).read_bytes() if stdin else b""
         out = self._dispatch(argv, data)
+        if self.interrupt and self.interrupt in text:
+            self.interrupt = ""
+            raise KeyboardInterrupt
         if isinstance(out, Completed):
             return out
         if stdout:
@@ -104,6 +111,8 @@ class FakeStack:
             state.update(Running=running, Status="running" if running else "exited")
             return b""
         if argv[:2] == ["docker", "exec"]:
+            if argv[3:5] == ["sh", "-c"] and "PGDATA" in argv[5]:
+                return b"" if self.pg_free is None else f"{self.pg_free} 1\n".encode()
             return self._postgres(argv, data)
         if argv[:2] == ["docker", "run"]:
             return self._helper(argv, data)
@@ -174,7 +183,7 @@ class FakeStack:
             return f"{len(self.volumes.get(source, b'')) or 1}\t/v\n".encode()
         if entry == "sh" and "for f in" in rest[1]:
             return "\n".join(c for c in rest[3:] if self._project_has(c)).encode()
-        if entry == "tar":                                   # 아카이브 생성
+        if entry == "tar" and "-C" in rest and "-i" not in argv:      # 아카이브 생성
             paths = rest[rest.index("/v") + 1:]
             self.events.append(f"tar-out {source}")
             if not is_project:
@@ -187,16 +196,23 @@ class FakeStack:
                         info.size = len(body)
                         tar.addfile(info, io.BytesIO(body))
             return buf.getvalue()
-        if entry == "sh":                                    # 아카이브 추출
-            script = rest[1]
+        if entry == "stat":
+            free = self.volume_free.get(source)
+            return f"{free} 1\n".encode() if free is not None else Completed(1, err="unknown")
+        if entry == "sh":                                    # 볼륨 교체(plan.VOLUME_REPLACE — 스크립트 자체는 test_audit1211_ops 가 실행한다)
+            target, sub, _z, mode = rest[3:7]
+            if mode == "undo":
+                self.events.append(f"undo {source}")
+                return b""
             self.events.append(f"tar-in {source}")
             if not is_project:
                 self.volumes[source] = data
                 return b""
-            if "-delete" in script:
-                wipe = script.split("find /v/")[1].split(" ")[0] if "find /v/" in script else ""
-                for name in [n for n in self.project if n.startswith(wipe)]:
-                    del self.project[name]
+            for name in [n for n in self.project if n.startswith(sub + "/")]:
+                del self.project[name]
+        if entry in ("sh", "tar"):                           # 아카이브 추출
+            if entry == "tar":
+                self.events.append(f"tar-in {source}")
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tar:
                 for member in tar:
                     if member.isfile():

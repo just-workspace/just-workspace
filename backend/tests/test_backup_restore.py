@@ -130,7 +130,7 @@ def test_full_backup_contents_and_manifest(stack, tmp_path):
     assert m["install_id"] == "inst-1" and m["domain"] == "ws.example.com" and m["zones"] == ["mail", "git"]
     assert m["storage"] == {"kind": "local"} and m["stats"]["users"] == 7 and m["postgres_version"] == 160004
     assert m["secret_key_fingerprint"] == fmt.secret_fingerprint("original")
-    assert list(m["items"]) == ["db", "config", "mail", "gitea", "plugins-data", "certs", "files"]
+    assert list(m["items"]) == ["db", "config", "mail", "gitea", "plugins-data", "certs", "sso", "files"]
     assert m["skipped"] == {"app-signing": "해당 볼륨이 없습니다"}
     assert {f["role"] for f in m["items"]["mail"]["files"]} == {"config", "data", "state"}
     for entry in fmt.Manifest(m).files():                                # 파일마다 크기·SHA-256
@@ -188,7 +188,7 @@ def test_refuses_to_start_without_enough_space(stack, tmp_path, monkeypatch):
         make(stack, tmp_path)
     assert "여유 공간" in str(info.value)
     assert not any(e.startswith(("pg_dump", "tar-out", "stop")) for e in stack.events)     # 아무 작업도 시작되지 않음
-    assert list(tmp_path.iterdir()) == []
+    assert [p.name for p in tmp_path.iterdir()] in ([], [runner.FULL_LOCK])
 
 
 def test_refuses_unwritable_destination(stack, tmp_path):
@@ -203,7 +203,7 @@ def test_db_dump_failure_fails_the_backup_and_leaves_nothing(stack, tmp_path):
     stack.fail["pg_dump -U workspace -d workspace"] = 1
     with pytest.raises(BackupError) as info:
         make(stack, tmp_path)
-    assert "db.dump" in str(info.value) and list(tmp_path.iterdir()) == []
+    assert "db.dump" in str(info.value) and [p.name for p in tmp_path.iterdir()] == [runner.FULL_LOCK]
     assert stack.containers["ws-gitea"]["State"]["Running"]            # 중지했던 대상은 재기동됨
 
 

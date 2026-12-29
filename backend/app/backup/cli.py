@@ -82,15 +82,16 @@ def _cmd_backup(args) -> int:
         if args.action == "create":
             result = runner.create_backup(
                 _dest(args), kind=args.kind, include_files=args.include_files, password=_password(args),
-                check_space=not args.skip_space_check, log=_err,
+                check_space=not args.skip_space_check, log=_err, copies=2 if args.pack else 1,
             )
             path = result.path
             if args.pack:
-                packed = fmt.pack(path, path.with_name(path.name + fmt.ARCHIVE_SUFFIX))
                 import shutil
 
-                shutil.rmtree(path)
-                path = packed
+                try:
+                    path = runner.pack_backup(path, path.with_name(path.name + fmt.ARCHIVE_SUFFIX))
+                finally:                  # 묶지 못한 경우에도 폴더를 남기지 않는다 — 실행할 때마다 쌓여 디스크를 채운다
+                    shutil.rmtree(result.path, ignore_errors=True)
             summary = {"path": str(path), "status": result.status, "failures": result.failures,
                        **fmt.summarize(path)}
             if args.json:
@@ -139,7 +140,7 @@ def _cmd_backup(args) -> int:
         if args.action == "pack":
             src = Path(args.path)
             out = Path(args.out) if args.out else src.with_name(src.name + fmt.ARCHIVE_SUFFIX)
-            print(fmt.pack(src, out))
+            print(runner.pack_backup(src, out))
             return EXIT_OK
 
         if args.action == "extract-config":
@@ -168,6 +169,25 @@ def _cmd_backup(args) -> int:
     return EXIT_PARTIAL
 
 
+def _stop_on_signal() -> None:
+    """중단 신호를 예외로 변환한다 — 되돌리고 서비스를 다시 시작한 뒤 종료한다. 두 번째 신호부터는 무시한다.
+
+    일회용 컨테이너에서는 본 프로세스가 PID 1 이므로 처리기를 등록하지 않으면 SIGTERM 이 무시되고 강제 종료된다.
+    """
+    import signal
+
+    def handler(signum, frame):
+        for s in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(s, signal.SIG_IGN)
+        raise KeyboardInterrupt
+
+    try:
+        for s in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(s, handler)
+    except ValueError:                    # 주 스레드가 아님(시험)
+        pass
+
+
 def _cmd_restore(args) -> int:
     from app.backup import format as fmt
     from app.backup import runner
@@ -192,11 +212,12 @@ def _cmd_restore(args) -> int:
         if input("\n지금 데이터를 이 백업의 내용으로 바꿉니다. 계속하려면 RESTORE 를 입력하세요: ").strip() != "RESTORE":
             print("취소했습니다")
             return EXIT_CANCELLED
+    _stop_on_signal()
     try:
         result = runner.restore_backup(
             Path(args.path), work_root=_dest(args), items=items, with_config=args.with_config,
             password=_password(args), allow_key_mismatch=args.allow_key_mismatch, log=_err,
-            health_seconds=args.health_timeout,
+            health_seconds=args.health_timeout, in_place=args.in_place,
         )
     except runner.RestoreError as e:
         if args.json:
@@ -274,6 +295,8 @@ def add_parsers(sub) -> None:
                          help="설정(.env — 암호화 키 포함)도 복원한다")
     restore.add_argument("--allow-key-mismatch", action="store_true",
                          help="백업과 지금의 암호화 키가 달라도 진행한다(암호화된 값은 읽을 수 없게 된다)")
+    restore.add_argument("--in-place", action="store_true",
+                         help="메일·Git·파일 등의 기존 내용을 먼저 삭제하고 추출한다(공간이 부족한 경우 — 실패하면 되돌릴 수 없다)")
     restore.add_argument("--dest", metavar="DIR", help="작업 폴더·복원 전 덤프를 둘 위치(기본: $BACKUP_ROOT)")
     restore.add_argument("--health-timeout", type=int, default=300, metavar="초")
     restore.add_argument("--yes", action="store_true", help="확인 질문 없이 진행")

@@ -270,6 +270,29 @@ async def mail_auth(
     return PlainTextResponse("OK")
 
 
+class SessionRevokeRequest(BaseModel):
+    sid: str
+    user_id: str
+
+
+@router.post("/sessions/revoke")
+async def revoke_session_internal(body: SessionRevokeRequest, x_internal_key: str | None = Header(None, alias="X-Internal-Key")):
+    """ws-sso 의 SAML 단일 로그아웃 — 해당 세션을 종료한다(OIDC 백채널 로그아웃도 함께 전송된다). 세션의 소유자가 다르면 거부한다."""
+    _require_internal_key(x_internal_key)
+    from app.auth import sessions as sess_mod
+
+    try:
+        rec = await sess_mod.get_session(body.sid)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[internal] 세션 조회 실패: %s", e)
+        return {"ok": False}
+    if rec is None:
+        return {"ok": True}         # 이미 종료되었다
+    if rec.get("user_id") != body.user_id:
+        return {"ok": False}
+    return {"ok": await sess_mod.revoke_session(body.sid)}
+
+
 class SessionCheckRequest(BaseModel):
     cookie: str
 
@@ -286,7 +309,7 @@ async def check_session_internal(
     2단계 인증 등록 강제 대상 여부(security_policy.mfa_setup_required)를 반환한다. 규칙을 ws-sso 에 복제하면 한쪽에서
     종료한 세션이 다른 쪽에서 유효한 상태로 남는다. SAML 요청마다 호출되므로 속도 제한을 적용하지 않는다(내부 키 필수).
 
-    응답: {"valid": true, "user_id", "sid", "mfa_setup_required"}. 무효이면 {"valid": false}.
+    응답: {"valid": true, "user_id", "sid", "mfa_setup_required", "mfa"}. mfa 는 세션이 2단계 인증을 거쳤는지 여부이다. 무효이면 {"valid": false}.
     """
     _require_internal_key(x_internal_key)
     from app.auth.deps import SessionInvalid, session_amr, unsign_value, verify_session_data
@@ -299,4 +322,5 @@ async def check_session_internal(
     except SessionInvalid:
         return {"valid": False}
     return {"valid": True, "user_id": user.id, "sid": sid,
-            "mfa_setup_required": bool(security_policy.mfa_setup_required(pol, user, session_amr(rec, data)))}
+            "mfa_setup_required": bool(security_policy.mfa_setup_required(pol, user, session_amr(rec, data))),
+            "mfa": "mfa" in session_amr(rec, data)}

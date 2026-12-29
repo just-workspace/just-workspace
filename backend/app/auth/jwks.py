@@ -272,6 +272,58 @@ async def maintain(db: AsyncSession, now: datetime | None = None) -> str:
     return action
 
 
+async def _next_key(db: AsyncSession) -> OAuthSigningKey | None:
+    return (await db.execute(select(OAuthSigningKey).where(
+        OAuthSigningKey.purpose == NEXT_PURPOSE, OAuthSigningKey.retired_at.is_(None)))).scalar_one_or_none()
+
+
+async def key_status(db: AsyncSession) -> list[dict]:
+    """관리 화면의 키 목록. 공개 정보만 포함한다."""
+    await get_active_key(db)
+    out = []
+    for r in await get_all_keys(db):
+        created, retired = _aware(r.created_at), _aware(r.retired_at)
+        state = "retired" if retired else "next" if r.purpose == NEXT_PURPOSE else "active"
+        out.append({
+            "kid": r.kid, "alg": r.algorithm, "state": state,
+            "created_at": created.isoformat() if created else None,
+            "rotate_at": (created + timedelta(days=ROTATE_DAYS)).isoformat() if state == "active" and created else None,
+            "remove_at": (retired + RETAIN).isoformat() if retired else None,
+        })
+    return out
+
+
+async def prepublish_now(db: AsyncSession) -> OAuthSigningKey:
+    """다음 키를 JWKS 에 미리 게시한다(이미 있으면 그대로 반환한다). 서명에는 계속 활성 키를 사용한다."""
+    await get_active_key(db)
+    if (nxt := await _next_key(db)) is not None:
+        return nxt
+    kid, priv, pub = _generate()
+    nxt = OAuthSigningKey(kid=kid, purpose=NEXT_PURPOSE, algorithm=ALGORITHM, private_pem=priv, public_pem=pub,
+                          created_at=datetime.now(timezone.utc))
+    db.add(nxt)
+    await db.commit()
+    logger.info("OIDC 다음 서명키 사전 게시(관리자): kid=%s", kid)
+    return nxt
+
+
+async def promote_now(db: AsyncSession) -> OAuthSigningKey:
+    """즉시 교체한다. 미리 게시한 키가 있으면 그 키로, 없으면 새 키로 교체하며 이전 키는 RETAIN 동안 JWKS 에 유지한다."""
+    nxt = await _next_key(db)
+    if nxt is None:
+        return await rotate(db)
+    for row in await get_all_keys(db):
+        if row.retired_at is None and row.kid != nxt.kid:
+            row.retired_at = datetime.now(timezone.utc)
+            row.purpose = RETIRED_PURPOSE
+    await db.flush()
+    nxt.purpose = PURPOSE
+    await db.commit()
+    await _set_active_cache(nxt)
+    logger.info("OIDC 서명키 교체(관리자): 새 kid=%s", nxt.kid)
+    return nxt
+
+
 async def revoke_all_now(db: AsyncSession) -> OAuthSigningKey:
     """즉시 폐기(유출 대응) — 기존 OIDC 키를 전부(활성·다음·폐기 키) 삭제하고 새 키 하나로 시작한다.
 

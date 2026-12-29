@@ -111,6 +111,21 @@ def bcl_clients() -> dict[str, dict]:
     return out
 
 
+async def all_clients() -> dict[str, dict]:
+    """bcl_clients 와 앱 등록부(app/auth/sso_apps.py)를 합친 목록. 등록부에 있는 앱은 등록부의 값을 사용하며, 끈 앱은 제외한다."""
+    out = bcl_clients()
+    try:
+        from app.auth import sso_apps
+
+        for cid, cfg in (await sso_apps.backchannel_clients()).items():
+            out.pop(cid, None)
+            if cfg and valid_logout_uri(cfg["uri"]):
+                out[cid] = cfg
+    except Exception as e:  # noqa: BLE001 — 로그아웃 전파를 중단하지 않는다
+        logger.warning("[bcl] 앱 등록부 조회 실패: %s", e)
+    return out
+
+
 def oidc_sid(ws_sid: str) -> str:
     """워크스페이스 세션 sid → RP 에 전달할 sid (결정적 HMAC 파생, 22자 base64url)."""
     mac = hmac.new(settings.secret_key.encode(), b"oidc-sid:" + ws_sid.encode(),
@@ -123,7 +138,7 @@ def oidc_sid(ws_sid: str) -> str:
 
 async def track(user_id: str, client_id: str, ws_sid: str | None) -> None:
     """본 세션이 해당 RP 에 로그인했음을 기록. 실패는 무시한다(로그인을 차단하지 않는다)."""
-    if not ws_sid or client_id not in bcl_clients():
+    if not ws_sid or client_id not in await all_clients():
         return
     try:
         r = await get_redis()
@@ -149,7 +164,7 @@ def _parse(entries) -> list[tuple[str, str]]:
 async def on_session_revoked(ws_sid: str, user_id: str | None = None) -> None:
     """세션 1건 종료 → 해당 세션으로 로그인한 RP 에 통지한다."""
     try:
-        clients = bcl_clients()
+        clients = await all_clients()
         if not clients or not ws_sid:
             return
         r = await get_redis()
@@ -169,7 +184,7 @@ async def on_session_revoked(ws_sid: str, user_id: str | None = None) -> None:
 async def on_user_revoked(user_id: str) -> None:
     """사용자의 전체 세션 종료(비밀번호 변경·강제 로그아웃·정지·삭제)."""
     try:
-        clients = bcl_clients()
+        clients = await all_clients()
         if not clients or not user_id:
             return
         try:

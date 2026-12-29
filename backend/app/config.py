@@ -111,6 +111,10 @@ class Settings(BaseSettings):
 
     # Portal OAuth Provider (for Gitea etc.)
     oauth_clients_json: str = "{}"
+    # ws-sso 의 .env 등록부. backend 는 관리 화면의 목록과 가져오기에만 사용한다
+    saml_sps_json: str = ""
+    # ws-sso 의 내부 주소(SAML 서명 인증서 조회)
+    sso_internal_url: str = "http://sso:8000"
     # 내부 서비스(ws-ldap 등)가 backend 의 /api/internal/* 을 호출할 때 사용하는 키.
     # **비어 있으면 내부 API 는 404 로 완전히 차단된다**(기본 비활성).
     internal_api_key: str = ""

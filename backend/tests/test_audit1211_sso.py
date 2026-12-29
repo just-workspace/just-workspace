@@ -43,7 +43,7 @@ async def test_session_check_follows_backend_rules(env, monkeypatch):  # noqa: F
     uid = await _user()
     sid, cookie = await _login(uid)
     assert (await _check(c, cookie, "wrong")).status_code == 401
-    assert (await _check(c, cookie)).json() == {"valid": True, "user_id": uid, "sid": sid, "mfa_setup_required": False}
+    assert (await _check(c, cookie)).json() == {"valid": True, "user_id": uid, "sid": sid, "mfa_setup_required": False, "mfa": False}
     # 2단계 등록 필수 대상이면서 미등록
     pol["require_2fa"] = "all"
     assert (await _check(c, cookie)).json()["mfa_setup_required"] is True

@@ -28,6 +28,7 @@ from app.auth import backchannel
 from app.auth import jwks as jwks_mod
 from app.auth import mfa as mfa_mod
 from app.auth import sessions as sess_mod
+from app.auth import sso_apps
 from app.auth.deps import SESSION_COOKIE, signer, unsign_value
 from app.auth.oauth_store import (
     CODE_TTL,
@@ -192,42 +193,50 @@ DCR_ALLOWED_SCOPES = {"mcp:read"}
 DCR_WRITE_SCOPES = {"mcp:read", "mcp:write"}
 
 
+def static_client_cfg(client_id: str, cfg: dict) -> dict:
+    """OAUTH_CLIENTS_JSON 형식의 항목 → _lookup_client 의 정규화된 형태. 앱 등록부(app/auth/sso_apps.py)도 같은 형식을 사용한다."""
+    return {
+        "redirect_uris": cfg.get("redirect_uris", []),
+        "scopes": cfg.get("scopes"),
+        "secret": cfg.get("secret"),
+        "secret_hash": None,
+        "dynamic": False,
+        # 1st-party 클라이언트만 동의를 생략하고 일반 API 를 호출할 수 있다(OAUTH_CLIENTS_JSON 에 명시).
+        "trusted": bool(cfg.get("trusted")),
+        "client_name": cfg.get("client_name") or client_id,
+        # 공개 클라이언트 = 비밀키를 안전하게 보관할 수 없는 네이티브 앱(RFC 8252).
+        # PKCE 로만 증명한다.
+        "public": bool(cfg.get("public")),
+        # PKCE 를 전송하지 못하는 기존 RP 에만 명시적으로 지정한다(공개 클라이언트·MCP 스코프는 예외 불가)
+        "pkce_optional": bool(cfg.get("pkce_optional")),
+        # RP-Initiated Logout — 로그아웃 후 복귀할 주소(정확히 일치하는 경우만 허용)
+        "post_logout_redirect_uris": list(cfg.get("post_logout_redirect_uris") or []),
+        # client_credentials 등 추가 grant 허용(명시한 정적 클라이언트만 해당)
+        "grant_types": list(cfg.get("grant_types") or ["authorization_code", "refresh_token"]),
+        # private_key_jwt 용 공개키(JWK 배열, 인라인 지정만 허용 — 외부 URL 을 조회하지 않는다)
+        "jwks": list((cfg.get("jwks") or {}).get("keys") or []) if isinstance(cfg.get("jwks"), dict) else [],
+        # RFC 8707 — 해당 클라이언트가 추가로 요청할 수 있는 resource
+        "resources": list(cfg.get("resources") or []),
+    }
+
+
 async def _lookup_client(db: AsyncSession, client_id: str) -> dict | None:
-    """Resolve a client_id against the static map first, then the dynamic
-    (RFC 7591 DCR) table. Returns a normalized cfg dict, or None if unknown.
+    """Resolve a client_id: builtin → SSO app registry (sso_apps) → static map → dynamic (RFC 7591 DCR) table.
+    Returns a normalized cfg dict, or None if unknown. 등록부에서 끈 앱은 .env 에 같은 항목이 있어도 None 이다.
 
     Normalized shape (both sources):
       - ``redirect_uris``: list[str] (exact-match whitelist, no wildcards)
       - ``scopes``: list[str] | None  (None = legacy client, unrestricted)
       - ``secret``: plaintext secret (static clients only)
-      - ``secret_hash``: SHA-256 hex (dynamic clients only)
+      - ``secret_hash``: SHA-256 hex (registry and dynamic clients)
       - ``dynamic``: bool
+      - ``app_id``·``skip_consent``·``allowed_groups``: registry apps only
     """
+    if client_id not in BUILTIN_CLIENTS and (app := await sso_apps.get_oidc(db, client_id)):
+        return sso_apps.client_cfg(app) if app.enabled else None
     cfg = _get_clients().get(client_id)
     if cfg is not None:
-        return {
-            "redirect_uris": cfg.get("redirect_uris", []),
-            "scopes": cfg.get("scopes"),
-            "secret": cfg.get("secret"),
-            "secret_hash": None,
-            "dynamic": False,
-            # 1st-party 클라이언트만 동의를 생략한다(OAUTH_CLIENTS_JSON 에 명시).
-            "trusted": bool(cfg.get("trusted")),
-            "client_name": cfg.get("client_name") or client_id,
-            # 공개 클라이언트 = 비밀키를 안전하게 보관할 수 없는 네이티브 앱(RFC 8252).
-            # PKCE 로만 증명한다.
-            "public": bool(cfg.get("public")),
-            # PKCE 를 전송하지 못하는 기존 RP 에만 명시적으로 지정한다(공개 클라이언트·MCP 스코프는 예외 불가)
-            "pkce_optional": bool(cfg.get("pkce_optional")),
-            # RP-Initiated Logout — 로그아웃 후 복귀할 주소(정확히 일치하는 경우만 허용)
-            "post_logout_redirect_uris": list(cfg.get("post_logout_redirect_uris") or []),
-            # client_credentials 등 추가 grant 허용(명시한 정적 클라이언트만 해당)
-            "grant_types": list(cfg.get("grant_types") or ["authorization_code", "refresh_token"]),
-            # private_key_jwt 용 공개키(JWK 배열, 인라인 지정만 허용 — 외부 URL 을 조회하지 않는다)
-            "jwks": list((cfg.get("jwks") or {}).get("keys") or []) if isinstance(cfg.get("jwks"), dict) else [],
-            # RFC 8707 — 해당 클라이언트가 추가로 요청할 수 있는 resource
-            "resources": list(cfg.get("resources") or []),
-        }
+        return static_client_cfg(client_id, cfg)
 
     row = (
         await db.execute(
@@ -559,6 +568,32 @@ async def oauth_authorization_server():
 @root_router.get("/.well-known/openid-configuration")
 async def openid_configuration_root():
     return _authorization_server_metadata()
+
+
+# ── WebFinger(RFC 7033) — OIDC 발급자 발견(OpenID Connect Discovery 1.0 §2) ──
+
+OIDC_ISSUER_REL = "http://openid.net/specs/connect/1.0/issuer"
+
+
+@root_router.get("/.well-known/webfinger", include_in_schema=False)
+@limiter.limit("60/minute")
+async def webfinger(request: Request, db: AsyncSession = Depends(get_db)):
+    """이메일 주소로 발급자를 찾는 앱(Tailscale 등)을 위한 응답.
+
+    이 서버의 메일 도메인에 속한 acct: 자원에만 응답하며, 사용자의 존재 여부와 관계없이 같은 내용을 반환한다(계정 열거 방지).
+    등록부에 사용 중인 OIDC 앱이 없으면 제공하지 않는다(404).
+    """
+    headers = {"Access-Control-Allow-Origin": "*"}
+    resource = (request.query_params.get("resource") or "").strip()
+    if not resource:
+        return JSONResponse({"error": "resource parameter is required"}, status_code=400, headers=headers)
+    local, _, domain = resource.removeprefix("acct:").rpartition("@")
+    if (not resource.startswith("acct:") or not local or len(resource) > 512
+            or domain.lower().rstrip(".") != settings.domain.lower() or not await sso_apps.any_oidc_enabled(db)):
+        return JSONResponse({"error": "unknown resource"}, status_code=404, headers=headers)
+    rels = request.query_params.getlist("rel")
+    links = [{"rel": OIDC_ISSUER_REL, "href": settings.app_url}] if not rels or OIDC_ISSUER_REL in rels else []
+    return JSONResponse({"subject": resource, "links": links}, media_type="application/jrd+json", headers=headers)
 
 
 @router.get("/jwks.json")
@@ -956,6 +991,11 @@ async def authorize(
         back = f"/oauth/authorize?{urlencode(qs)}"
         return RedirectResponse(url=f"/login?force=1&redirect={quote(back)}", status_code=302)
 
+    # 접근 허용 그룹(관리 › SSO 앱) — 동의 화면을 표시하기 전에 거부한다
+    if not await sso_apps.user_allowed(db, user, client_cfg.get("allowed_groups")):
+        logger.info("[oauth] 접근 허용 그룹에 속하지 않아 거부: client=%s user=%s", client_id, user.username)
+        return _redirect_error("access_denied", "user is not permitted to use this application")
+
     # ── acr_values(OIDC Core §3.1.2.1) — 연동 앱이 2단계 인증 세션을 요구하는 경우 ──
     acr_ok, sess_acr = mfa_mod.acr_satisfied((acr_values or "").split(), sess_amr)
     if not acr_ok:
@@ -975,7 +1015,7 @@ async def authorize(
     # 주겠다" 는 의사 표시는 아니다. 둘을 구분하지 않으면 로그인 상태에서 링크를
     # 클릭하게 하는 것만으로 인가가 완료된다(공개 DCR 과 결합 시 계정 데이터 유출).
     force_consent = "consent" in prompts
-    if not _client_is_trusted(client_cfg) and (
+    if not (_client_is_trusted(client_cfg) or client_cfg.get("skip_consent")) and (
         force_consent
         or not await _has_consent(db, user.id, client_id, requested_scopes)
     ):
@@ -1245,10 +1285,14 @@ async def _authenticate_client(
             logger.info("공개 클라이언트가 client_secret 을 보냈다 — 무시: %s", client_id)
         return client_id, client_cfg
 
-    if client_cfg["dynamic"]:
+    # Client Secret 이 등록되지 않은 비공개 클라이언트(private_key_jwt 전용 등)는 이 방식으로 인증할 수 없다. 확인하지 않으면
+    # 빈 값끼리 일치하여 client_id 만으로 통과한다
+    if not client_secret or not (client_cfg.get("secret_hash") or client_cfg.get("secret")):
+        return None
+    if client_cfg.get("secret_hash"):
         ok = hmac.compare_digest(
-            str(client_cfg.get("secret_hash") or ""),
-            hash_client_secret(str(client_secret or "")),
+            str(client_cfg["secret_hash"]),
+            hash_client_secret(str(client_secret)),
         )
     else:
         ok = hmac.compare_digest(
@@ -1296,7 +1340,7 @@ async def token(request: Request, db: AsyncSession = Depends(get_db)):
     if grant_type == "authorization_code":
         resp = await _grant_authorization_code(db, data, client_id, client_cfg)
     elif grant_type == "refresh_token":
-        resp = await _grant_refresh_token(db, data, client_id)
+        resp = await _grant_refresh_token(db, data, client_id, client_cfg)
     elif grant_type == "client_credentials":
         resp = await _grant_client_credentials(db, data, client_id, client_cfg)
     else:
@@ -1307,6 +1351,8 @@ async def token(request: Request, db: AsyncSession = Depends(get_db)):
     # Track usage of dynamic (DCR) clients on successful token issuance.
     if client_cfg.get("dynamic") and resp.status_code == 200:
         await _touch_dynamic_client(db, client_id)
+    if client_cfg.get("app_id") and grant_type == "authorization_code" and resp.status_code == 200:
+        await sso_apps.touch_login(db, client_cfg["app_id"])
     return resp
 
 
@@ -1410,7 +1456,7 @@ async def _grant_authorization_code(
 
 
 async def _grant_refresh_token(
-    db: AsyncSession, data: dict, client_id: str
+    db: AsyncSession, data: dict, client_id: str, client_cfg: dict
 ) -> JSONResponse:
     presented = data.get("refresh_token", "")
     if not presented:
@@ -1435,6 +1481,9 @@ async def _grant_refresh_token(
     if not user or not user.is_active:
         await db.commit()
         return _oauth_error("invalid_grant", "User inactive")
+    if not await sso_apps.user_allowed(db, user, client_cfg.get("allowed_groups")):
+        await db.commit()
+        return _oauth_error("invalid_grant", "User is not permitted to use this application")
 
     # Optionally allow narrowing scope on refresh (RFC 6749 §6); default = same.
     requested = data.get("scope")

@@ -125,6 +125,7 @@ ROUTERS: list[tuple[str, str]] = [
     ("core", "app.auth.duo_router:router"),          # 2단계 수단 선택·Duo(기본 꺼짐)·관리 설정
     ("core", "app.auth.stepup:router"),              # 재인증
     ("core", "app.auth.idp_router:router"),          # 외부 IdP 로그인·연결 계정·비밀번호 로그인 차단
+    ("core", "app.auth.sso_apps_router:router"),     # 관리 › SSO 앱 등록부·서명 키
     ("core", "app.auth.recovery_email:router"),      # 복구 이메일 변경
     ("core", "app.auth.internal_router:router"),     # 내부 서비스 전용(도커 네트워크 한정, 키 필수)
     ("core", "app.middleware.csp_report:router"),    # CSP Report-Only 위반 수집

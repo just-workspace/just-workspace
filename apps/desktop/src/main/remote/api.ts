@@ -23,7 +23,8 @@ export interface SessionOut {
 }
 
 export class HttpError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  /** code = 서버 detail 이 {code, message} 객체일 때의 code(예: device_revoked) */
+  constructor(readonly status: number, message: string, readonly code: string = '') { super(message); }
 }
 
 export type Cred = { kind: 'host'; deviceId: string; secret: string } | { kind: 'support'; sessionId: string; secret: string } | { kind: 'bearer'; token: () => Promise<string> };
@@ -45,8 +46,18 @@ export class RemoteApi {
         body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
       });
       const text = await res.text();
-      const data = text ? JSON.parse(text) : {};
-      if (!res.ok) throw new HttpError(res.status, (data && typeof data.detail === 'string' && data.detail) || `HTTP ${res.status}`);
+      let data;
+      try { data = text ? JSON.parse(text) : {}; }
+      catch (e) {
+        // 프록시가 HTML 오류 페이지를 반환해도 지원 요청의 HTTP 상태는 보존한다.
+        if (!res.ok && path.startsWith('/support/')) throw new HttpError(res.status, `HTTP ${res.status}`);
+        throw e;
+      }
+      if (!res.ok) {
+        const d = data?.detail;
+        const msg = (typeof d === 'string' && d) || (d && typeof d.message === 'string' && d.message) || `HTTP ${res.status}`;
+        throw new HttpError(res.status, msg, d && typeof d.code === 'string' ? d.code : '');
+      }
       return data as T;
     } finally {
       clearTimeout(timer);
@@ -54,9 +65,10 @@ export class RemoteApi {
   }
 
   // ── 내 기기 ──
-  register(token: () => Promise<string>, name: string, platform: string, osName: string) {
+  /** installId = 이 설치본의 고유 식별자(같은 호스트 이름의 PC 구별). reenable = 해지된 기기를 사용자가 직접 다시 켬 */
+  register(token: () => Promise<string>, name: string, platform: string, osName: string, installId?: string, reenable = false) {
     return this.req<{ device: { id: string; name: string; allow_remote: boolean; unattended: boolean }; host_secret: string }>(
-      '/devices', { kind: 'bearer', token }, { method: 'POST', body: { name, platform, os_name: osName } });
+      '/devices', { kind: 'bearer', token }, { method: 'POST', body: { name, platform, os_name: osName, ...(installId ? { install_id: installId } : {}), reenable } });
   }
   patchDevice(token: () => Promise<string>, id: string, body: { allow_remote?: boolean; unattended?: boolean; name?: string }) {
     return this.req<{ device: { name: string; allow_remote: boolean; unattended: boolean } }>(`/devices/${id}`, { kind: 'bearer', token }, { method: 'PATCH', body });
@@ -88,8 +100,9 @@ export class RemoteApi {
   supportPoll(cred: Cred, wait: number, since: string) {
     return this.req<{ session: SessionOut; org_name?: string; org_domain?: string }>(`/support/poll?wait=${wait}&since=${encodeURIComponent(since)}`, cred, { timeoutMs: (wait + 15) * 1000 });
   }
+  /** heartbeat = 연결 중에도 상태를 폴링한다. 서버는 이 값이 없으면(0.5.6 이하) 하트비트 만료를 적용하지 않는다 */
   supportDecision(cred: Cred, allow: boolean) {
-    return this.req<{ session: SessionOut; livekit?: LivekitInfo }>('/support/decision', cred, { method: 'POST', body: { allow } });
+    return this.req<{ session: SessionOut; livekit?: LivekitInfo }>('/support/decision', cred, { method: 'POST', body: { allow, heartbeat: true } });
   }
   supportEnd(cred: Cred, why?: EndWhy) {
     return this.req<{ session: SessionOut }>('/support/end', cred, { method: 'POST', ...(why ? { body: why } : {}) });

@@ -15,8 +15,8 @@ import path from 'node:path';
 
 export interface Toast {
   id: string;
-  /** mention = 사람이 보낸 말(답장 가능) · notice = 작업·일정·메일 같은 알림 · sync = 동기화 충돌 */
-  kind: 'mention' | 'notice' | 'sync';
+  /** mention = 사람이 전송한 말(답장 가능) · notice = 작업·일정·메일 같은 알림 · sync = 동기화 충돌 · job = 긴 작업 완료 */
+  kind: 'mention' | 'notice' | 'sync' | 'job';
   /** notice: 머리글 "just-workspace · <영역>" */
   area?: string;
   at: number;
@@ -30,11 +30,17 @@ export interface Toast {
   canReply?: boolean;
   /** 클릭했을 때 열 앱 내부 경로. */
   deepLink?: string;
+  /** job — 실패했다(빨간 표시) */
+  failed?: boolean;
+  /** job — [열기]·[폴더에서 보기]. 누르면 그 앱 경로로 간다 */
+  actions?: Array<{ id: string; label: string; path: string }>;
 }
 
 export interface ToastHandlers {
   onActivate(t: Toast): void;
   onReply(t: Toast, text: string): void;
+  /** 버튼(job 의 열기·폴더에서 보기) — 그 경로로 */
+  onAction?(t: Toast, path: string): void;
 }
 
 /** 화면을 가리지 않도록 상한을 둔다. 초과 시 오래된 것부터 접는다. */
@@ -115,7 +121,7 @@ export function showToast(t: Toast): void {
   ensure();
   push();
 
-  const ttl = t.canReply ? TTL_REPLY_MS : TTL_MS;
+  const ttl = t.canReply || t.actions?.length ? TTL_REPLY_MS : TTL_MS;
   timers.set(
     t.id,
     setTimeout(() => dismissToast(t.id), ttl),
@@ -142,6 +148,13 @@ export function clearToasts(): void {
 export function activateToast(id: string): void {
   const t = queue.find((x) => x.id === id);
   if (t) handlers?.onActivate(t);
+  dismissToast(id);
+}
+
+export function actionToast(id: string, action: string): void {
+  const t = queue.find((x) => x.id === id);
+  const a = t?.actions?.find((x) => x.id === action);
+  if (t && a) handlers?.onAction?.(t, a.path);
   dismissToast(id);
 }
 

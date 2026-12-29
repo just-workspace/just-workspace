@@ -7,8 +7,12 @@
  *      · 무인 접속: 서버가 auto_allow(소유자 본인 요청 + 서버 설정) 이고 이 기기 설정도 활성화된 경우에만 동의 창 없이 연다
  *      · 그 외: 동의 창(요청자 이름, 30초)
  *  - 동시 세션은 하나만 허용. 진행 중이면 새 요청은 거부한다.
+ *  - 설치본 식별자(userData/remote-install-id, 최초 실행 시 생성한 UUID)를 등록 시 전송하여 같은 호스트 이름의 PC 와 구별한다.
+ *  - 기기가 해지되면(401 이후 재등록이 409 device_revoked) 자동으로 재등록하지 않고 원격 접속 허용을 비활성화한다.
+ *    사용자가 설정에서 다시 활성화할 때만 reenable 로 새로 등록한다.
  */
 import { app, safeStorage } from 'electron';
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,6 +28,17 @@ export interface RemoteLogRow { requester: string; email: string; kind: 'device'
 
 const PREFS = () => path.join(app.getPath('userData'), 'remote.json');
 const CRED = () => path.join(app.getPath('userData'), 'remote-host.bin');
+const INSTALL_ID = () => path.join(app.getPath('userData'), 'remote-install-id');
+
+/** 설치본 식별자 — 없으면 생성하여 저장한다. 파일을 기록할 수 없으면 빈 값(구버전 방식: 이름으로 식별) */
+async function installId(): Promise<string> {
+  try {
+    const v = (await fs.readFile(INSTALL_ID(), 'utf8')).trim();
+    if (/^[A-Za-z0-9-]{8,64}$/.test(v)) return v;
+  } catch { /* 처음 */ }
+  const v = randomUUID();
+  try { await fs.writeFile(INSTALL_ID(), v, { mode: 0o600 }); return v; } catch { return ''; }
+}
 
 async function loadPrefs(): Promise<RemotePrefs> {
   try {
@@ -61,8 +76,12 @@ export class RemoteHost {
   private available = false;
   private loop: Promise<void> | null = null;
   private running = false;
+  /** 시작·정지 세대. 정지(로그아웃·해지·끔) 때 올려, 그 전에 시작된 롱폴링·동의·승인 응답을 무효로 만든다 */
+  private gen = 0;
   private session: HostSession | null = null;
   private deciding = new Set<string>();
+  /** 사용자가 원격 허용을 직접 켠 횟수 — 자동 재등록이 받은 409 로 그 결정을 덮어쓰지 않게 비교한다 */
+  private enableSeq = 0;
   private org = { name: '', domain: '' };
   private name = '';
 
@@ -73,16 +92,40 @@ export class RemoteHost {
 
   /** 로그인 직후·앱 시작 시 — 플러그인 유무를 확인하고 설정에 따라 활성화한다 */
   async start(): Promise<void> {
+    const g = this.gen;
     this.prefs = await loadPrefs();
     this.cred = await loadCred();
-    this.available = await pluginEnabled(this.serverUrl, this.token);
+    const available = await pluginEnabled(this.serverUrl, this.token);
+    if (g !== this.gen) return;  // 확인하는 동안 로그아웃하였다
+    this.available = available;
     if (this.available && this.prefs.allowRemote) await this.goOnline();
   }
 
   /** 로그아웃 — 루프를 중지하고 진행 중인 세션을 종료한다(등록·비밀은 유지한다) */
   async stop(): Promise<void> {
-    this.running = false;
+    this.halt();
     await this.session?.stop('signed_out');
+  }
+
+  /** 루프를 중지하고 세대를 올린다 — 이미 날아간 요청의 늦은 응답은 버려진다 */
+  private halt(): void {
+    this.gen++;
+    this.running = false;
+  }
+
+  /**
+   * 이 PC 에 다른 워크스페이스 계정으로 로그인했다 — 이전 사용자의 기기 자격·원격 허용·무인 접속을 이어 사용하지 않는다.
+   * 서버의 이전 사용자 기기 행은 그대로 유지한다(해당 사용자의 내 기기 목록에서 해지할 수 있다). 새 사용자가 설정에서
+   * 원격 접속 허용을 활성화하면 자기 기기로 새로 등록된다.
+   */
+  async resetForNewOwner(): Promise<void> {
+    this.halt();
+    await this.session?.stop('signed_out');
+    this.cred = null;
+    this.name = '';
+    await fs.rm(CRED(), { force: true });
+    this.prefs = { allowRemote: false, unattended: false };
+    await savePrefs(this.prefs);
   }
 
   async status(): Promise<RemoteStatus> {
@@ -111,7 +154,7 @@ export class RemoteHost {
 
   /** 등록 해지 — 서버에서 삭제하고(키 폐기) 이 PC의 비밀·설정도 삭제한다. 재사용하려면 신규 등록 필요 */
   async unregister(): Promise<RemoteStatus> {
-    this.running = false;
+    this.halt();
     await this.session?.stop('device_revoked');
     if (this.cred) {
       try { await this.api.deleteDevice(this.token, this.cred.deviceId); } catch (e) {
@@ -129,79 +172,120 @@ export class RemoteHost {
   async setPrefs(p: Partial<RemotePrefs>): Promise<RemoteStatus> {
     if (!this.available) this.available = await pluginEnabled(this.serverUrl, this.token);
     if (!this.available) return this.status();
+    if (p.allowRemote) this.enableSeq++;  // 사용자가 직접 활성화하였다 — 진행 중인 자동 재등록의 409 가 이 결정을 되돌리지 않게
     this.prefs = { ...this.prefs, ...p };
     if (!this.prefs.allowRemote) this.prefs.unattended = false;
     await savePrefs(this.prefs);
     if (this.prefs.allowRemote) {
-      await this.goOnline();
+      // 가진 자격이 아직 유효한지 먼저 확인한다(해지 직후 낡은 자격이면 삭제하고 새로 등록)
+      if (this.cred && !(await this.pushDevicePrefs())) await this.dropCred(this.cred.secret);
+      await this.goOnline(true);  // 사용자가 직접 켬 — 해지된 기기여도 새로 등록한다
     } else {
-      this.running = false;
+      this.halt();
       await this.session?.stop('host_disabled');
-    }
-    if (this.cred) {
-      try {
-        await this.api.patchDevice(this.token, this.cred.deviceId, { allow_remote: this.prefs.allowRemote, unattended: this.prefs.unattended });
-      } catch (e) {
-        if (e instanceof HttpError && e.status === 404) { this.cred = null; if (this.prefs.allowRemote) await this.goOnline(); }
-        else console.warn('[remote] 기기 설정 반영 실패', e);
-      }
+      if (this.cred) await this.pushDevicePrefs();
     }
     return this.status();
   }
 
-  private async ensureRegistered(): Promise<boolean> {
-    if (this.cred) return true;
+  /** 서버 기기 설정을 앱 설정에 맞춘다. 기기가 없거나 해지되었으면(404) false */
+  private async pushDevicePrefs(): Promise<boolean> {
+    if (!this.cred) return false;
     try {
-      const r = await this.api.register(this.token, this.deviceName(), process.platform, osName());
+      await this.api.patchDevice(this.token, this.cred.deviceId, { allow_remote: this.prefs.allowRemote, unattended: this.prefs.unattended });
+      return true;
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 404) return false;
+      console.warn('[remote] 기기 설정 반영 실패', e);
+      return true;
+    }
+  }
+
+  /** 자격을 삭제한다. 그 사이 다른 경로가 새 자격을 받았으면(비밀이 다르면) 건드리지 않는다 */
+  private async dropCred(secret: string): Promise<void> {
+    if (!this.cred || this.cred.secret !== secret) return;
+    this.cred = null;
+    await fs.rm(CRED(), { force: true });
+  }
+
+  /** reenable = 사용자가 직접 원격 허용을 켰을 때만 참. 자동 재등록(앱 시작·401 뒤)은 해지된 기기를 되살리지 않는다 */
+  private async ensureRegistered(reenable = false): Promise<boolean> {
+    if (this.cred) return true;
+    const g = this.gen;
+    const seq = this.enableSeq;
+    let mine = '';
+    try {
+      const r = await this.api.register(this.token, this.deviceName(), process.platform, osName(), await installId(), reenable);
+      // 등록하는 동안 로그아웃·해지·계정 전환이 있었다 — 이전 계정의 자격을 저장하지 않는다
+      if (g !== this.gen) return false;
+      mine = r.host_secret;
       this.cred = { deviceId: r.device.id, secret: r.host_secret };
       this.name = r.device.name;
       await saveCred(this.cred);
+      if (this.cred?.secret !== mine) {
+        // 저장하는 동안 해지·계정 전환으로 자격이 삭제되었다 — 방금 기록한 파일도 제거한다
+        if (!this.cred) await fs.rm(CRED(), { force: true });
+        return false;
+      }
       await this.api.patchDevice(this.token, this.cred.deviceId, { allow_remote: this.prefs.allowRemote, unattended: this.prefs.unattended });
       return true;
     } catch (e) {
       console.warn('[remote] 기기 등록 실패', e);
-      this.cred = null;
+      // 이 호출이 받은 자격만 삭제한다 — 그 사이 다른 경로(사용자가 직접 켬)가 받은 자격은 유지한다
+      if (mine && this.cred?.secret === mine) this.cred = null;
+      if (e instanceof HttpError && e.status === 409 && e.code === 'device_revoked' && !reenable && seq === this.enableSeq) {
+        // 서버에서 해지된 기기 — 원격 허용을 비활성화한다(사용자가 다시 활성화하면 새로 등록).
+        // 그 사이 사용자가 직접 활성화하였으면(enableSeq 증가) 그 결정이 우선이므로 끄지 않는다
+        this.prefs = { allowRemote: false, unattended: false };
+        await savePrefs(this.prefs).catch(() => {});
+      }
       return false;
     }
   }
 
-  private async goOnline(): Promise<void> {
-    if (!(await this.ensureRegistered())) return;
-    if (this.running) return;
+  private async goOnline(reenable = false): Promise<void> {
+    const g = this.gen;
+    if (!(await this.ensureRegistered(reenable))) return;
+    if (this.running || g !== this.gen) return;
     this.running = true;
-    this.loop = this.pollLoop().finally(() => { this.loop = null; });
+    const loop: Promise<void> = this.pollLoop(this.gen).finally(() => { if (this.loop === loop) this.loop = null; });
+    this.loop = loop;
   }
 
   private hostCred(): Cred | null {
     return this.cred ? { kind: 'host', deviceId: this.cred.deviceId, secret: this.cred.secret } : null;
   }
 
-  private async pollLoop(): Promise<void> {
+  private async pollLoop(g: number): Promise<void> {
     let known = '';
     let backoff = 1000;
-    while (this.running) {
+    while (this.running && g === this.gen) {
       const cred = this.hostCred();
-      if (!cred) break;
+      if (!cred || !this.cred) break;
+      const secret = this.cred.secret;
       try {
         const r = await this.api.hostPoll(cred, 25, known);
+        if (g !== this.gen) break;  // 기다리는 사이 정지되었다 — 이 응답의 요청은 처리하지 않는다
         backoff = 1000;
         this.name = r.device.name || this.name;
         this.org = { name: r.org_name ?? this.org.name, domain: r.org_domain ?? this.org.domain };
         known = r.sessions.map(s => `${s.id}:${s.status}`).join(',');
-        for (const s of r.sessions) if (s.status === 'pending') void this.onRequest(cred, s);
-        // 서버가 종료한 세션(관리자 종료·만료)이면 여기서도 종료한다
+        // 서버가 종료한 세션(관리자 종료·만료·같은 요청자의 재접속)이면 여기서도 종료한다. 새 요청보다 먼저 처리한다 —
+        // 나중에 처리하면 재접속 요청이 "이미 진행 중" 으로 거부된다
         if (this.session?.active && !r.sessions.some(s => s.status === 'active')) {
           await this.session.stop('server_ended');
         }
+        for (const s of r.sessions) if (s.status === 'pending') void this.onRequest(cred, s, g);
       } catch (e) {
         if (e instanceof HttpError && (e.status === 401 || e.status === 404)) {
-          // 비밀이 변경되었거나 기기가 해지됨 → 재등록
-          this.cred = null;
-          await fs.rm(CRED(), { force: true });
-          if (!(await this.ensureRegistered())) { this.running = false; break; }
+          // 비밀이 변경되었거나 기기가 해지됨 → 재등록(그동안 사용자가 다시 켜서 새 자격을 발급받았으면 해당 자격을 사용한다)
+          await this.dropCred(secret);
+          if (!(await this.ensureRegistered()) && !this.cred) { this.running = false; await this.session?.stop('device_revoked'); break; }
         } else if (e instanceof HttpError && e.status === 403) {
-          this.available = false; // 플러그인 비활성화됨
+          // 플러그인이 비활성화되었거나 소유자가 권한을 상실함 — 진행 중인 세션도 종료한다(서버에서도 종료된 상태이다)
+          this.available = false;
           this.running = false;
+          await this.session?.stop('module_disabled');
           break;
         }
         await new Promise(res => setTimeout(res, backoff));
@@ -210,7 +294,7 @@ export class RemoteHost {
     }
   }
 
-  private async onRequest(cred: Cred, s: SessionOut): Promise<void> {
+  private async onRequest(cred: Cred, s: SessionOut, g: number): Promise<void> {
     if (this.deciding.has(s.id)) return;
     this.deciding.add(s.id);
     try {
@@ -220,7 +304,14 @@ export class RemoteHost {
       else allow = await askConsent({
         requester: s.requester_name, email: s.requester_email ?? '', org: this.org.name, domain: this.org.domain, kind: 'device', timeoutS: 30,
       });
+      // 동의 창을 기다리는 사이 로그아웃·끔·해지되었으면 승인하지 않는다
+      if (g !== this.gen || !this.running) allow = false;
       const r = await this.api.hostDecision(cred, s.id, allow);
+      if (allow && g !== this.gen) {
+        // 승인 응답이 오는 사이 정지되었다 — 열린 세션을 바로 닫는다
+        await this.api.hostEnd(cred, s.id, { reason: 'signed_out' }).catch(() => {});
+        return;
+      }
       if (allow && r.livekit && r.session.status === 'active') {
         this.session = new HostSession({
           sessionId: s.id, requester: s.requester_name, livekit: r.livekit, addon: this.addon,

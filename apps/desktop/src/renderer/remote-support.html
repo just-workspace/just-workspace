@@ -40,11 +40,15 @@
   .err { color: hsl(var(--danger)); font-size: 12px; line-height: 16px; font-weight: 500; }
   .ok-icon { width: 36px; height: 36px; color: hsl(var(--success)); }
   .bad-icon { width: 36px; height: 36px; color: hsl(var(--warning)); }
+  .elev { display: flex; flex-direction: column; gap: 8px; }
+  .elev .row { display: flex; align-items: center; gap: 8px; }
+  .elev .err { margin: 0; }
+  .titlebar .badge { margin-left: 8px; }
 </style>
 </head>
 <body>
   <div class="titlebar">
-    <span>Just Workspace 원격 지원</span>
+    <span>Just Workspace 원격 지원<span class="badge warning" id="elevated-badge" hidden>관리자 권한</span></span>
     <button class="icon-btn" id="close" aria-label="닫기" title="닫기"><span class="icon" data-icon="close"></span></button>
   </div>
 
@@ -66,7 +70,13 @@
     </div>
     <button class="btn secondary" id="code-copy"><span class="icon" data-icon="copy"></span><span id="code-copy-txt">코드 복사</span></button>
     <div class="alert"><span class="icon" data-icon="alert-triangle"></span><span>이 코드는 지원 담당자에게만 알려 주세요. 코드를 아는 사람은 이 PC에 접속을 요청할 수 있습니다.</span></div>
-    <span class="small bottom">요청이 오면 누가 요청했는지 보여 주고, 허용해야만 연결됩니다.</span>
+    <span class="small">요청이 오면 누가 요청했는지 보여 주고, 허용해야만 연결됩니다.</span>
+    <!-- 관리자 권한 창까지 조작해야 할 때(일반 권한이면 Windows 가 입력을 방지한다) -->
+    <div class="elev bottom" id="code-elev" hidden>
+      <span class="small">관리자 권한으로 실행한 창(관리자 명령 프롬프트 등)까지 조작해야 하면 먼저 관리자 권한으로 다시 시작하세요. 새 코드가 발급됩니다.</span>
+      <div class="row"><button class="btn outline sm" data-elevate>관리자 권한으로 다시 시작</button></div>
+      <span class="err" data-elevate-err hidden></span>
+    </div>
   </section>
 
   <!-- 코드 만료 -->
@@ -89,11 +99,20 @@
       <span class="em" id="pend-email" hidden></span>
       <span class="og" id="pend-org" hidden></span>
     </div>
-    <span class="note">맨 위에 뜬 동의 창에서 허용하거나 거부하세요. 이 창에서는 허용할 수 없습니다.</span>
+    <span class="note">맨 위에 뜬 동의 창이나 아래 버튼으로 허용하거나 거부하세요. 응답이 없으면 자동으로 거부합니다.</span>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn outline" id="pend-deny">거부</button>
+      <button class="btn" id="pend-allow">허용</button>
+    </div>
     <div class="held">
       <span class="mono" id="pend-code">— — —</span>
       <span class="small">요청 처리 중에는 새 요청을 받지 않습니다</span>
     </div>
+  </section>
+
+  <section id="v-connecting" class="center" hidden>
+    <span class="h">연결 준비 중</span>
+    <button class="btn danger lg" id="connecting-stop"><span class="icon" data-icon="log-out"></span>세션 끊기</button>
   </section>
 
   <!-- ③ 연결됨 -->
@@ -110,7 +129,15 @@
         <span class="em" id="act-email" hidden></span>
       </div>
     </div>
-    <span class="note">이 사람이 화면을 보고 키보드·마우스를 조작하고 있습니다. 언제든 끊을 수 있습니다.</span>
+    <span class="alert" id="act-view-only" hidden>이 프로그램으로는 조작할 수 없습니다(보기 전용)</span>
+    <span class="note" id="act-note">이 사람이 화면을 보고 키보드·마우스를 조작하고 있습니다. 언제든 끊을 수 있습니다.</span>
+    <!-- 조작이 차단된 상태 안내(세션이 1초마다 확인) -->
+    <div class="alert" id="act-secure" hidden><span class="icon" data-icon="alert-triangle"></span><span>보안 확인 창(UAC)이나 잠금 화면이 떠 있습니다. 상대는 이 화면을 보거나 조작할 수 없으니 직접 처리하세요.</span></div>
+    <div class="alert elev" id="act-blocked" hidden>
+      <div class="row" style="align-items:flex-start"><span class="icon" data-icon="alert-triangle"></span><span>맨 앞 창이 관리자 권한으로 실행 중이라 상대가 조작할 수 없습니다. 조작이 필요하면 관리자 권한으로 다시 시작하세요. 지금 연결은 끊기고, 새 코드를 상대에게 다시 알려 주어야 합니다.</span></div>
+      <div class="row"><button class="btn outline sm" data-elevate>관리자 권한으로 다시 시작</button></div>
+      <span class="err" data-elevate-err hidden></span>
+    </div>
     <button class="btn danger lg bottom" id="active-stop"><span class="icon" data-icon="log-out"></span>세션 끊기</button>
   </section>
 
@@ -128,6 +155,7 @@
     <span class="h">연결하지 못했습니다</span>
     <span class="note" id="error-txt"></span>
     <button class="btn" id="error-retry" style="margin-top:8px">다시 시도</button>
+    <button class="btn outline" id="error-server" hidden>서버 주소 변경</button>
   </section>
 <script src="remote-icons.js"></script>
 <script src="remote-support.js"></script>

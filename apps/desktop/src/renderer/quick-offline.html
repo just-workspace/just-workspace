@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; font-src https://fonts.gstatic.com; script-src 'self';">
+<title>퀵런처</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tokens.css">
+<style>
+  /* 퀵런처가 서버 화면을 못 받았을 때만 뜨는 로컬 안내.
+     서버에 연결되면 곧바로 서버 화면(/desktop/quick)으로 바뀐다. */
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  body { padding: 24px; font-family: 'IBM Plex Sans KR', system-ui, sans-serif; }
+  .card {
+    display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 14px;
+    border: 1px solid var(--divider); background: var(--app-bg); color: var(--text);
+    box-shadow: 0 24px 64px rgb(0 0 0 / 0.45);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--badge); flex-shrink: 0; }
+  .msg { flex-grow: 1; font-size: 13px; }
+  button {
+    height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--input-border);
+    background: transparent; color: var(--text); font: inherit; font-size: 12.5px; cursor: default;
+  }
+  button:disabled { opacity: .55; }
+</style>
+</head>
+<body>
+<div class="card" id="card" role="alert">
+  <span class="dot" aria-hidden="true"></span>
+  <span class="sr" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">연결 끊김</span>
+  <span class="msg">워크스페이스 서버에 연결할 수 없습니다. 질문은 보내지 않았습니다.</span>
+  <button type="button" id="retry">다시 연결</button>
+</div>
+<script src="quick-offline.js"></script>
+</body>
+</html>

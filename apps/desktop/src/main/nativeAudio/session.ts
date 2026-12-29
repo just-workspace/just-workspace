@@ -201,6 +201,8 @@ export class HiresSession extends EventEmitter {
   private bitrateOut = 0;
   private muted = false;
   private deafened = false;
+  /** 피어별 재생 이득(0..2). 1 이면 삭제한다 — 1 이 아닌 피어가 섞이면 빠른 길(바이트 그대로)을 안 탄다 */
+  private peerGains = new Map<number, number>();
   private preset: BufferPreset = 'auto';
   // 릴레이
   private grant: RelayGrant | null = null;
@@ -490,8 +492,15 @@ export class HiresSession extends EventEmitter {
     old?.close('replaced');
     this.peerId = m.peer;
     this.room = m.room;
+    // 재접속 welcome 은 지금 방 목록만 준다 — 끊긴 사이 나간 피어(놓친 peer_left)의 수신 상태는 삭제하고 통지한다
+    const fresh = new Set((m.peers ?? []).map((p) => p.peer));
+    const gone: Array<{ peer: number; uid: string }> = [];
+    for (const [id, info] of this.peers) if (!fresh.has(id)) gone.push({ peer: id, uid: info.uid });
+    for (const [id, r] of this.rx) if (!fresh.has(id)) { r.resampler?.destroy(); this.rx.delete(id); this.peerGains.delete(id); }
+    for (const g of gone) this.peerGains.delete(g.peer);
     this.peers.clear();
     for (const p of m.peers ?? []) this.peers.set(p.peer, p);
+    for (const g of gone) this.emitEv({ type: 'peer_left', peer: g.peer, uid: g.uid });
     this.setState('connected');
     this.emitEv({ type: 'connected', transport: tr.kind, peerId: m.peer, room: m.room, peers: [...this.peers.values()] });
   }
@@ -570,6 +579,7 @@ export class HiresSession extends EventEmitter {
         this.peers.delete(m.peer);
         const r = this.rx.get(m.peer);
         if (r) { r.resampler?.destroy(); this.rx.delete(m.peer); }
+        this.peerGains.delete(m.peer);
         this.emitEv({ type: 'peer_left', peer: m.peer, uid: m.uid });
         break;
       }
@@ -724,13 +734,13 @@ export class HiresSession extends EventEmitter {
     for (const r of this.rx.values()) active.push(r);
     if (active.length === 0) { this.hooks.onPlayoutFrame?.(new Uint8Array(devBytes), false); return new Uint8Array(devBytes); }
 
-    const pulls: Array<{ r: PeerRx; bytes: Uint8Array; real: boolean }> = [];
+    const pulls: Array<{ r: PeerRx; bytes: Uint8Array; real: boolean; gain: number }> = [];
     for (const r of active) {
       const p = r.jitter.pull();
-      pulls.push({ r, bytes: p.bytes, real: p.kind === 'ok' });
+      pulls.push({ r, bytes: p.bytes, real: p.kind === 'ok', gain: this.peerGains.get(r.peer) ?? 1 });
     }
-    // 고속 경로: 피어 하나, 레이트·채널 동일, 무손실 변환
-    if (pulls.length === 1) {
+    // 고속 경로: 피어 하나, 레이트·채널 동일, 무손실 변환, 음량 기본(1)
+    if (pulls.length === 1 && pulls[0].gain === 1) {
       const { r, bytes, real } = pulls[0];
       if (r.rate === devRate && r.channels === devCh && losslessConversion(r.streamFormat, devFormat)) {
         const out = r.streamFormat === devFormat ? bytes : convertInt(bytes, r.streamFormat, devFormat);
@@ -744,7 +754,7 @@ export class HiresSession extends EventEmitter {
     this.playbackBitExact = false;
     const inputs: Float64Array[] = [];
     let anyResample = false;
-    for (const { r, bytes } of pulls) {
+    for (const { r, bytes, gain } of pulls) {
       let x = toFloat64(bytes, r.streamFormat);
       if (!x) continue;
       x = remapChannels(x, r.channels, devCh);
@@ -761,6 +771,7 @@ export class HiresSession extends EventEmitter {
         if (r.fifo.length > need * 8) r.fifo.splice(0, r.fifo.length - need * 4);  // 드리프트로 누적되면 절단한다
         x = take;
       }
+      if (gain !== 1) for (let k = 0; k < x.length; k++) x[k] *= gain;
       inputs.push(x);
     }
     this.resampling = anyResample;
@@ -774,6 +785,13 @@ export class HiresSession extends EventEmitter {
 
   setMuted(m: boolean): void { this.muted = m; }
   setDeafened(d: boolean): void { this.deafened = d; }
+  /** 피어별 재생 이득(0..2) — 사람별 음량·나만 음소거 */
+  setPeerGain(peer: number, gain: number): void {
+    if (!Number.isFinite(peer)) return;
+    const g = Number.isFinite(gain) ? Math.max(0, Math.min(2, gain)) : 1;
+    if (g === 1) this.peerGains.delete(peer); else this.peerGains.set(peer, g);
+  }
+  peerGain(peer: number): number { return this.peerGains.get(peer) ?? 1; }
   setBufferPreset(p: BufferPreset): void {
     this.preset = p;
     for (const r of this.rx.values()) r.jitter.setPreset(p);
@@ -800,6 +818,7 @@ export class HiresSession extends EventEmitter {
     tr?.close('leave');
     this.closeDevices();
     this.peers.clear();
+    this.peerGains.clear();
     this.peerId = null;
     this.wire = null;
     this.capFrameBuf = null;

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; font-src https://fonts.gstatic.com; script-src 'self'; img-src 'self' data:;">
+<title>캡처 영역 선택</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tokens.css">
+<style>
+  /* 캡처 영역 선택 창. 배경은 방금 캡처한 화면이며, 전체를 어둡게 표시하고 선택한 영역만 밝게 표시한다.
+     이 창은 테마와 무관하게 어둡다(사진 위 도구 막대). */
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; user-select: none; }
+  body { font-family: 'IBM Plex Sans KR', system-ui, sans-serif; color: #e7edee; cursor: crosshair; }
+  #shot { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
+  #dim { position: fixed; inset: 0; background: rgb(0 0 0 / 0.45); pointer-events: none; }
+  body.screen #dim { background: rgb(0 0 0 / 0); box-shadow: inset 0 0 0 3px var(--brand); }
+  #sel {
+    position: fixed; display: none; border: 2px solid var(--brand); box-sizing: border-box;
+    box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.45); background: rgb(255 255 255 / 0.04); pointer-events: none;
+  }
+  body.region.has-sel #dim { background: transparent; }
+  body.region.has-sel #sel { display: block; }
+  #size {
+    position: absolute; left: -2px; top: -26px; font-family: 'IBM Plex Mono', monospace; font-size: 11.5px;
+    padding: 2px 6px; border-radius: 4px; background: var(--brand); color: #fff; white-space: nowrap;
+  }
+  #wins {
+    position: fixed; inset: 64px 64px 140px; display: none; overflow: auto;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; align-content: start; cursor: default;
+  }
+  body.window #wins { display: grid; }
+  .win {
+    display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; border: 2px solid transparent;
+    background: rgb(18 25 27 / 0.92); color: inherit; font: inherit; text-align: left; cursor: default;
+  }
+  .win:hover { border-color: rgb(78 195 204 / 0.5); }
+  .win[aria-pressed="true"] { border-color: var(--brand); }
+  .win img { width: 100%; aspect-ratio: 16 / 10; object-fit: contain; background: #0b1012; border-radius: 6px; }
+  .win span { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #empty { grid-column: 1 / -1; text-align: center; font-size: 13px; color: #9aa8ab; padding: 40px 0; }
+
+  #bar {
+    position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); display: flex; flex-direction: column;
+    align-items: center; gap: 8px; cursor: default;
+  }
+  .tools {
+    display: flex; align-items: center; gap: 4px; padding: 6px; border-radius: 12px;
+    border: 1px solid #2b3a3d; background: #12191b; box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
+  }
+  .seg { display: inline-flex; padding: 2px; border-radius: 8px; background: #0b1012; }
+  .seg button, .btn {
+    height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: #cdd8da;
+    font: inherit; font-size: 12.5px; cursor: default;
+  }
+  .seg button[aria-pressed="true"] { background: #1d2a2c; color: #fff; font-weight: 600; }
+  .sep { width: 1px; height: 20px; background: #2b3a3d; margin: 0 6px; }
+  .btn.primary { background: var(--brand); color: #fff; font-weight: 500; }
+  .btn.primary:disabled { opacity: .5; }
+  .btn kbd { font-family: 'IBM Plex Mono', monospace; font-size: 11px; opacity: .8; margin-left: 4px; }
+  .note { margin: 0; font-size: 12.5px; color: #cdd8da; text-shadow: 0 1px 2px #000; }
+</style>
+</head>
+<body class="region">
+<img id="shot" alt="">
+<div id="dim"></div>
+<div id="sel"><span id="size"></span></div>
+<div id="wins" role="listbox" aria-label="캡처할 창"></div>
+<div id="bar">
+  <p class="note">캡처한 이미지는 첨부만 합니다. 보내기 전에는 서버로 전송하지 않습니다.</p>
+  <div class="tools">
+    <div class="seg" role="group" aria-label="캡처 방식">
+      <button type="button" data-mode="screen">화면 전체</button>
+      <button type="button" data-mode="window">창</button>
+      <button type="button" data-mode="region">영역</button>
+    </div>
+    <span class="sep"></span>
+    <button type="button" class="btn" id="cancel">취소<kbd>Esc</kbd></button>
+    <button type="button" class="btn primary" id="ok">첨부<kbd>Enter</kbd></button>
+  </div>
+</div>
+<script src="capture.js"></script>
+</body>
+</html>

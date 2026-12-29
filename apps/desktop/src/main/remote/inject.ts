@@ -11,6 +11,9 @@ export interface InputAddon {
   wheel(dx: number, dy: number): boolean;
   key(scancode: number, extended: boolean, down: boolean): boolean;
   secureDesktop(): boolean;
+  /** 관리자 권한 실행 여부·맨 앞 창 권한 차단(UIPI) — 구버전 애드온엔 없을 수 있다 */
+  elevated?(): boolean;
+  foregroundBlocked?(): boolean;
 }
 
 export type InjectResult = 'ok' | 'rate' | 'cad_unsupported' | 'secure' | 'noaddon' | 'ignored';
@@ -19,8 +22,10 @@ export class Injector {
   private keys = new Set<string>();
   private buttons = new Set<0 | 1 | 2>();
   private limiter: RateLimiter;
+  private blockedKeys = new Set<string>();
+  private blockedButtons = new Set<0 | 1 | 2>();
 
-  constructor(private readonly addon: InputAddon | null, private screenRect: () => Rect, limiter?: RateLimiter) {
+  constructor(private readonly addon: InputAddon | null, private screenRect: () => Rect, limiter?: RateLimiter, private readonly releasePriority = true) {
     this.limiter = limiter ?? new RateLimiter(DEFAULT_LIMITS);
   }
 
@@ -36,7 +41,8 @@ export class Injector {
   apply(m: InputMsg, secure: boolean): InjectResult {
     if (m.t === 'clip' || m.t === 'clipreq' || m.t === 'mon') return 'ignored'; // 세션이 별도로 처리
     const kind = m.t === 'mm' ? 'mm' : m.t === 'wh' ? 'wh' : 'default';
-    if (!this.limiter.allow(kind)) return 'rate';
+    const release = this.releasePriority && ((m.t === 'ku' && this.keys.has(m.c)) || (m.t === 'mu' && this.buttons.has(m.b)));
+    if (!release && !this.limiter.allow(kind)) return 'rate';
     if (!this.addon) return 'noaddon';
     if (secure) return 'secure';
     switch (m.t) {
@@ -77,12 +83,29 @@ export class Injector {
   }
 
   /** 세션 종료 — 눌린 상태로 남은 키·버튼을 모두 해제한다 */
-  releaseAll(): void {
+  releaseAll(remember = false): void {
     if (!this.addon) return;
+    if (remember) {
+      for (const c of this.keys) this.blockedKeys.add(c);
+      for (const b of this.buttons) this.blockedButtons.add(b);
+    }
     for (const c of this.keys) { const sc = SCANCODES[c]; if (sc) this.addon.key(sc[0], sc[1], false); }
     for (const b of this.buttons) this.addon.mouseButton(b, false);
     this.keys.clear();
     this.buttons.clear();
+  }
+
+  /** 권한 차단 중 버려졌을 수 있는 해제와 좌우 수정키 해제를 한 번 더 전송한다. */
+  releaseAfterBlock(): void {
+    for (const c of this.blockedKeys) this.keys.add(c);
+    for (const b of this.blockedButtons) this.buttons.add(b);
+    this.blockedKeys.clear();
+    this.blockedButtons.clear();
+    for (const key of ['Shift', 'Control', 'Alt', 'Meta']) {
+      this.keys.add(key + 'Left');
+      this.keys.add(key + 'Right');
+    }
+    this.releaseAll();
   }
 
   held(): { keys: string[]; buttons: number[] } {

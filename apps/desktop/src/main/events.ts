@@ -31,6 +31,8 @@ export interface Notification {
   body: string | null;
   link?: string | null;
   actor_name?: string | null;
+  /** 오래 걸린 서버 작업이 종료되었다 — 실시간 전달에만 실린다(backend notifications/service.py clean_job) */
+  job?: { kind?: string; duration_s?: number; ok?: boolean; folder?: string | null } | null;
 }
 
 export interface EventHandlers {

@@ -51,6 +51,8 @@ const api = {
   setMuted: (m: boolean): Promise<void> => ipcRenderer.invoke('native-audio:set-muted', m),
   setDeafened: (d: boolean): Promise<void> => ipcRenderer.invoke('native-audio:set-deafened', d),
   setBufferPreset: (p: 'auto' | 60 | 120 | 250): Promise<void> => ipcRenderer.invoke('native-audio:set-buffer-preset', p),
+  /** 피어별 재생 이득(0..2, 나만 음소거 = 0, 1 = 비트 동일) */
+  setPeerGain: (peer: number, gain: number): Promise<void> => ipcRenderer.invoke('native-audio:set-peer-gain', peer, gain),
   /** 이벤트 구독. type '*' 는 전체. 해제 함수를 반환한다 */
   on: (type: HiresEventType | '*', fn: Listener): (() => void) => {
     subscribe();
@@ -95,3 +97,49 @@ const shellBridge = {
 contextBridge.exposeInMainWorld('jwShell', shellBridge);
 
 export type JwShellBridge = typeof shellBridge;
+
+/*
+ * 데스크톱 앱 기능 — 퀵런처·전역 단축키·화면 캡처·이 기기 설정. 웹 쪽 정본 frontend-react/src/lib/desktopBridge.ts(JwDesktopBridge).
+ * 설정 › 데스크톱 앱(본문 웹뷰)과 퀵런처 창(/desktop/quick)이 사용한다. 메인은 전송한 webContents·출처를 대조한다(main/quick/senders.ts).
+ * 캡처 이미지는 이 경계를 넘어 웹으로 가지만 서버로는 가지 않는다 — 웹이 [보내기] 때 올린다.
+ */
+type LauncherShowListener = (p: { reason: 'shortcut' | 'capture' | 'resume'; capture?: unknown }) => void;
+const showListeners = new Set<LauncherShowListener>();
+let showSubscribed = false;
+
+const desktopBridge = {
+  apiVersion: 1,
+  platform: process.platform,
+  /** 이 창이 퀵런처인가(설정 화면과 같은 프리로드를 사용한다) */
+  isLauncher: navigator.userAgent.includes('JustWorkspaceQuick'),
+  getPrefs: (): Promise<unknown> => ipcRenderer.invoke('jw-desktop:prefs'),
+  /** accelerator = null 이면 사용 안 함. 형식 오류·다른 동작과 겹침은 {ok:false, error} */
+  setShortcut: (action: string, accelerator: string | null): Promise<unknown> =>
+    ipcRenderer.invoke('jw-desktop:set-shortcut', action, accelerator),
+  setPrefs: (p: { captureMode?: string; longTaskNotify?: boolean }): Promise<unknown> => ipcRenderer.invoke('jw-desktop:set-prefs', p),
+  /** 새 단축키를 받는 동안 전역 단축키를 해제해 유지한다(OS 가 먼저 가져가지 않게) */
+  suspendShortcuts: (on: boolean): Promise<unknown> => ipcRenderer.invoke('jw-desktop:suspend', on === true),
+  // ── 퀵런처 창에서만 받는다 ──
+  capture: (mode?: string): Promise<unknown> => ipcRenderer.invoke('jw-desktop:capture', mode),
+  openScreenPermission: (): Promise<void> => ipcRenderer.invoke('jw-desktop:open-permission'),
+  closeLauncher: () => ipcRenderer.send('jw-desktop:close'),
+  /** 서버 화면 다시 불러오기(퀵런처 로컬 안내 화면의 [다시 연결]) */
+  retry: () => ipcRenderer.send('jw-desktop:retry'),
+  resizeLauncher: (height: number) => ipcRenderer.send('jw-desktop:resize', height),
+  openInApp: (path: string) => ipcRenderer.send('jw-desktop:open-in-app', path),
+  onLauncherShow: (fn: LauncherShowListener): (() => void) => {
+    if (!showSubscribed) {
+      showSubscribed = true;
+      ipcRenderer.on('jw-desktop:launcher-show', (_e, p) => {
+        for (const f of showListeners) { try { f(p); } catch { /* noop */ } }
+      });
+    }
+    showListeners.add(fn);
+    ipcRenderer.send('jw-desktop:launcher-ready');
+    return () => { showListeners.delete(fn); };
+  },
+};
+
+contextBridge.exposeInMainWorld('jwDesktop', desktopBridge);
+
+export type JwDesktopBridge = typeof desktopBridge;

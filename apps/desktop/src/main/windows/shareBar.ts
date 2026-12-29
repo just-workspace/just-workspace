@@ -21,6 +21,35 @@ const HEIGHT = 60; // 바 44px + 그림자 여백
 
 let win: BrowserWindow | null = null;
 let state: ShareState = { mic: true, camera: false };
+const captures = new Map<Electron.WebContents, () => void>();
+
+/** 마지막 송출이 끝나거나 해당 문서가 사라질 때까지 막대를 유지한다. */
+export function setCaptureActive(wc: Electron.WebContents, active: boolean): void {
+  if (!active) {
+    captures.get(wc)?.();
+    return;
+  }
+  if (captures.has(wc)) return;
+  const ended = () => {
+    wc.off('destroyed', ended);
+    wc.off('render-process-gone', ended);
+    wc.off('did-navigate', ended);
+    captures.delete(wc);
+    if (!captures.size) hideShareBar();
+  };
+  captures.set(wc, ended);
+  wc.once('destroyed', ended);
+  wc.once('render-process-gone', ended);
+  wc.once('did-navigate', ended);
+  showShareBar();
+}
+
+export function stopCaptures(sender: Electron.WebContents): void {
+  if (sender !== win?.webContents) return;
+  for (const wc of captures.keys()) {
+    if (!wc.isDestroyed()) wc.send('share:stopped');
+  }
+}
 
 export function isShareBarOpen(): boolean {
   return !!win;

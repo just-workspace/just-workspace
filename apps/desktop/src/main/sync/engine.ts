@@ -19,7 +19,7 @@
  */
 import { app } from 'electron';
 import { createHash } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { CONFIG } from '../config';
 import { broker } from '../auth/broker';
@@ -58,7 +58,7 @@ type Snapshot = Record<string, FileSnapshot>;
 const STATE_DIR = () => path.join(app.getPath('userData'), 'sync-state');
 const statePath = (folderId: string) => path.join(STATE_DIR(), `${folderId}.json`);
 
-/** 동기화 제외 대상. 편집기·OS 가 생성하는 임시 파일과 본 엔진의 충돌 사본. */
+/** 편집기·OS 가 생성하는 임시 파일은 제외한다. 충돌 사본은 양쪽에 보존한다. */
 const IGNORE = [
   /(^|[\\/])\./,          // 숨김 파일
   /(^|[\\/])~\$/,          // Office 임시 파일
@@ -81,8 +81,22 @@ function ignored(rel: string): boolean {
   return IGNORE.some((re) => re.test(rel));
 }
 
+/** stopSync 할 때마다 증가한다. 진행 중이던 주기는 시작할 때의 값과 다르면 중단한다 */
+let epoch = 0;
+/** 진행 중인 주기가 시작할 때의 epoch */
+let runEpoch = 0;
+
+class SyncStopped extends Error {}
+
+/** 정지(로그아웃·계정 전환·종료) 이후에는 전송하지 않는다 — 다음에 로그인한 계정의 토큰으로 이전 사용자의 파일을 전송하는 것을 방지한다 */
+function assertRunning(): void {
+  if (runEpoch !== epoch) throw new SyncStopped('동기화가 중지되었습니다');
+}
+
 async function api(pathAndQuery: string, init?: RequestInit): Promise<Response> {
+  assertRunning();
   const token = await broker.getAccessToken();
+  assertRunning();
   return fetch(`${CONFIG.serverUrl}${pathAndQuery}`, {
     ...init,
     headers: { ...(init?.headers ?? {}), Authorization: `Bearer ${token}` },
@@ -118,8 +132,11 @@ async function walkLocal(root: string, base = ''): Promise<Entry[]> {
   let items: import('node:fs').Dirent[];
   try {
     items = await fs.readdir(path.join(root, base), { withFileTypes: true });
-  } catch {
-    return out;
+  } catch (e) {
+    // 목록 직후 삭제된 하위 폴더만 빈 것으로 판정한다. 루트를 못 읽거나 권한이 없으면 이번 주기를 중지한다 —
+    // 빈 목록으로 보면 서버 것을 전부 내려받거나 "최신" 으로 잘못 표시한다
+    if (base && (e as NodeJS.ErrnoException).code === 'ENOENT') return out;
+    throw new Error(`로컬 폴더를 읽지 못했습니다: ${base || root} (${(e as NodeJS.ErrnoException).code ?? 'error'})`);
   }
   for (const it of items) {
     const rel = base ? `${base}/${it.name}` : it.name;
@@ -138,11 +155,20 @@ async function walkRemote(remoteRoot: string, base = ''): Promise<Entry[]> {
   const out: Entry[] = [];
   const vp = base ? `${remoteRoot}/${base}` : remoteRoot;
   const res = await api(`/api/files/list?path=${encodeURIComponent(vp)}`);
-  if (!res.ok) return out;
+  // 404 는 "그 경로가 서버에 아직 없다"(/api/files/list 는 없는 경로를 생성하지 않고 404 를 준다).
+  // 최초 동기화의 루트, 목록 직후 사라진 하위 폴더가 여기 해당한다 — 빈 목록으로 보고
+  // 업로드가 대상 폴더를 생성하게 한다(업로드는 대상 디렉터리를 생성한다). 덮어쓸 서버 파일이
+  // 없으므로 안전하다. 그 밖의 실패(5xx·401/403·네트워크·형식 오류)는 이번 주기를 중단한다.
+  if (res.status === 404) return out;
+  if (!res.ok) throw new Error(`서버 목록 조회 실패 (HTTP ${res.status})`);
   const { items } = (await res.json()) as {
     items: Array<{ name: string; is_dir: boolean; size: number; modified_at: string | null }>;
   };
+  if (!Array.isArray(items)) throw new Error('서버 파일 목록 형식 오류');
   for (const it of items) {
+    if (!it.name || typeof it.name !== 'string' || typeof it.is_dir !== 'boolean') {
+      throw new Error('서버 파일 항목 형식 오류');
+    }
     const rel = base ? `${base}/${it.name}` : it.name;
     if (ignored(rel)) continue;
     if (it.is_dir) {
@@ -193,19 +219,27 @@ function remoteDirOf(remoteRoot: string, rel: string): string {
   return dir === '.' ? remoteRoot : `${remoteRoot}/${dir}`;
 }
 
-async function upload(localRoot: string, remoteRoot: string, rel: string): Promise<boolean> {
+async function upload(localRoot: string, remoteRoot: string, rel: string): Promise<FileSnapshot | null> {
   await ensureRemoteDir(remoteRoot, rel);
   const abs = path.join(localRoot, rel);
   const st = await fs.stat(abs);
   const mtime = Math.floor(st.mtimeMs);
   const target = remoteDirOf(remoteRoot, rel);
 
+  let res: Response | false | 'unsupported' = 'unsupported';
   if (st.size > CHUNK_THRESHOLD && chunkedSupported !== false) {
-    const r = await uploadChunked(abs, target, path.posix.basename(rel), st.size, mtime);
-    if (r !== 'unsupported') return r;
-    chunkedSupported = false;
+    res = await uploadChunked(abs, target, path.posix.basename(rel), st.size, mtime);
+    if (res === 'unsupported') chunkedSupported = false;
   }
-  return uploadSingle(abs, target, path.posix.basename(rel), st.size, mtime);
+  if (res === 'unsupported') res = await uploadSingle(abs, target, path.posix.basename(rel), st.size, mtime);
+  if (!res || !res.ok) return null;
+  // 서버가 실제 저장한 시각을 우선한다. 구버전 응답에 없으면 전송한 값을 사용한다.
+  const saved = await res.json().catch(() => null) as { modified_at?: string; size?: number } | null;
+  return {
+    localMtime: mtime, localSize: st.size,
+    remoteMtime: saved?.modified_at ? Date.parse(saved.modified_at) : mtime,
+    remoteSize: saved?.size ?? st.size,
+  };
 }
 
 /** 단일 multipart POST. 소형 파일용(대형 파일은 전체가 메모리에 적재된다). */
@@ -215,17 +249,16 @@ async function uploadSingle(
   name: string,
   size: number,
   mtime: number,
-): Promise<boolean> {
+): Promise<Response> {
   const buf = await fs.readFile(abs);
   const form = new FormData();
   form.append('file', new Blob([buf]), name);
   // mtime 을 함께 전송해 서버가 보존하도록 한다 — 생략 시 서버 mtime=업로드 시각이 되어
   // 다음 주기에 "서버에서 바뀜" 으로 판정된다.
-  const res = await api(
+  return api(
     `/api/files/upload?path=${encodeURIComponent(target)}&size=${size}&mtime=${mtime}`,
     { method: 'POST', body: form },
   );
-  return res.ok;
 }
 
 /**
@@ -239,7 +272,7 @@ async function uploadChunked(
   name: string,
   size: number,
   mtime: number,
-): Promise<boolean | 'unsupported'> {
+): Promise<Response | false | 'unsupported'> {
   const created = await api('/api/files/upload/sessions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -289,26 +322,54 @@ async function uploadChunked(
     await api(base, { method: 'DELETE' }).catch(() => undefined);
     return false;
   }
-  return true;
+  return committed;
+}
+
+async function downloadBytes(remoteRoot: string, rel: string): Promise<Buffer | null> {
+  const res = await api(`/api/files/download?path=${encodeURIComponent(`${remoteRoot}/${rel}`)}`);
+  return res.ok ? Buffer.from(await res.arrayBuffer()) : null;
+}
+
+/**
+ * 임시 파일에 기록한 후 이름을 변경한다. 대상이 다른 프로그램에서 열려 있거나 공간이 부족하여 실패해도
+ * 기존 내용은 유지된다(직접 기록하면 잘린 파일이 남을 수 있다). 임시 파일은 숨김 이름이므로 동기화 대상이 아니다.
+ */
+async function replaceFile(dest: string, buf: Buffer): Promise<void> {
+  const tmp = path.join(path.dirname(dest), `.jw-sync-${process.pid}-${Date.now().toString(36)}.tmp`);
+  try {
+    await fs.writeFile(tmp, buf);
+    await fs.rename(tmp, dest);
+  } catch (e) {
+    await fs.rm(tmp, { force: true }).catch(() => {});
+    throw e;
+  }
 }
 
 async function download(localRoot: string, remoteRoot: string, rel: string): Promise<boolean> {
-  const res = await api(`/api/files/download?path=${encodeURIComponent(`${remoteRoot}/${rel}`)}`);
-  if (!res.ok) return false;
-  const buf = Buffer.from(await res.arrayBuffer());
+  const buf = await downloadBytes(remoteRoot, rel);
+  if (!buf) return false;
   const dest = path.join(localRoot, rel);
   await fs.mkdir(path.dirname(dest), { recursive: true });
-  await fs.writeFile(dest, buf);
+  await replaceFile(dest, buf);
   return true;
 }
 
-/** 충돌 사본 이름. `회의록.md` → `회의록 (충돌 남기완).md` */
-function conflictName(rel: string, who: string): string {
+/** 서버에만 있는 사본도 피하고 로컬에서는 배타적으로 생성한다. */
+async function saveConflictCopy(root: string, rel: string, who: string, remote: Map<string, Entry>): Promise<string> {
   const dir = path.posix.dirname(rel);
   const ext = path.posix.extname(rel);
   const stem = path.posix.basename(rel, ext);
-  const name = `${stem} (충돌 ${who})${ext}`;
-  return dir === '.' ? name : `${dir}/${name}`;
+  for (let n = 1; ; n += 1) {
+    const name = `${stem} (충돌 ${who}${n === 1 ? '' : ` ${n}`})${ext}`;
+    const copy = dir === '.' ? name : `${dir}/${name}`;
+    if (remote.has(copy)) continue;
+    try {
+      await fs.copyFile(path.join(root, rel), path.join(root, copy), constants.COPYFILE_EXCL);
+      return copy;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    }
+  }
 }
 
 /* ── 한 폴더 동기화 ───────────────────────────────────── */
@@ -325,7 +386,7 @@ async function syncFolder(folder: SyncFolder, who: string): Promise<{
 
   const [locals, remotes] = await Promise.all([
     walkLocal(localRoot),
-    walkRemote(remoteRoot).catch(() => [] as Entry[]),
+    walkRemote(remoteRoot),
   ]);
 
   const localMap = new Map(locals.map((e) => [e.rel, e]));
@@ -333,6 +394,8 @@ async function syncFolder(folder: SyncFolder, who: string): Promise<{
   const all = new Set([...localMap.keys(), ...remoteMap.keys()]);
 
   let conflicts = 0;
+  /** 이번 주기에 완료하지 못한 파일 수 — 하나라도 있으면 "최신" 이라 하지 않는다 */
+  let failed = 0;
   let done = 0;
   let bytes = 0;
   const total = all.size;
@@ -362,19 +425,15 @@ async function syncFolder(folder: SyncFolder, who: string): Promise<{
       if (l && !r) {
         // 로컬에만 존재한다. 신규 파일이거나 서버에서 삭제된 파일이다.
         // 삭제 전파는 v2 대상이므로 후자도 업로드한다 — 삭제하지 않는다.
-        if (await upload(localRoot, remoteRoot, rel)) {
-          const st = await fs.stat(path.join(localRoot, rel));
-          snap[rel] = {
-            localMtime: Math.floor(st.mtimeMs),
-            localSize: st.size,
-            remoteMtime: Math.floor(st.mtimeMs),
-            remoteSize: st.size,
-          };
-          bytes += st.size;
-        }
+        const uploaded = await upload(localRoot, remoteRoot, rel);
+        if (uploaded) {
+          snap[rel] = uploaded;
+          bytes += uploaded.localSize;
+        } else failed += 1;
       } else if (!l && r) {
         // 서버에만 존재한다. 마찬가지로 로컬에서 삭제된 파일일 수 있으나 다운로드한다.
-        if (await download(localRoot, remoteRoot, rel)) {
+        if (!(await download(localRoot, remoteRoot, rel))) failed += 1;
+        else {
           const st = await fs.stat(path.join(localRoot, rel));
           snap[rel] = {
             localMtime: Math.floor(st.mtimeMs),
@@ -391,26 +450,37 @@ async function syncFolder(folder: SyncFolder, who: string): Promise<{
            * 서버 사본을 원래 이름으로 다운로드하고, 로컬 사본은 이름을 변경해 보존한 뒤 업로드한다.
            * 이로써 어느 쪽도 유실되지 않으며, 두 사본이 양쪽에 모두 존재하게 된다.
            */
-          const copy = conflictName(rel, who);
-          await fs.rename(path.join(localRoot, rel), path.join(localRoot, copy));
-          await download(localRoot, remoteRoot, rel);
-          await upload(localRoot, remoteRoot, copy);
           conflicts += 1;
-          handlers?.onConflict(folder.name, path.posix.basename(rel), path.posix.basename(copy));
-          delete snap[rel];
-          delete snap[copy];
-        } else if (localChanged) {
-          if (await upload(localRoot, remoteRoot, rel)) {
-            snap[rel] = {
-              localMtime: l.mtime,
-              localSize: l.size,
-              remoteMtime: l.mtime,
-              remoteSize: l.size,
-            };
-            bytes += l.size;
+          // 내려받기 실패가 반복되어도 매번 같은 편집본을 복제하지 않는다.
+          const buf = await downloadBytes(remoteRoot, rel);
+          if (!buf) { failed += 1; continue; }
+          const copy = await saveConflictCopy(localRoot, rel, who, remoteMap);
+          const dest = path.join(localRoot, rel);
+          try {
+            await replaceFile(dest, buf);
+          } catch (e) {
+            // 원본이 열려 있어 교체하지 못했다 — 원본은 그대로이므로 방금 생성한 사본만 제거한다(남기면 주기마다 사본이 늘어난다)
+            await fs.rm(path.join(localRoot, copy), { force: true });
+            throw e;
           }
+          handlers?.onConflict(folder.name, path.posix.basename(rel), path.posix.basename(copy));
+          const st = await fs.stat(dest);
+          snap[rel] = {
+            localMtime: Math.floor(st.mtimeMs), localSize: st.size,
+            remoteMtime: r.mtime, remoteSize: r.size,
+          };
+          const uploaded = await upload(localRoot, remoteRoot, copy);
+          if (uploaded) snap[copy] = uploaded;
+          else failed += 1;
+        } else if (localChanged) {
+          const uploaded = await upload(localRoot, remoteRoot, rel);
+          if (uploaded) {
+            snap[rel] = uploaded;
+            bytes += uploaded.localSize;
+          } else failed += 1;
         } else if (remoteChanged) {
-          if (await download(localRoot, remoteRoot, rel)) {
+          if (!(await download(localRoot, remoteRoot, rel))) failed += 1;
+          else {
             const st = await fs.stat(path.join(localRoot, rel));
             snap[rel] = {
               localMtime: Math.floor(st.mtimeMs),
@@ -431,13 +501,18 @@ async function syncFolder(folder: SyncFolder, who: string): Promise<{
         }
       }
     } catch (e) {
+      if (e instanceof SyncStopped) {
+        await saveSnapshot(folder.id, snap);
+        throw e;
+      }
+      failed += 1;
       console.warn('[sync] 파일 실패:', folder.name, rel, e);
     }
   }
 
   await saveSnapshot(folder.id, snap);
   return {
-    state: conflicts > 0 ? 'conflict' : 'up_to_date',
+    state: failed > 0 ? 'error' : conflicts > 0 ? 'conflict' : 'up_to_date',
     conflicts,
     bytes: locals.reduce((a, e) => a + e.size, 0),
   };
@@ -449,6 +524,8 @@ async function syncFolder(folder: SyncFolder, who: string): Promise<{
 export async function syncNow(who: string): Promise<void> {
   if (running) return;
   running = true;
+  const mine = epoch;
+  runEpoch = mine;
   try {
     const settings = await loadSync();
     for (const folder of settings.folders) {
@@ -467,6 +544,7 @@ export async function syncNow(who: string): Promise<void> {
           bytes: r.bytes,
         });
       } catch (e) {
+        if (e instanceof SyncStopped) return;
         console.warn('[sync] 폴더 실패:', folder.name, e);
         folder.state = 'error';
         handlers?.onProgress({
@@ -479,6 +557,7 @@ export async function syncNow(who: string): Promise<void> {
         });
       }
     }
+    if (mine !== epoch) return; // 정지된 이후에는 이전 사용자의 목록을 다시 기록하지 않는다
     await saveSync(settings);
   } finally {
     running = false;
@@ -496,6 +575,7 @@ export function startSync(who: string): void {
 
 export function stopSync(): void {
   stopped = true;
+  epoch += 1;
   if (timer) clearInterval(timer);
   timer = null;
 }

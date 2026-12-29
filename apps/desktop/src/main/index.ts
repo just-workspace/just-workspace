@@ -11,11 +11,14 @@ import {
   ipcMain,
   session,
   shell as electronShell,
+  webContents,
 } from 'electron';
 import os from 'node:os';
-import { CONFIG } from './config';
-import { broker, cancelSignIn, CancelledError, signIn, verifyServer } from './auth';
+import path from 'node:path';
+import { CONFIG, isServerUrl } from './config';
+import { broker, cancelSignIn, CancelledError, serverFeatures, signIn, verifyServer } from './auth';
 import { isSecure } from './auth/keychain';
+import { clearWebSession } from './auth/webSession';
 import { setAutoStart, startedHidden } from './autostart';
 import { createTray, destroyTray, getTray, setTrayUnread } from './tray';
 import {
@@ -39,19 +42,23 @@ import {
   loadSync,
   patchSync,
   removeFolder,
+  setAsideSyncForNewOwner,
   type SyncSettings,
 } from './sync/config';
 import { setEngineHandlers, startSync, stopSync, syncNow } from './sync/engine';
+import { checkOwner, setOwner } from './owner';
 import { openSharePicker, registerPickerIpc, resolveSource } from './windows/sharePicker';
 import {
   fitShareBar,
   getShareState,
   hideShareBar,
   isShareBarOpen,
+  setCaptureActive,
   setShareState,
-  showShareBar,
+  stopCaptures,
 } from './windows/shareBar';
 import {
+  actionToast,
   activateToast,
   destroyToasts,
   dismissToast,
@@ -65,6 +72,8 @@ import {
 import { ShellWindow, type Bounds } from './windows/shell';
 import { registerNativeAudioIpc, shutdownNativeAudio } from './nativeAudio/ipc';
 import { RemoteHost, type RemotePrefs } from './remote/host';
+import { QuickService } from './quick/service';
+import { jobNotice } from './quick/jobNotice';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const remoteInput = require('../../native/remote-input.js') as typeof import('../../native/remote-input');
 
@@ -100,6 +109,22 @@ installContextMenu();
 
 let loginWin: BrowserWindow | null = null;
 let shellWin: ShellWindow | null = null;
+
+/**
+ * 퀵런처·전역 단축키·화면 캡처(quick/service.ts). 앱 창을 열어야 하는 경우 아래 함수를 호출한다.
+ * 단축키는 서버에서 AI 를 사용할 수 있음을 확인한 후에만 등록한다(refreshQuick).
+ */
+const quick = new QuickService({
+  userDataDir: app.getPath('userData'),
+  shellViewId: () => shellWin?.viewId ?? -1,
+  openInApp: (p) => void openInApp(p),
+  openRecent: () => void openRecentConversation(),
+  signedIn: () => broker.state === 'signed-in',
+  showApp: () => {
+    if (shellWin || loginWin) focusExisting();
+    else showLogin();
+  },
+});
 /** 트레이 "종료" 로만 true 가 된다. 창의 X 는 숨김 동작일 뿐이다. */
 let quitting = false;
 
@@ -193,6 +218,33 @@ async function showShell(): Promise<void> {
   }
 }
 
+/** 본문 창을 앞으로 가져와 해당 앱 경로를 연다(퀵런처 "앱에서 이어 보기"·긴 작업 알림 버튼). 창이 없으면 먼저 표시한다 */
+async function openInApp(appPath: string): Promise<void> {
+  if (!shellWin) {
+    if (broker.state !== 'signed-in') return showLogin();
+    await showShell();
+  }
+  shellWin?.navigate(appPath);
+  focusExisting();
+}
+
+/** 최근 대화 열기 단축키 — 가장 최근 AI 대화. 목록을 받지 못하면 AI 화면만 연다 */
+async function openRecentConversation(): Promise<void> {
+  let target = '/ai';
+  try {
+    const token = await broker.getAccessToken();
+    const res = await fetch(`${CONFIG.serverUrl}/api/ai/conversations`, { headers: { Authorization: `Bearer ${token}` } });
+    if (res.ok) {
+      const r = (await res.json()) as { conversations?: Array<{ id: string }> };
+      const id = r.conversations?.[0]?.id;
+      if (id) target = `/ai?c=${encodeURIComponent(id)}`;
+    }
+  } catch {
+    /* 목록 없이 AI 화면으로 */
+  }
+  await openInApp(target);
+}
+
 /** 회의 방 창을 연다. 세션은 셸 본문과 동일한 방식으로 연결한다. */
 async function openMeeting(room: string): Promise<void> {
   const target = await sessionTarget(`/meetings/room/${encodeURIComponent(room)}`);
@@ -276,6 +328,82 @@ async function sendReply(t: Toast, text: string): Promise<void> {
   }
 }
 
+/** 동기화 폴더별 마지막 상태 — 트레이 표시는 전체 폴더의 상태를 종합하여 결정한다 */
+const syncFolderStates = new Map<string, string>();
+
+/** 소유 계정 확인 결과(로그인 세션마다 한 번). 로그아웃하면 초기화한다. */
+let ownerOk = false;
+let ownerChecking: Promise<boolean> | null = null;
+/** 로그아웃할 때마다 증가한다 — 로그아웃 전에 시작된 확인의 결과를 다음 로그인에 적용하지 않는다 */
+let ownerGen = 0;
+
+/**
+ * 로그인한 사용자가 이 설치본의 이전 사용자와 같은지 확인한다.
+ * 다르면 이전 사용자의 동기화 폴더 목록·스냅샷은 별도 이름으로 보관하고 원격 기기 자격·허용 설정은 삭제한 뒤 통지한다.
+ * 사용자를 확인할 수 없으면(오프라인) false — 다음 토큰 갱신 시 다시 시도한다. 그동안 동기화·원격은 시작하지 않는다.
+ */
+function ensureOwner(): Promise<boolean> {
+  if (ownerOk) return Promise.resolve(true);
+  if (ownerChecking) return ownerChecking;
+  const gen = ownerGen;
+  const check: Promise<boolean> = (async () => {
+    // 이전 세션의 사용자 id 가 남아 있으면 오프라인일 때 이전 사용자로 오판한다 — 초기화한 뒤 새로 조회한다
+    shellState.userId = '';
+    await loadMe();
+    const uid = shellState.userId;
+    if (!uid || gen !== ownerGen) return false;
+    if ((await checkOwner(uid)) === 'switched') {
+      stopSync();
+      syncFolderStates.clear();
+      await setAsideSyncForNewOwner();
+      await remoteHost.resetForNewOwner();
+      await setOwner(uid);
+      showToast({
+        id: `owner-${Date.now()}`,
+        kind: 'sync',
+        at: Date.now(),
+        title: '다른 계정으로 로그인했습니다',
+        body: '이 PC 의 이전 계정 동기화 폴더 목록과 원격 접속 설정을 이어 쓰지 않습니다. 필요하면 설정에서 다시 켜십시오.',
+      });
+    }
+    if (gen !== ownerGen) return false;
+    ownerOk = true;
+    return true;
+  })().catch((e) => {
+    console.warn('[owner] 확인 실패', e);
+    return false;
+  }).finally(() => { if (ownerChecking === check) ownerChecking = null; });
+  ownerChecking = check;
+  return check;
+}
+
+/** 동기화 목록·원격 설정을 변경하기 전에 소유 계정을 확인한다. 확인 전에는 파일에 이전 사용자의 값이 남아 있을 수 있다 */
+async function requireOwner(): Promise<void> {
+  if (!(await ensureOwner())) throw new Error('로그인한 계정을 확인하지 못했습니다. 서버 연결을 확인한 후 다시 시도하십시오.');
+}
+
+/**
+ * 퀵런처·전역 단축키의 사용 여부 — 서버가 화면을 제공하고(기능 플래그 desktop.quick) 이 사용자가 AI 를 사용할 수 있는 경우에만 활성화한다.
+ * 1.1.0 이하의 서버나 AI 를 설치하지 않은 서버에서는 다른 앱의 단축키를 점유하지 않는다. 서버에 연결할 수 없으면 현재 상태를 유지한다.
+ */
+async function refreshQuick(): Promise<void> {
+  const gen = ownerGen;
+  const caps = await serverFeatures();
+  if (!caps) return;
+  let on = caps.includes('desktop.quick');
+  if (on) {
+    try {
+      const token = await broker.getAccessToken();
+      const res = await fetch(`${CONFIG.serverUrl}/api/ai/conversations`, { headers: { Authorization: `Bearer ${token}` } });
+      if (res.status === 403 || res.status === 404) on = false;
+      else if (!res.ok) return;
+    } catch {
+      return;
+    }
+  }
+  if (gen === ownerGen) quick.setAvailable(on);
+}
+
 /** 설정에서 자동 시작이 활성화된 경우에만 동기화를 실행한다. */
 async function startSyncIfEnabled(): Promise<void> {
   const s = await loadSync();
@@ -283,13 +411,49 @@ async function startSyncIfEnabled(): Promise<void> {
   startSync(shellState.displayName || '나');
 }
 
+const RESTORE_RETRY_MS = 15_000;
+
+/** 서버에 연결될 때까지 세션 복원을 다시 시도한다. 연결되면 열려 있던 창을 다시 로드한다 */
+function retryRestore(): void {
+  setTimeout(() => {
+    void broker.restore().then(async (r) => {
+      if (r === 'offline') return retryRestore();
+      if (r === 'signed-in' && shellWin) {
+        const visible = shellWin.win.isVisible();
+        shellWin.destroy();
+        shellWin = null;
+        if (visible) await showShell();
+      }
+    });
+  }, RESTORE_RETRY_MS);
+}
+
+/** 사용자의 로그아웃. 화면 정리는 상태 구독자가 afterSignedOut 으로 수행한다 */
 async function signOut(): Promise<void> {
   await broker.signOut();
+  await afterSignedOut();
+}
+
+let signedOutCleanup: Promise<void> | null = null;
+
+/**
+ * 로그아웃 후의 정리. 사용자의 로그아웃뿐 아니라 서버가 토큰을 거부한 경우(기기 해지, 비밀번호 변경)에도 수행한다 —
+ * 앱의 토큰만 삭제하면 본문 웹은 세션 쿠키로 로그인된 상태로 남는다.
+ */
+function afterSignedOut(): Promise<void> {
+  signedOutCleanup ??= cleanUpSignedOut().finally(() => { signedOutCleanup = null; });
+  return signedOutCleanup;
+}
+
+async function cleanUpSignedOut(): Promise<void> {
+  quick.signedOut();
   stopEvents();
   stopSync();
   closeMeeting();
   shellWin?.destroy();
   shellWin = null;
+  // 본문 웹의 로그인(세션 쿠키)·저장소도 삭제한다 — 다음 사용자의 화면이 이전 사용자 계정으로 열리지 않게 한다(webSession.ts)
+  await clearWebSession();
   setTrayUnread(0, null);
   showLogin();
 }
@@ -299,6 +463,8 @@ async function signOut(): Promise<void> {
 function register(): void {
   // 하이레조(네이티브 오디오) — 임베드 웹뷰의 window.jwNativeAudio 가 호출한다
   registerNativeAudioIpc();
+  // 퀵런처·단축키·캡처·데스크톱 설정 — 웹의 window.jwDesktop 이 호출한다
+  quick.registerIpc();
   ipcMain.handle('app:info', async () => ({
     version: app.getVersion(),
     productName: app.getName(),
@@ -346,11 +512,12 @@ function register(): void {
   // 셸(또는 임베드된 웹 앱)이 공유를 시작하면 피커를 표시하고, 선택된 소스 id 를
   // 반환한다. 실제 캡처는 해당 id 로 렌더러가 getUserMedia 를 호출하는 쪽에서 수행한다 —
   // 메인은 소스만 결정한다.
-  ipcMain.handle('share:start', async (_e, context: string) => {
-    const picked = await openSharePicker(shellWin?.win ?? null, context);
-    if (!picked) return null;
-    showShareBar();
-    return picked;
+  ipcMain.handle('share:start', (_e, context: string) => openSharePicker(shellWin?.win ?? null, context));
+
+  ipcMain.on('share:active', (e, active: boolean) => {
+    if (e.senderFrame !== e.sender.mainFrame || !isServerUrl(e.sender.getURL())) return;
+    if (e.sender.id !== shellWin?.viewId && e.sender !== getMeetingWindow()?.webContents) return;
+    setCaptureActive(e.sender, active);
   });
 
   ipcMain.on('share:ready', (e) => {
@@ -361,11 +528,7 @@ function register(): void {
     fitShareBar(size),
   );
 
-  ipcMain.on('share:stop', () => {
-    hideShareBar();
-    // 실제 트랙 정지는 미디어를 보유한 쪽(임베드 뷰)이 수행한다.
-    shellWin?.win.webContents.send('share:stopped');
-  });
+  ipcMain.on('share:stop', (e) => stopCaptures(e.sender));
 
   ipcMain.on('share:toggle', (_e, what: 'mic' | 'camera') => {
     const cur = getShareState();
@@ -382,22 +545,37 @@ function register(): void {
   // ── 설정 · 동기화 ──
   // 원격 데스크톱(내 기기) — 설정 창의 "원격 접속" 영역. 플러그인이 없으면 available=false 로 영역을 숨긴다
   ipcMain.handle('remote:status', () => remoteHost.status());
-  ipcMain.handle('remote:patch', (_e, p: Partial<RemotePrefs>) => remoteHost.setPrefs({
-    ...(typeof p?.allowRemote === 'boolean' ? { allowRemote: p.allowRemote } : {}),
-    ...(typeof p?.unattended === 'boolean' ? { unattended: p.unattended } : {}),
-  }));
+  ipcMain.handle('remote:patch', async (_e, p: Partial<RemotePrefs>) => {
+    await requireOwner();
+    return remoteHost.setPrefs({
+      ...(typeof p?.allowRemote === 'boolean' ? { allowRemote: p.allowRemote } : {}),
+      ...(typeof p?.unattended === 'boolean' ? { unattended: p.unattended } : {}),
+    });
+  });
   ipcMain.handle('remote:rename', (_e, name: unknown) => remoteHost.rename(typeof name === 'string' ? name : ''));
   ipcMain.handle('remote:recent', () => remoteHost.recent(3));
-  ipcMain.handle('remote:unregister', () => remoteHost.unregister());
+  ipcMain.handle('remote:unregister', async () => {
+    await requireOwner();
+    return remoteHost.unregister();
+  });
   ipcMain.handle('sync:load', () => loadSync());
-  ipcMain.handle('sync:patch', (_e, p: Partial<SyncSettings>) => patchSync(p));
-  ipcMain.handle('sync:remove-folder', (_e, id: string) => removeFolder(id));
+  ipcMain.handle('sync:patch', async (_e, p: Partial<SyncSettings>) => {
+    await requireOwner();
+    return patchSync(p);
+  });
+  ipcMain.handle('sync:remove-folder', async (_e, id: string) => {
+    await requireOwner();
+    syncFolderStates.delete(id);
+    return removeFolder(id);
+  });
   /** 즉시 1회 실행한다. 설정 창의 상태 카드와 트레이 메뉴가 호출한다. */
   ipcMain.handle('sync:now', async () => {
+    await requireOwner();
     await syncNow(shellState.displayName || '나');
     return loadSync();
   });
   ipcMain.handle('sync:pick-folder', async (e) => {
+    await requireOwner();
     const owner = BrowserWindow.fromWebContents(e.sender);
     const s = await loadSync();
     const opts: Electron.OpenDialogOptions = {
@@ -436,6 +614,9 @@ function register(): void {
   ipcMain.on('toast:activate', (_e, id: string) => activateToast(id));
   ipcMain.on('toast:reply', (_e, p: { id: string; text: string }) =>
     replyToast(p.id, p.text),
+  );
+  ipcMain.on('toast:action', (_e, p: { id: string; action: string }) =>
+    actionToast(String(p?.id ?? ''), String(p?.action ?? '')),
   );
 
   // ── 트레이 메뉴 ──
@@ -494,7 +675,7 @@ app.whenReady().then(async () => {
   registerPickerIpc();
 
   // 로그인 상태가 자동 시작 여부를 결정한다. 로그아웃된 앱이 부팅 시 기동할 이유는 없다.
-  broker.setStateListener((s) => setAutoStart(s === 'signed-in'));
+  broker.addStateListener((s) => setAutoStart(s === 'signed-in'));
 
   // 마이크·카메라·화면·알림 권한은 서버 출처에만 허용한다. 모든 창이 이 세션 하나를 사용한다
   // (permissions.ts 주석 참고 — 창마다 별도로 등록하면 서로 덮어쓴다).
@@ -514,15 +695,22 @@ app.whenReady().then(async () => {
     },
   );
 
-  /*
-   * 웹앱이 `getDisplayMedia()` 를 호출하면 브라우저 기본 피커 대신 자체 피커를 표시한다.
-   *
-   * 임베드 뷰에 프리로드 없이 화면 공유를 연결하는 유일한 경로이다 — 웹앱은
-   * 표준 API 를 호출하고, 제공할 화면은 셸이 결정한다.
-   */
+  // 회의 창과 본문 웹뷰 양쪽에서 실제 트랙의 시작·종료를 확인한다.
+  session.defaultSession.registerPreloadScript({
+    type: 'frame', filePath: path.join(__dirname, '../preload/share.js'),
+    includeGlobs: [`${new URL(CONFIG.serverUrl).origin}/*`],
+  });
   session.defaultSession.setDisplayMediaRequestHandler(
-    async (_req, callback) => {
-      const owner = getMeetingWindow() ?? shellWin?.win ?? null;
+    async (req, callback) => {
+      const frame = req.frame;
+      const wc = frame && webContents.fromFrame(frame);
+      const meeting = getMeetingWindow();
+      if (!wc || frame !== wc.mainFrame || !isServerUrl(frame.url)
+          || (wc !== meeting?.webContents && wc.id !== shellWin?.viewId)) {
+        callback({});
+        return;
+      }
+      const owner = wc === meeting?.webContents ? meeting : shellWin?.win ?? null;
       const picked = await openSharePicker(owner, '회의 참가자가 보게 됩니다');
       if (!picked) {
         // 빈 응답 = 사용자 취소. 웹앱은 NotAllowedError 를 수신한다.
@@ -530,11 +718,10 @@ app.whenReady().then(async () => {
         return;
       }
       const source = await resolveSource(picked.sourceId);
-      if (!source) {
+      if (!source || wc.isDestroyed() || req.frame !== frame) {
         callback({});
         return;
       }
-      showShareBar();
       callback({
         video: source,
         // 'loopback' = 시스템 소리. Windows 에서만 유효하다.
@@ -549,6 +736,9 @@ app.whenReady().then(async () => {
 
   setTrayMenuStateSource(trayMenuState);
   createTray();
+
+  // 전역 단축키 설정을 읽는다. 등록은 로그인 후 서버의 AI 사용 여부를 확인한 다음에 한다(refreshQuick)
+  await quick.start().catch((e) => console.warn('[quick] 설정을 읽지 못함', e));
 
   /*
    * ── 이벤트 → 토스트 ──
@@ -595,6 +785,13 @@ app.whenReady().then(async () => {
         if (channelId && (await ruleFor(decodeURIComponent(channelId))) === 'off') return;
 
         const id = `n-${n.id ?? Date.now()}`;
+        // 긴 작업 완료 — 30초 넘은 것만 [열기]·[폴더에서 보기] 알림, 짧거나 꺼 두었으면 표시하지 않는다
+        const jn = jobNotice(n, quick.current()?.longTaskNotify ?? true);
+        if (jn === 'skip') return;
+        if (jn) {
+          showToast({ id, kind: 'job', at: Date.now(), title: jn.title, body: jn.body, failed: jn.failed, actions: jn.actions, deepLink: link });
+          return;
+        }
         if (n.type === 'mention' || n.type === 'thread_reply') {
           showToast({
             id,
@@ -629,7 +826,11 @@ app.whenReady().then(async () => {
     onProgress: (p) => {
       // 설정 창이 열려 있으면 즉시 반영한다. 없으면 다음에 열 때 파일에서 읽는다.
       settingsWindow()?.webContents.send('sync:progress', p);
-      shellState.sync = p.state === 'conflict' ? 'error' : p.state === 'syncing' ? 'syncing' : 'up_to_date';
+      // 폴더별 상태를 종합하여 트레이에 하나로 보인다 — 마지막 폴더의 상태가 앞 폴더의 오류를 덮지 않게
+      syncFolderStates.set(p.folderId, p.state);
+      const all = [...syncFolderStates.values()];
+      shellState.sync = all.some((s) => s === 'error' || s === 'conflict') ? 'error'
+        : all.some((s) => s === 'syncing') ? 'syncing' : 'up_to_date';
       pushTrayMenu();
     },
     onConflict: (folderName, fileName, copyName) => {
@@ -653,26 +854,39 @@ app.whenReady().then(async () => {
     },
     // 답장은 메인이 직접 송신한다(토큰은 메인 밖으로 전달되지 않는다). 실패 시 토스트로 통지한다.
     onReply: (t, text) => void sendReply(t, text),
+    onAction: (_t, p) => void openInApp(p),
   });
 
-  broker.setStateListener((s) => {
+  broker.addStateListener((s) => {
     if (s === 'signed-in') {
       startEvents();
-      void startSyncIfEnabled();
-      void remoteHost.start().catch((e) => console.warn('[remote] 시작 실패', e));
+      void refreshQuick();
+      // 동기화·원격 접속은 이 설치본의 소유 계정이 확인된 뒤에만 활성화한다(계정 전환 시 이전 사용자 것 재사용 방지)
+      void ensureOwner().then((ok) => {
+        if (!ok) return;
+        void startSyncIfEnabled();
+        void remoteHost.start().catch((e) => console.warn('[remote] 시작 실패', e));
+      });
     } else {
+      ownerGen += 1;
+      ownerOk = false;
+      ownerChecking = null;
+      syncFolderStates.clear();
       stopEvents();
       stopSync();
       void remoteHost.stop();
+      void afterSignedOut();
     }
   });
 
   const restored = await broker.restore();
-  if (restored) {
+  if (restored === 'signed-out') {
+    showLogin();
+  } else {
     // 자동 시작으로 기동한 경우 창을 열지 않는다. 트레이에만 상주한다.
     if (!startedHidden()) await showShell();
-  } else {
-    showLogin();
+    // 부팅 직후 네트워크가 준비되지 않은 경우 등 — 로그인을 유지하고 연결될 때까지 다시 시도한다
+    if (restored === 'offline') retryRestore();
   }
 });
 
@@ -680,6 +894,7 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => {});
 
 app.on('before-quit', () => {
+  quick.stop();
   void remoteHost.stop();
   void shutdownNativeAudio();
   quitting = true;

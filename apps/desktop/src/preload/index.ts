@@ -129,6 +129,15 @@ const api = {
     cancel: () => ipcRenderer.send('picker:cancel'),
   },
 
+  // ── 화면 캡처 선택(전체 화면 창) ──
+  capture: {
+    load: (): Promise<{ mode: 'screen' | 'window' | 'region'; image: string; width: number; height: number } | null> =>
+      ipcRenderer.invoke('capture:load'),
+    windows: (): Promise<Array<{ id: string; name: string; thumbnail: string }>> => ipcRenderer.invoke('capture:windows'),
+    choose: (c: { mode: 'screen' | 'window' | 'region'; rect?: Rect; windowId?: string }) => ipcRenderer.send('capture:choose', c),
+    cancel: () => ipcRenderer.send('capture:cancel'),
+  },
+
   // ── 공유 중 플로팅 바 (항상 위, 별도 창) ──
   share: {
     /**
@@ -172,6 +181,8 @@ const api = {
     dismiss: (id: string) => ipcRenderer.send('toast:dismiss', id),
     activate: (id: string) => ipcRenderer.send('toast:activate', id),
     reply: (id: string, text: string) => ipcRenderer.send('toast:reply', { id, text }),
+    /** 긴 작업 알림의 [열기]·[폴더에서 보기] */
+    action: (id: string, action: string) => ipcRenderer.send('toast:action', { id, action }),
     onList: (fn: (list: unknown[]) => void) => {
       ipcRenderer.on('toast:list', (_e, list: unknown[]) => fn(list));
     },

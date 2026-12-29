@@ -105,3 +105,22 @@ export async function patchSync(patch: Partial<SyncSettings>): Promise<SyncSetti
   const s = await loadSync();
   return saveSync({ ...s, ...patch });
 }
+
+/**
+ * 이 PC 에 다른 워크스페이스 계정으로 로그인했다 — 이전 사용자의 동기화 폴더 목록·스냅샷을 승계하지 않는다.
+ * 삭제하지 않고 옆으로 보관한다(sync.json.prev-<시각>, sync-state.prev-<시각>). 로컬 폴더의 파일은 건드리지 않는다.
+ * 호출 전에 동기화를 중지하여야 한다(stopSync).
+ */
+export async function setAsideSyncForNewOwner(): Promise<void> {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const dir = app.getPath('userData');
+  for (const name of ['sync.json', 'sync-state']) {
+    try {
+      await fs.rename(path.join(dir, name), path.join(dir, `${name}.prev-${stamp}`));
+    } catch (e) {
+      // 없는 파일은 무시한다. 그 밖의 실패(잠김 등)는 호출부로 전달한다 — 무시하면 이전 사용자의 목록이 새 계정으로 동기화된다
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    }
+  }
+  cache = null;
+}

@@ -35,10 +35,20 @@ class TokenBroker {
   private tokens: Tokens | null = null;
   /** 진행 중인 갱신. 동시 호출자는 이를 공유한다 — 큐가 아닌 병합 방식. */
   private inFlight: Promise<Tokens> | null = null;
-  private onStateChange: ((s: AuthState) => void) | null = null;
+  /**
+   * 상태 변화 구독자들. 0.5.11 까지는 하나만 저장하여 나중 등록이 앞의 것(자동 시작 등록)을 덮어썼다.
+   * 등록 순서대로 호출하고, 한 구독자의 예외가 다른 구독자를 막지 않도록 한다.
+   */
+  private listeners: Array<(s: AuthState) => void> = [];
 
-  setStateListener(fn: (s: AuthState) => void) {
-    this.onStateChange = fn;
+  addStateListener(fn: (s: AuthState) => void) {
+    this.listeners.push(fn);
+  }
+
+  private onStateChange(s: AuthState) {
+    for (const fn of this.listeners) {
+      try { fn(s); } catch (e) { console.warn('[auth] 상태 구독자 오류', e); }
+    }
   }
 
   /** 로그인 직후 호출. 리프레시 토큰을 OS 저장소에 저장한다. */
@@ -49,20 +59,21 @@ class TokenBroker {
       scope,
     };
     await saveRefreshToken(refreshToken);
-    this.onStateChange?.('signed-in');
+    this.onStateChange('signed-in');
   }
 
-  /** 저장된 리프레시 토큰이 있으면 세션을 복원한다. */
-  async restore(): Promise<boolean> {
-    const rt = await loadRefreshToken();
-    if (!rt) return false;
+  /**
+   * 저장된 리프레시 토큰이 있으면 세션을 복원한다.
+   *   signed-out  토큰이 없거나, 만료·폐기되었다(서버가 거부하면 doRefresh 가 저장된 토큰을 삭제한다)
+   *   offline     서버에 연결할 수 없거나 서버 오류이다. 토큰은 유지하므로 연결된 후 다시 시도한다
+   */
+  async restore(): Promise<'signed-in' | 'signed-out' | 'offline'> {
+    if (!(await loadRefreshToken())) return 'signed-out';
     try {
       await this.refresh();
-      return true;
+      return 'signed-in';
     } catch {
-      // 토큰이 만료되었거나 서버가 폐기한 상태. 별도 통지 없이 로그아웃 상태로 전환한다.
-      await this.signOut();
-      return false;
+      return (await loadRefreshToken()) ? 'offline' : 'signed-out';
     }
   }
 
@@ -136,14 +147,14 @@ class TokenBroker {
       expiresAt: Date.now() + json.expires_in * 1000,
       scope: json.scope ?? '',
     };
-    this.onStateChange?.('signed-in');
+    this.onStateChange('signed-in');
     return this.tokens;
   }
 
   async signOut(): Promise<void> {
     this.tokens = null;
     await clearRefreshToken();
-    this.onStateChange?.('signed-out');
+    this.onStateChange('signed-out');
   }
 
   get state(): AuthState {

@@ -5,6 +5,7 @@
  *
  * 앱 내부 웹뷰에 로그인 폼을 표시하지 않는 이유는 loopback.ts 주석 참고.
  */
+import { createHash } from 'node:crypto';
 import { shell } from 'electron';
 import { CONFIG } from '../config';
 import { broker } from './broker';
@@ -95,16 +96,20 @@ export async function signIn(opts: SignInOptions): Promise<void> {
       throw new Error('리프레시 토큰이 발급되지 않았습니다 — 스코프 설정을 확인하십시오');
     }
     await broker.adopt(tok.access_token, tok.expires_in, tok.refresh_token, tok.scope ?? '');
-    await registerDevice(opts.appVersion, opts.deviceName);
+    await registerDevice(opts.appVersion, opts.deviceName, tok.refresh_token);
   } finally {
     active = null;
     listener.close();
   }
 }
 
-/** 기기 등록 — 실패해도 로그인은 유효하다. 목록에 표시되지 않을 뿐이다. */
-async function registerDevice(appVersion: string, deviceName: string): Promise<void> {
+/**
+ * 기기 등록 — 실패해도 로그인은 유효하다. 목록에 표시되지 않을 뿐이다.
+ * 발급받은 리프레시 토큰의 SHA-256 을 함께 전송한다(원문은 전송하지 않는다) — 서버가 이 기기만 선택하여 해지할 수 있게 한다.
+ */
+async function registerDevice(appVersion: string, deviceName: string, refreshToken: string): Promise<void> {
   try {
+    const refreshHash = createHash('sha256').update(refreshToken).digest('hex');
     const token = await broker.getAccessToken();
     const res = await fetch(`${CONFIG.serverUrl}/api/devices`, {
       method: 'POST',
@@ -116,6 +121,7 @@ async function registerDevice(appVersion: string, deviceName: string): Promise<v
         name: deviceName,
         platform: process.platform,
         app_version: appVersion,
+        refresh_token_hash: refreshHash,
       }),
     });
     if (!res.ok) {
@@ -143,6 +149,19 @@ export interface ServerCheck {
 export async function verifyServer(): Promise<ServerCheck> {
   const [verified, caps] = await Promise.all([verifyIssuer(), fetchCapabilities()]);
   return { verified, version: caps?.version ?? null, features: caps?.features ?? [] };
+}
+
+/** 서버의 기능 플래그. 조회하지 못하면 null, 해당 엔드포인트가 없는 구버전 서버이면 빈 배열 */
+export async function serverFeatures(): Promise<string[] | null> {
+  try {
+    const res = await fetch(`${CONFIG.serverUrl}/api/platform/capabilities`, { signal: AbortSignal.timeout(5_000) });
+    if (res.status === 404) return [];
+    if (!res.ok) return null;
+    const { features } = (await res.json()) as { features?: unknown };
+    return Array.isArray(features) ? features.filter((f): f is string => typeof f === 'string') : [];
+  } catch {
+    return null;
+  }
 }
 
 async function verifyIssuer(): Promise<boolean> {

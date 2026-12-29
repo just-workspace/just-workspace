@@ -8,6 +8,11 @@
 //  secureDesktop()           입력 데스크톱이 "Default" 가 아니면 true(UAC 동의 창·잠금 화면 = Winlogon).
 //                            일반 사용자 프로세스는 이때 캡처·주입이 차단된다 — 뷰어 통지 용도
 //  virtualScreen()           { x, y, w, h } 가상 데스크톱(물리 픽셀)
+//  elevated()                이 프로세스가 관리자 권한(상승된 토큰)으로 실행 중이면 true
+//  foregroundBlocked()       최상위 창의 프로세스 무결성 수준이 이 프로세스보다 높으면 true.
+//                            Windows UIPI 는 낮은 무결성 프로세스의 SendInput 을 높은 쪽 창에 전달하지 않으며,
+//                            실패를 반환값으로도 알리지 않는다 — 따라서 미리 확인하여 뷰어에 통지한다.
+//                            토큰을 읽을 수 없으면(보호 프로세스 등) 이 프로세스가 상승 상태가 아닐 때만 차단된 것으로 본다.
 // Ctrl+Alt+Del(SAS)은 SendInput 으로 송신할 수 없다(SendSAS + SYSTEM 서비스 필요) — 1단계 범위 밖.
 // 다른 OS 는 빌드만 가능한 스텁(supported() = false).
 #include <napi.h>
@@ -30,6 +35,39 @@ RECT VirtualRect() {
 
 bool Send(INPUT* in, UINT n) {
   return SendInput(n, in, sizeof(INPUT)) == n;
+}
+
+// 토큰의 무결성 수준 RID(SECURITY_MANDATORY_*_RID). 읽지 못하면 -1
+long IntegrityOf(HANDLE token) {
+  DWORD len = 0;
+  GetTokenInformation(token, TokenIntegrityLevel, nullptr, 0, &len);
+  if (len == 0 || len > 256) return -1;
+  BYTE buf[256];
+  if (!GetTokenInformation(token, TokenIntegrityLevel, buf, len, &len)) return -1;
+  auto* tml = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buf);
+  PSID sid = tml->Label.Sid;
+  if (!IsValidSid(sid)) return -1;
+  UCHAR n = *GetSidSubAuthorityCount(sid);
+  if (n == 0) return -1;
+  return static_cast<long>(*GetSidSubAuthority(sid, n - 1));
+}
+
+long SelfIntegrity() {
+  HANDLE t = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &t)) return -1;
+  long v = IntegrityOf(t);
+  CloseHandle(t);
+  return v;
+}
+
+bool SelfElevated() {
+  HANDLE t = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &t)) return false;
+  TOKEN_ELEVATION e{};
+  DWORD len = 0;
+  BOOL ok = GetTokenInformation(t, TokenElevation, &e, sizeof(e), &len);
+  CloseHandle(t);
+  return ok && e.TokenIsElevated != 0;
 }
 #endif
 
@@ -143,6 +181,41 @@ Napi::Value Key(const Napi::CallbackInfo& info) {
 #endif
 }
 
+Napi::Value Elevated(const Napi::CallbackInfo& info) {
+#ifdef _WIN32
+  return Napi::Boolean::New(info.Env(), SelfElevated());
+#else
+  return Napi::Boolean::New(info.Env(), false);
+#endif
+}
+
+Napi::Value ForegroundBlocked(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+#ifdef _WIN32
+  HWND w = GetForegroundWindow();
+  if (!w) return Napi::Boolean::New(env, false);
+  DWORD pid = 0;
+  GetWindowThreadProcessId(w, &pid);
+  if (!pid || pid == GetCurrentProcessId()) return Napi::Boolean::New(env, false);
+  long self = SelfIntegrity();
+  if (self < 0) return Napi::Boolean::New(env, false);
+  long other = -1;
+  HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (p) {
+    HANDLE t = nullptr;
+    if (OpenProcessToken(p, TOKEN_QUERY, &t)) {
+      other = IntegrityOf(t);
+      CloseHandle(t);
+    }
+    CloseHandle(p);
+  }
+  if (other < 0) return Napi::Boolean::New(env, self < SECURITY_MANDATORY_HIGH_RID);
+  return Napi::Boolean::New(env, other > self);
+#else
+  return Napi::Boolean::New(env, false);
+#endif
+}
+
 Napi::Value SecureDesktop(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
 #ifdef _WIN32
@@ -170,6 +243,8 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("wheel", Napi::Function::New(env, Wheel));
   exports.Set("key", Napi::Function::New(env, Key));
   exports.Set("secureDesktop", Napi::Function::New(env, SecureDesktop));
+  exports.Set("elevated", Napi::Function::New(env, Elevated));
+  exports.Set("foregroundBlocked", Napi::Function::New(env, ForegroundBlocked));
   return exports;
 }
 

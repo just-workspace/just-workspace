@@ -7,11 +7,11 @@
 <link rel="stylesheet" href="remote-ui.css">
 <style>
   html, body { height: 100%; overflow: hidden; background: hsl(var(--card)); }
-  body { display: flex; flex-direction: column; border: 1px solid hsl(var(--border)); border-radius: 12px; overflow: hidden; }
+  body { display: flex; flex-direction: column; border: 1px solid hsl(var(--border)); overflow: hidden; }
   .titlebar { height: 40px; padding: 0 16px; }
   .titlebar span { display: inline-flex; align-items: center; gap: 6px; }
   .titlebar .icon { width: 12px; height: 12px; }
-  main { flex: 1 1 auto; padding: 24px; display: flex; flex-direction: column; gap: 20px; min-height: 0; }
+  main { flex: 1 1 auto; padding: 24px; display: flex; flex-direction: column; gap: 20px; min-height: 0; overflow-y: auto; }
   h1 { margin: 0; font-size: 18px; line-height: 28px; font-weight: 600; }
   .who { display: flex; gap: 16px; align-items: flex-start; }
   .who .avatar { width: 56px; height: 56px; font-size: 22px; }
@@ -28,7 +28,8 @@
   .timer .row { display: flex; justify-content: space-between; font-size: 12px; line-height: 16px; color: hsl(var(--muted-foreground)); }
   .track { height: 4px; border-radius: 9999px; background: hsl(var(--muted)); overflow: hidden; }
   .track > div { height: 100%; background: hsl(var(--muted-foreground)); transition: width 1s linear; }
-  footer { display: flex; justify-content: flex-end; gap: 8px; padding: 16px 24px; border-top: 1px solid hsl(var(--border)); }
+  /* 버튼 줄은 줄어들지 않는다 — 창이 작아도 허용·거부는 늘 보인다 */
+  footer { flex: 0 0 auto; display: flex; justify-content: flex-end; gap: 8px; padding: 16px 24px; border-top: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
 </style>
 </head>
 <body>

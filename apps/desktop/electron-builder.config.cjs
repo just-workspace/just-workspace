@@ -73,7 +73,9 @@ module.exports = {
   npmRebuild: false,
   buildDependenciesFromSource: false,
   win: {
-    target: 'nsis',
+    // nsis = 일반 설치(사용자별 원클릭, `설치파일.exe /S` 로 무인 설치)
+    // msi  = 일괄 배포용(모든 사용자, Program Files) — `msiexec /i 파일.msi /qn` (Intune·SCCM·GPO, SYSTEM 계정 실행)
+    target: ['nsis', 'msi'],
     icon: 'assets/icon.png',
     signtoolOptions: { signingHashAlgorithms: ['sha256'] },
   },
@@ -101,7 +103,19 @@ module.exports = {
   directories: { output: 'release' },
   // 백엔드 /api/apps/desktop 이 storage/apps/ 에서 이 이름의 파일을 제공한다
   artifactName: 'workspace-desktop-setup.exe',
+  msi: {
+    // 백엔드 /api/apps/desktop-msi 가 storage/apps/ 에서 이 이름의 파일을 제공한다
+    artifactName: 'workspace-desktop.msi',
+    oneClick: true,
+    perMachine: true,
+    runAfterFinish: false,
+    createDesktopShortcut: true,
+    createStartMenuShortcut: true,
+    shortcutName: site.productName,
+  },
   nsis: {
+    // 최상위 artifactName 은 모든 대상에 적용되므로 msi 와 구분하여 다시 지정한다
+    artifactName: 'workspace-desktop-setup.exe',
     oneClick: true,
     perMachine: false,
     allowToChangeInstallationDirectory: false,

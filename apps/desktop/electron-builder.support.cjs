@@ -27,6 +27,6 @@ module.exports = {
   npmRebuild: false,
   buildDependenciesFromSource: false,
   win: { target: 'portable', icon: 'assets/icon.png' },
-  portable: { artifactName: 'remote-support.exe', requestExecutionLevel: 'user' },
+  portable: { artifactName: 'remote-support.exe', requestExecutionLevel: 'user', unpackDirName: true, splashImage: 'assets/support-splash.bmp' },
   directories: { output: 'release-support' },
 };

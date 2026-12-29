@@ -30,9 +30,31 @@ if (!app.requestSingleInstanceLock()) {
     const server = baked || (await savedServer());
     const ctl = new SupportController(server, remoteInput.load(), async (s) => {
       await fs.writeFile(SAVED(), JSON.stringify({ server: s }), { mode: 0o600 });
+    }, !!baked);
+    const win = ctl.open();
+    // 이미 실행 중인 상태에서 다시 실행하면 새 프로그램은 표시 없이 종료된다 — 기존 창을 앞으로 가져와 반응이 있음을 나타낸다
+    app.on('second-instance', () => {
+      if (win.isDestroyed()) return;
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.moveTop();
+      win.focus();
     });
-    ctl.open();
     app.on('window-all-closed', () => app.quit());
-    app.on('before-quit', () => { void ctl.shutdown(); });
+    let quitting = false;
+    let readyToQuit = false;
+    app.on('before-quit', (e) => {
+      if (readyToQuit) return;
+      e.preventDefault();
+      if (quitting) return;
+      quitting = true;
+      let timer: NodeJS.Timeout;
+      const timeout = new Promise<void>(resolve => { timer = setTimeout(resolve, 3000); });
+      void Promise.race([ctl.shutdown(), timeout]).catch(() => {}).finally(() => {
+        clearTimeout(timer);
+        readyToQuit = true;
+        app.quit();
+      });
+    });
   });
 }

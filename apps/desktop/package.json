@@ -1,6 +1,6 @@
 {
   "name": "just-workspace-desktop",
-  "version": "0.5.6",
+  "version": "0.5.12",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "description": "Just Workspace 데스크톱 클라이언트",
@@ -10,11 +10,12 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "npm run build && electron .",
     "start": "electron .",
-    "dist": "npm run build && node scripts/site.mjs --require && electron-builder --config electron-builder.config.cjs",
+    "check:remote-input": "node -e \"const p='native/build/Release/jw_remote_input.node'; if (!require('node:fs').statSync(p,{throwIfNoEntry:false})?.isFile()) { console.error(p+' missing'); process.exit(1) }\"",
+    "dist": "npm run check:remote-input && npm run build && node scripts/site.mjs --require && electron-builder --config electron-builder.config.cjs",
     "native:build": "node scripts/native-build.mjs",
     "native:build:node": "node scripts/native-build.mjs --runtime node",
     "test": "node --test \"tests/**/*.test.mjs\"",
-    "dist:support": "npm run build && electron-builder --config electron-builder.support.cjs"
+    "dist:support": "npm run check:remote-input && npm run build && electron-builder --config electron-builder.support.cjs"
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",

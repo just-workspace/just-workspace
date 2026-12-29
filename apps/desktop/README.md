@@ -36,7 +36,7 @@ src/main/        메인 프로세스 — 창·트레이·IPC·인증·폴더 동
     login.ts       600×700 프레임리스
     shell.ts       1440×900 + 서버 웹 WebContentsView(창 테두리 32px 아래 전부)
     그 밖           회의 창·화면 공유 고르기·알림·트레이 메뉴·설정
-src/preload/     contextBridge 로 노출하는 좁은 표면(index.ts = 앱 자체 창들, webview.ts = 서버 웹 화면: jwNativeAudio·jwShell 둘만, remote.ts = 원격 데스크톱 창)
+src/preload/     contextBridge 로 노출하는 좁은 표면(index.ts = 앱 자체 창들, webview.ts = 서버 웹 화면: jwNativeAudio·jwShell·jwDesktop 셋만, remote.ts = 원격 데스크톱 창)
 src/renderer/    앱이 직접 그리는 화면 — 로그인·창 테두리·트레이 메뉴·알림·설정·원격 데스크톱 동의 창과 막대
 src/runner/      원격 지원용 포터블 프로그램(plugins/remote-desktop)
 native/          Node-API 애드온 — 하이레조 오디오, 원격 데스크톱 입력
@@ -184,6 +184,43 @@ CI: `npm ci && npm run native:build && npm run build && npm test`(windows-latest
 - 오디오 장치가 없는 머신에서는 null 백엔드 + 결정적 신호(`testSignal: 'sweep'`)로 전체 경로를 시험한다. **exclusive 자체(장치 점유·포맷 협상)는 실제 오디오 인터페이스가 있어야 검증할 수 있다** —
   배포 전에 대상 장치에서 `node scripts/native-smoke.mjs --exclusive-try` 를 실행하여 확인한다.
 
+## 퀵런처·전역 단축키·화면 캡처·긴 작업 알림
+
+```
+src/main/quick/
+  accelerator.ts   단축키 문자열의 검사·정규화(보조 키 필수, Shift 단독·Esc 금지)
+  prefs.ts         이 기기의 설정(userData/desktop-prefs.json): 단축키 3개·캡처 기본 방식·긴 작업 알림
+  shortcuts.ts     globalShortcut 등록 관리 — register 실패 = 'conflict', 새 키를 입력받는 동안 전부 해제
+  captureGeom.ts   DIP → 물리 픽셀 영역, 다중 모니터의 소스 선택
+  jobNotice.ts     알림의 job(서버 clean_job) → 30초를 초과한 작업만 [열기]·[폴더에서 보기] 토스트
+  senders.ts       window.jwDesktop IPC 의 발신자 판정(본문 웹뷰 = 설정, 퀵런처 = 캡처·닫기·앱에서 열기)
+  service.ts       조립 — IPC 핸들러 jw-desktop:*
+src/main/windows/launcher.ts   항상 위 프레임리스 창. 화면은 웹 /desktop/quick, 서버에 연결할 수 없으면 renderer/quick-offline.html
+src/main/windows/capture.ts    커서가 있는 화면을 먼저 캡처한 후 renderer/capture.html 에서 화면 전체·창·영역 선택
+```
+
+- 단축키는 **서버의 기능 플래그 `desktop.quick`(AI 도우미 구역 설치)과 사용자의 AI 모듈 권한을 확인한 후에만** 등록한다.
+  1.1.0 이하의 서버, AI 를 설치하지 않은 서버, 로그아웃 상태에서는 다른 앱의 단축키를 점유하지 않는다.
+- 화면은 웹이 렌더링한다: 퀵런처 = `frontend-react/src/pages/desktop/quick.tsx`, 설정 = `pages/settings/desktop.tsx`(설정 › 데스크톱 앱,
+  앱 안에서만 메뉴에 표시한다).
+- 캡처 이미지는 메인에서 퀵런처로만 전달된다. [보내기] 시점에 `/api/ai/attachments` 로 처음 전송하며, 긴 변을 2560 이하로 축소한다.
+- 기본 단축키는 퀵런처 열기(`CommandOrControl+Shift+Space`) 하나이다. 나머지 두 동작은 지정하지 않은 상태가 기본값이다.
+- 답 길이(짧은 답/긴 답)는 `POST /api/ai/conversations/{id}/chat` 의 `answer_length` 로 전송한다.
+- 긴 작업 알림: 서버가 `create_notification(..., job={kind, duration_s, ok, folder})` 로 전달한 알림만 대상이다(문서 묶음·파일 압축).
+- 실제 기기에서만 확인할 수 있는 항목: 전역 단축키의 충돌, 배율이 서로 다른 다중 모니터의 영역 캡처, macOS 화면 기록 권한,
+  전체 화면 앱 위의 퀵런처 표시.
+
+## 계정 전환
+
+동기화 폴더 목록(`sync.json`)과 원격 기기의 자격(`remote-host.bin`)은 OS 사용자 프로필에 저장된다. 같은 PC 에서 다른 워크스페이스
+계정으로 로그인하면(`userData/owner.json` 의 사용자 id 와 비교) 다음과 같이 처리한다.
+
+- 이전 사용자의 동기화 목록·스냅샷은 `sync.json.prev-<시각>`·`sync-state.prev-<시각>` 으로 보관하고 새 계정에서 사용하지 않는다. 로컬 폴더의 파일은 변경하지 않는다.
+- 원격 접속의 기기 자격과 허용 설정을 삭제한다. 서버에 남은 기기는 이전 사용자가 자신의 기기 목록에서 해지한다.
+- 계정을 확인할 수 없으면(서버 연결 불가 등) 동기화·원격 접속을 시작하지 않고 설정 변경도 거부한다.
+- 로그아웃하거나 서버가 앱의 토큰을 거부하면(기기 해지, 비밀번호 변경) 진행 중인 동기화를 중단하고, 본문 웹의 세션 쿠키·저장소를 삭제하며, 서버의 웹 세션을 종료한다.
+- 서버에 연결할 수 없는 상태에서 시작하면 로그인을 유지하고 15초마다 다시 시도한다.
+
 ## 배포
 
 설치 파일은 `/api/apps/desktop` 으로 제공된다(다운로드 안내 페이지는 `/api/apps`).
@@ -194,6 +231,21 @@ JW_SERVER_URL=https://workspace.example.com npm run dist   # release/workspace-d
 scp release/workspace-desktop-setup.exe <user>@<서버>:/tmp/
 ssh <user>@<서버> 'docker cp /tmp/workspace-desktop-setup.exe ws-backend:/storage/apps/workspace-desktop-setup.exe && rm /tmp/workspace-desktop-setup.exe'
 ```
+
+`npm run dist` 는 두 가지 설치 파일을 생성한다.
+
+| 파일 | 설치 범위 | 무인 설치 | 제공 경로 |
+|---|---|---|---|
+| `workspace-desktop-setup.exe`(NSIS) | 사용자별(관리자 권한 불필요) | `workspace-desktop-setup.exe /S` | `/api/apps/desktop` |
+| `workspace-desktop.msi` | 모든 사용자(Program Files, 관리자 권한 필요) | `msiexec /i workspace-desktop.msi /qn` | `/api/apps/desktop-msi` |
+
+- MSI 는 Intune·SCCM·GPO 등을 통한 일괄 배포용이다. 저장소의 `apps/workspace-desktop.msi` 에 업로드하면 다운로드 안내 페이지와
+  관리 › 인프라 › 앱 빌드에 표시된다. 업로드하지 않으면 표시하지 않는다.
+- 같은 PC 에 두 형식을 함께 설치하지 않는다. 설치 위치와 제거 항목이 서로 다르므로 이전 형식을 먼저 제거한다. 사용자 데이터 폴더는 같으므로 로그인은 유지된다.
+- 두 형식 모두 자동 업데이트를 제공하지 않는다. 새 버전은 다시 배포하여 설치한다.
+- 원격 지원 프로그램은 `JW_SERVER_URL=… npm run dist:support` 로 생성하고 저장소의 `apps/remote-support.exe` 로 업로드한다.
+  서버를 1.1.0 에서 업데이트한 경우 새 버전으로 다시 생성하여 교체한다.
+- 원격 데스크톱의 입력 애드온이 없으면 `dist`·`dist:support` 가 중단된다. `npm run native:build` 를 먼저 실행한다.
 
 설치 파일은 워크스페이스(주소)별로 상이하므로 각 워크스페이스가 자체 주소로 빌드한다.
 

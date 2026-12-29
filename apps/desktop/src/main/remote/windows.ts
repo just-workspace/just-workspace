@@ -6,7 +6,7 @@
  *  - 막대: 접속 중 계속 화면 상단에 유지되며 [끊기]를 선택하면 즉시 종료된다. 닫기·최소화 수단이 없다.
  * 러너는 숨김 창에서 LiveKit 으로 화면을 송출하고 데이터 채널을 메인으로 전달한다(remote-runner.html).
  */
-import { app, BrowserWindow, ipcMain, screen, session as electronSession } from 'electron';
+import { app, BrowserWindow, ipcMain, nativeTheme, screen, session as electronSession } from 'electron';
 import { appendFile, stat, rename } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -29,15 +29,28 @@ const PAGE = (name: string) => path.join(__dirname, '../../renderer', name);
 
 export interface ConsentInfo { requester: string; email: string; org: string; domain: string; kind: 'device' | 'support'; timeoutS: number }
 
+/** 지금 표시된 동의 창의 응답 함수 — 지원 프로그램 창의 [허용]/[거부]도 같은 곳으로 답한다 */
+let pendingAnswer: ((allow: boolean) => void) | null = null;
+
+/** 동의 창 밖(지원 프로그램 창)에서 답한다. 표시된 요청이 없으면 무시 */
+export function answerConsent(allow: boolean): void {
+  pendingAnswer?.(allow === true);
+}
+
 /** 동의 창. 허용이면 true. 무응답·닫기는 false */
 export function askConsent(info: ConsentInfo): Promise<boolean> {
   return new Promise((resolve) => {
     const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-    const W = 480, H = 520;
+    // 내용(경고 3줄·타이머·버튼)이 다 들어가는 높이. 작은 화면에서는 작업 영역 안으로 줄이고 본문이 스크롤된다
+    const W = 480, H = Math.min(600, d.height - 16);
+    /*
+     * 불투명 창으로 표시한다. 투명 창은 GPU 합성이 없는 환경(원격 데스크톱 세션·가상 머신·일부 드라이버)에서
+     * 아예 그려지지 않아, 지원 프로그램에는 "요청이 왔다"만 보이고 허용·거부 버튼이 어디에도 없었다.
+     */
     const win = new BrowserWindow({
-      width: W, height: H, useContentSize: true, transparent: true, x: Math.round(d.x + (d.width - W) / 2), y: Math.round(d.y + (d.height - H) / 3),
+      width: W, height: H, useContentSize: true, x: Math.round(d.x + (d.width - W) / 2), y: Math.round(d.y + Math.max(8, (d.height - H) / 3)),
       frame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
-      alwaysOnTop: true, skipTaskbar: false, show: false, backgroundColor: '#00000000',
+      alwaysOnTop: true, skipTaskbar: false, show: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b2226' : '#fbfcfd',
       webPreferences: { preload: PRELOAD(), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
     win.setAlwaysOnTop(true, 'screen-saver');
@@ -45,7 +58,9 @@ export function askConsent(info: ConsentInfo): Promise<boolean> {
     const finish = (v: boolean) => {
       if (done) return;
       done = true;
+      pendingAnswer = null;
       clearTimeout(timer);
+      clearTimeout(showFallback);
       ipcMain.removeListener('rd:consent:answer', onAnswer);
       ipcMain.removeHandler('rd:consent:info');
       if (!win.isDestroyed()) win.destroy();
@@ -54,23 +69,35 @@ export function askConsent(info: ConsentInfo): Promise<boolean> {
     const onAnswer = (e: Electron.IpcMainEvent, allow: boolean) => { if (e.sender === win.webContents) finish(allow === true); };
     ipcMain.on('rd:consent:answer', onAnswer);
     ipcMain.handle('rd:consent:info', (e) => (e.sender === win.webContents ? info : null));
+    pendingAnswer = finish;
     const timer = setTimeout(() => finish(false), info.timeoutS * 1000);
     win.on('closed', () => finish(false));
+    const reveal = () => {
+      if (done || win.isDestroyed() || win.isVisible()) return;
+      win.show();
+      win.moveTop();
+      win.focus();
+      void remoteLog(`consent shown kind=${info.kind}`);
+    };
+    // ready-to-show 가 오지 않는 환경이 있어 1.5초 뒤에는 그냥 표시한다
+    const showFallback = setTimeout(reveal, 1500);
+    win.webContents.on('did-fail-load', (_e, code, desc) => { void remoteLog(`consent load failed ${code} ${desc}`); });
     void win.loadFile(PAGE('remote-consent.html'));
-    win.once('ready-to-show', () => { win.show(); win.focus(); });
+    win.once('ready-to-show', reveal);
   });
 }
 
 /** 접속 중 막대(화면 상단 가장자리에 부착된 카드). 반환된 함수로 닫는다. onStop 은 사용자가 [끊기]를 선택했을 때 호출 */
 export function showBar(requester: string, onStop: () => void): () => void {
   const d = screen.getPrimaryDisplay().workArea;
-  const W = 440, H = 72; // 막대 40 + 그림자 자리
+  // 불투명 창(투명 창은 GPU 합성이 없는 원격 데스크톱·가상 머신에서 안 그려진다) — 창 자체가 막대 크기다
+  const W = 440, H = 40;
   const startedAt = Date.now();
   const win = new BrowserWindow({
     width: W, height: H, x: Math.round(d.x + (d.width - W) / 2), y: d.y,
-    frame: false, transparent: true, resizable: false, movable: true, minimizable: false, maximizable: false,
+    frame: false, resizable: false, movable: true, minimizable: false, maximizable: false,
     fullscreenable: false, closable: false, skipTaskbar: true, alwaysOnTop: true, focusable: true, show: false,
-    backgroundColor: '#00000000',
+    backgroundColor: '#161b22', // remote-ui.css --card(다크 전용 토큰)과 같은 색 — 로드 전후 깜빡임 없게
     webPreferences: { preload: PRELOAD(), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.setAlwaysOnTop(true, 'screen-saver');
@@ -78,9 +105,15 @@ export function showBar(requester: string, onStop: () => void): () => void {
   const onStopMsg = (e: Electron.IpcMainEvent) => { if (e.sender === win.webContents) onStop(); };
   ipcMain.on('rd:bar:stop', onStopMsg);
   ipcMain.handle('rd:bar:info', (e) => (e.sender === win.webContents ? { requester, startedAt } : null));
+  const reveal = () => {
+    clearTimeout(fallback);
+    if (!win.isDestroyed() && !win.isVisible()) win.showInactive();
+  };
+  const fallback = setTimeout(reveal, 1500);
+  win.once('ready-to-show', reveal);
   void win.loadFile(PAGE('remote-bar.html'));
-  win.once('ready-to-show', () => win.showInactive());
   return () => {
+    clearTimeout(fallback);
     ipcMain.removeListener('rd:bar:stop', onStopMsg);
     ipcMain.removeHandler('rd:bar:info');
     if (!win.isDestroyed()) { win.setClosable(true); win.destroy(); }
@@ -111,7 +144,8 @@ export function createRunner(pickSource: () => Promise<Electron.DesktopCapturerS
   ses.setPermissionCheckHandler((_wc, permission) => permission === 'media' || permission === 'display-capture');
   // 동의는 이미 받은 상태 — 피커 없이 현재 송출 대상 모니터를 제공한다
   ses.setDisplayMediaRequestHandler(async (_req, cb) => {
-    const src = await pickSource();
+    let src;
+    try { src = await pickSource(); } catch { cb({}); return; }
     cb(src ? { video: src } : {});
   });
   const win = new BrowserWindow({

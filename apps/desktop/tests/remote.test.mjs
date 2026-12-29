@@ -115,6 +115,23 @@ test('injector: rate limit and no addon', () => {
   assert.equal(new Injector(null, () => ({ x: 0, y: 0, width: 1, height: 1 })).apply({ t: 'kd', c: 'KeyA' }, false), 'noaddon');
 });
 
+test('버킷을 소진해도 누른 키와 버튼은 한 번만 제한 없이 해제한다', () => {
+  const addon = fakeAddon();
+  const limiter = new P.RateLimiter({ default: { rate: 1, burst: 2 } }, () => 0);
+  const inj = new Injector(addon, () => ({ x: 0, y: 0, width: 10, height: 10 }), limiter);
+  const mouse = { b: 1, x: 0, y: 0 };
+  assert.equal(inj.apply({ t: 'kd', c: 'KeyA' }, false), 'ok');
+  assert.equal(inj.apply({ t: 'md', ...mouse }, false), 'ok');
+  assert.equal(inj.apply({ t: 'ku', c: 'KeyB' }, false), 'rate');
+  assert.equal(inj.apply({ t: 'mu', ...mouse, b: 0 }, false), 'rate');
+  for (const up of [{ t: 'ku', c: 'KeyA' }, { t: 'mu', ...mouse }]) {
+    assert.equal(inj.apply(up, false), 'ok');
+    assert.equal(inj.apply(up, false), 'rate');
+  }
+  assert.deepEqual(inj.held(), { keys: [], buttons: [] });
+  assert.deepEqual(addon.calls.slice(-3), [['key', 30, false, false], ['move', 0, 0], ['btn', 1, false]]);
+});
+
 test('native addon (if built): rejects bad args without injecting', { skip: process.platform !== 'win32' }, () => {
   const a = require('../native/remote-input.js').load();
   if (!a) return;

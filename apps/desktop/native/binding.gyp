@@ -46,7 +46,7 @@
       "conditions": [
         ["OS=='win'", {
           "defines": ["_WIN32_WINNT=0x0A00", "WIN32_LEAN_AND_MEAN", "NOMINMAX"],
-          "libraries": ["user32.lib"],
+          "libraries": ["user32.lib", "advapi32.lib"],
           "msvs_settings": {
             "VCCLCompilerTool": {
               "AdditionalOptions": ["/std:c++17", "/utf-8"]

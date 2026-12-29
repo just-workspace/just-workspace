@@ -86,6 +86,7 @@ export function registerNativeAudioIpc(): void {
   ipcMain.handle('native-audio:set-muted', guarded((m: boolean) => { session?.setMuted(!!m); }));
   ipcMain.handle('native-audio:set-deafened', guarded((d: boolean) => { session?.setDeafened(!!d); }));
   ipcMain.handle('native-audio:set-buffer-preset', guarded((p: 'auto' | 60 | 120 | 250) => { session?.setBufferPreset(p); }));
+  ipcMain.handle('native-audio:set-peer-gain', guarded((peer: number, gain: number) => { session?.setPeerGain(Number(peer), Number(gain)); }));
 }
 
 /** 앱 종료 시 */

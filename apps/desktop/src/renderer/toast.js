@@ -36,6 +36,14 @@ const BELL_ICON =
   'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
   '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>';
 
+const DONE_ICON =
+  '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" ' +
+  'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 10 17l9-10"/></svg>';
+
+const FAIL_ICON =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--badge)" ' +
+  'stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>';
+
 const WARN_ICON =
   '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--warn)" ' +
   'stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' +
@@ -75,6 +83,7 @@ function build(t) {
   app.className = 'app';
   app.textContent =
     t.kind === 'sync' ? 'just-workspace · 동기화'
+      : t.kind === 'job' ? 'just-workspace · 긴 작업'
       : t.kind === 'notice' && t.area ? `just-workspace · ${t.area}`
         : 'just-workspace';
   const when = document.createElement('span');
@@ -100,6 +109,10 @@ function build(t) {
   av.className = 'av' + (t.kind === 'sync' ? ' warn' : '');
   if (t.kind === 'sync') {
     av.innerHTML = WARN_ICON;
+  } else if (t.kind === 'job') {
+    av.className = 'av' + (t.failed ? ' fail' : '');
+    if (!t.failed) av.style.background = 'var(--brand)';
+    av.innerHTML = t.failed ? FAIL_ICON : DONE_ICON;
   } else if (t.kind === 'notice' && !t.author) {
     // 사람이 발신하지 않은 알림(일정 알림·시스템) — 벨
     av.style.background = 'var(--brand)';
@@ -111,7 +124,7 @@ function build(t) {
 
   const col = document.createElement('div');
   col.className = 'col';
-  if (t.kind === 'sync' || t.kind === 'notice') {
+  if (t.kind === 'sync' || t.kind === 'notice' || t.kind === 'job') {
     const who = document.createElement('div');
     who.className = 'who';
     who.textContent = t.title;
@@ -139,6 +152,24 @@ function build(t) {
 
   // 본문 클릭 → 해당 화면(대화·작업·일정…)으로 이동
   body.addEventListener('click', () => window.jw.toast.activate(t.id));
+
+  // ── 긴 작업: 열기 · 폴더에서 보기 ──
+  if (t.actions && t.actions.length) {
+    const row = document.createElement('div');
+    row.className = 'acts';
+    t.actions.forEach((a, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = i === 0 ? 'primary' : 'ghost';
+      b.textContent = a.label;
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        window.jw.toast.action(t.id, a.id);
+      });
+      row.append(b);
+    });
+    card.append(row);
+  }
 
   // ── 인라인 답장 ──
   if (t.canReply) {

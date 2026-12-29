@@ -216,6 +216,7 @@ LOOPS: list[tuple[str, str]] = [
     ("core", "app.main:_backup_loop"),                       # 예약 백업
     ("core", "app.main:_advisory_notice"),                   # 새 버전의 첫 기동 — 조치가 필요한 구성 알림(한 번 실행하고 종료)
     ("meetings", "app.meetings.calls:run_call_state_loop"),  # 채널 통화 상태 대조(웹훅 누락 보정)
+    ("meetings", "app.meetings.turn_cert:run_turn_cert_loop"),  # 회의 서버에 갱신된 TURN/TLS 인증서 반영(한 워커)
     ("core", "app.files.retention:run_retention"),           # 버전·휴지통·업로드 세션 만료 정리
     ("core", "app.files.bundles:run_runner"),                # 묶음 파일 작성(워커마다 하나씩)
     ("core", "app.files.bundles:run_cleanup"),               # 만료된 묶음 파일 정리(한 워커)

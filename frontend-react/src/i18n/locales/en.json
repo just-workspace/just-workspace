@@ -1678,6 +1678,15 @@
       "containersHint": "All from the web — restart without the CLI.",
       "containersLoadError": "Couldn't load container status",
       "noContainers": "No containers to manage",
+      "livekitCertTitle": "Automatic TURN certificate reload for meetings",
+      "livekitCertHint": "When the certificate is renewed, the meeting server (livekit) restarts to load it while no meeting is in progress.",
+      "livekitCertAuto": "Restart automatically",
+      "livekitCertForce": "Restart during meetings",
+      "livekitCertForceN": "From {n} days before expiry",
+      "livekitCertForceOff": "Only after expiry",
+      "livekitCertLoadError": "Couldn't load the certificate reload settings",
+      "livekitCertSaved": "Saved",
+      "livekitCertSaveError": "Couldn't save",
       "restarting": "Restarting…"
     },
     "storageSummary": {

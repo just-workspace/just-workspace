@@ -539,7 +539,7 @@ services:
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
     volumes:
       - ./livekit/livekit.yaml:/etc/livekit.yaml:ro
-      # TURN/TLS 용 인증서. 갱신 시 컨테이너를 재시작해야 새 인증서가 적용된다.
+      # TURN/TLS 용 인증서. 시작할 때만 읽으므로, 갱신되면 backend 가 회의가 없을 때 이 컨테이너를 재시작한다(app/meetings/turn_cert.py).
       - certbot-data:/etc/letsencrypt:ro
     deploy:
       resources:

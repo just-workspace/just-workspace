@@ -66,6 +66,20 @@ async def _once_a_day(path: str) -> bool:
 
 
 async def _notify(disk: dict) -> int:
+    return await _notify_admins(
+        f"{disk['name']}의 여유 공간이 부족합니다",
+        f"남은 공간 {disk['free'] / GB:.1f}GB(전체 {disk['total'] / GB:.0f}GB). 가득 차면 데이터베이스가 "
+        "중단됩니다. 오래된 백업과 사용하지 않는 도커 이미지를 정리하십시오.",
+        "/admin/storage",
+    )
+
+
+async def notify_admins_daily(key: str, title: str, body: str, link: str) -> int:
+    """같은 key 의 알림을 하루 한 번만 관리자에게 보낸다. 반환값: 알린 관리자 수."""
+    return await _notify_admins(title, body, link) if await _once_a_day(key) else 0
+
+
+async def _notify_admins(title: str, body: str, link: str) -> int:
     from sqlalchemy import select
 
     from app.db.models import User
@@ -78,13 +92,8 @@ async def _notify(disk: dict) -> int:
                 select(User.id).where(User.is_admin == True, User.is_active == True)  # noqa: E712
             )).scalars().all()
             for user_id in ids:
-                await create_notification(
-                    db, user_id, "system", f"{disk['name']}의 여유 공간이 부족합니다",
-                    body=f"남은 공간 {disk['free'] / GB:.1f}GB(전체 {disk['total'] / GB:.0f}GB). 가득 차면 데이터베이스가 "
-                         "중단됩니다. 오래된 백업과 사용하지 않는 도커 이미지를 정리하십시오.",
-                    link="/admin/storage",
-                )
+                await create_notification(db, user_id, "system", title, body=body, link=link)
             return len(ids)
     except Exception as e:  # noqa: BLE001
-        logger.warning("[disk] 관리자 알림을 남기지 못했습니다(%s)", type(e).__name__)
+        logger.warning("관리자 알림을 남기지 못했습니다(%s)", type(e).__name__)
         return 0

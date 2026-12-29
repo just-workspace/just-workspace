@@ -357,11 +357,13 @@ def test_reload_after_renewal(tmp_path):
     host.cert = certs.self_signed(["ws.example.com", "mail.example.com"])[0]     # 갱신됨
     assert eng.reload_after_renewal(svc.engine) == "reloaded"
     assert host.runner.find("exec", "ws-nginx", "nginx", "-s", "reload")
+    # 진행 중인 회의가 끊기지 않도록 회의 서버는 backend 가 회의가 없을 때 재시작한다
+    assert not host.runner.find("restart", "ws-livekit")
     assert eng.reload_after_renewal(svc.engine) == "unchanged"
 
 
 def test_failed_reload_is_retried_at_the_next_check(tmp_path):
-    """새 인증서를 다시 읽게 하지 못했으면 완료로 기록하지 않는다 — 기록하면 회의 서버가 만료된 인증서를 계속 제공한다(감사 #78)."""
+    """새 인증서를 다시 읽게 하지 못했으면 완료로 기록하지 않는다 — 기록하면 만료된 인증서를 계속 제공한다(감사 #78)."""
     from app import certs
 
     host = Host(tmp_path)

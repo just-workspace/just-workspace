@@ -1678,6 +1678,15 @@
       "containersHint": "웹에서 끝까지 — CLI 없이 재시작합니다.",
       "containersLoadError": "컨테이너 상태를 불러오지 못했습니다",
       "noContainers": "관리할 컨테이너가 없습니다",
+      "livekitCertTitle": "회의 TURN 인증서의 자동 반영",
+      "livekitCertHint": "인증서가 갱신되면 진행 중인 회의가 없을 때 회의 서버(livekit)를 재시작하여 새 인증서를 적용합니다.",
+      "livekitCertAuto": "자동 재시작",
+      "livekitCertForce": "회의 중에도 반영",
+      "livekitCertForceN": "만료 {n}일 전부터",
+      "livekitCertForceOff": "만료된 후에만",
+      "livekitCertLoadError": "인증서 반영 설정을 불러오지 못했습니다",
+      "livekitCertSaved": "저장했습니다",
+      "livekitCertSaveError": "저장하지 못했습니다",
       "restarting": "재시작 중…"
     },
     "storageSummary": {

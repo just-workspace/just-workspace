@@ -5,6 +5,7 @@
   (활성화 직후 본인이 등록 화면에서 벗어나지 못하는 상황을 방지한다).
 - GET /api/admin/storage/summary — 저장소 디스크 사용량, 사용자 기본 할당, 휴지통 보관 일수.
 - PUT /api/admin/storage/quota — 사용자 기본 할당(GB, 0 = 제한 없음). app/files/quota.py 가 업로드에서 집행.
+- GET/PUT /api/admin/ops/livekit-cert — 회의 서버의 TURN/TLS 인증서 자동 반영. app/meetings/turn_cert.py 가 수행한다.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from app.db.models import User
 from app.db.session import get_db
 from app.files import quota as file_quota
 from app.files import retention
+from app.meetings import turn_cert
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 settings = get_settings()
@@ -159,3 +161,38 @@ async def put_storage_quota(
         {"user_quota_gb": body.user_quota_gb}, _client_ip(request),
     )
     return {"user_quota_gb": body.user_quota_gb}
+
+
+class LivekitCertUpdate(BaseModel):
+    autoreload: bool | None = None
+    force_days: int | None = None
+
+
+async def _livekit_cert_out(db: AsyncSession) -> dict:
+    auto, force = await turn_cert.load_flags(db)
+    return {"autoreload": auto, "force_days": force, "force_days_max": turn_cert.FORCE_DAYS_MAX}
+
+
+@router.get("/ops/livekit-cert")
+async def get_livekit_cert(admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    return await _livekit_cert_out(db)
+
+
+@router.put("/ops/livekit-cert")
+async def put_livekit_cert(
+    body: LivekitCertUpdate,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    if body.force_days is not None and not 0 <= body.force_days <= turn_cert.FORCE_DAYS_MAX:
+        raise HTTPException(status_code=400, detail=f"기한은 0~{turn_cert.FORCE_DAYS_MAX}일 범위여야 합니다")
+    changed = body.model_dump(exclude_none=True)
+    if body.autoreload is not None:
+        await set_setting(db, turn_cert.KEY_AUTORELOAD, "true" if body.autoreload else "false")
+    if body.force_days is not None:
+        await set_setting(db, turn_cert.KEY_FORCE_DAYS, str(body.force_days))
+    if changed:
+        await audit.log_action(db, admin.id, "settings.ops.livekit_cert", "settings", "livekit_cert",
+                               changed, _client_ip(request))
+    return await _livekit_cert_out(db)

@@ -1055,7 +1055,8 @@ def reload_after_renewal(engine: Engine) -> str:
     """인증서가 변경되었으면 서비스들이 새 파일을 다시 읽도록 한다. `unchanged` | `reloaded` | `failed` | `skipped`.
 
     갱신 자체는 certbot 컨테이너가 수행한다(12시간 주기). 설치 관리자는 주기적으로 지문을 확인하고, 변경된 경우
-    개인 키 권한을 재설정한 뒤 nginx 를 reload, 회의 서버를 재시작한다(메일 서버와 음성 릴레이는 자체적으로 다시 읽는다).
+    개인 키 권한을 재설정한 뒤 nginx 를 reload 한다. 메일 서버와 음성 릴레이는 자체적으로 다시 읽는다. 회의 서버는 재시작하면
+    진행 중인 회의가 끊기므로 여기서 재시작하지 않고, backend 가 회의가 없을 때 재시작한다(backend/app/meetings/turn_cert.py).
     """
     known = engine.store.read("cert.json")
     if not known or not engine.store.locked:
@@ -1070,14 +1071,9 @@ def reload_after_renewal(engine: Engine) -> str:
         return "unchanged"
     if known.get("kind") == "auto":
         _place(ctx, known["name"], ctx.plan.cert_aliases)
-    failed = []
     if ctx.plan.tls and not engine.docker.exec("ws-nginx", ["nginx", "-s", "reload"], timeout=60).ok:
-        failed.append("ws-nginx")
-    if ctx.plan.turn and engine.docker.container_status("ws-livekit")["running"]             and not engine.docker.run(["restart", "ws-livekit"], timeout=120).ok:
-        failed.append("ws-livekit")
-    if failed:
         # 지문을 저장하지 않는다 — 다음 확인(1시간 후)에 다시 시도한다. 저장하면 만료된 인증서를 계속 제공한다
-        ctx.log("새 인증서를 다시 읽게 하지 못했습니다 — 다음 확인 때 다시 시도합니다: " + ", ".join(failed))
+        ctx.log("새 인증서를 다시 읽게 하지 못했습니다 — 다음 확인 때 다시 시도합니다: ws-nginx")
         return "failed"
     engine.store.write("cert.json", {**known, "fingerprint": fingerprint, "checked_at": now_iso()})
     ctx.log("인증서가 바뀌어 서비스에 다시 읽혔습니다")

@@ -6,7 +6,7 @@
 
 Just Workspace 는 자체 서버에 설치하여 운영하는 협업 워크스페이스이다. 파일, 메일, 채팅, 캘린더·연락처·할 일, 문서 편집·위키·게시판, 화상 회의, Git, AI 도우미를 단일 계정과 단일 웹 화면으로 제공한다. Docker 가 설치된 리눅스 서버 1대에 설치하며, 필요한 기능만 "구역" 단위로 선택하여 활성화한다.
 
-> **사전 빌드 이미지는 `ghcr.io/just-workspace/` 에 공개되어 있으며, 업데이트는 서명된 채널로 제공된다.** 현재 공개 채널은 Beta 이다. Stable 채널은 1.0.0 공개와 함께 제공된다 — [프로젝트 상태](#프로젝트-상태-project-status).
+> **사전 빌드 이미지는 `ghcr.io/just-workspace/` 에 공개되어 있으며, 업데이트는 서명된 채널로 제공된다.** 채널은 Stable 과 Beta 이며 기본은 Stable 이다 — [프로젝트 상태](#프로젝트-상태-project-status).
 
 ## 주요 기능 (Features)
 
@@ -57,13 +57,13 @@ docker run -d --name jw-installer --restart unless-stopped \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v /opt/just-workspace:/data \
   -e JW_HOST_DIR=/opt/just-workspace \
-  -e JW_INSTALLER_VERSION=1.0.0 \
-  ghcr.io/just-workspace/just-workspace-installer:1.0.0
+  -e JW_INSTALLER_VERSION=1.2.0 \
+  ghcr.io/just-workspace/just-workspace-installer:1.2.0
 
 docker logs jw-installer
 ```
 
-위 명령의 `1.0.0` 은 Stable 버전의 예시이다. 버전은 릴리스 페이지의 최신 값을 두 곳에 동일하게 지정한다. Stable 공개 이전에는 공개된 Beta 버전(예: `1.0.0-beta.4`)을 지정하며, Beta 버전으로 설치한 서버는 Beta 채널의 업데이트를 수신한다.
+버전은 릴리스 페이지의 최신 Stable 버전을 두 곳에 동일하게 지정한다. Beta 버전으로 설치한 서버는 Beta 채널의 업데이트를 수신한다.
 
 로그에 출력된 주소(`https://<서버 주소>:8443/?token=…`)를 브라우저로 열면 설치 마법사가 시작된다. 설치 관리자의 인증서는 자체 서명 인증서이므로 브라우저에 경고가 표시된다 — 로그의 SHA-256 지문과 대조한 후 진행한다.
 
@@ -113,7 +113,7 @@ docker logs jw-installer
 
 ## 프로젝트 상태 (Project Status)
 
-현재 공개 단계는 Beta 이며, 첫 Stable 릴리스는 1.0.0 이다. 자체 빌드 이미지는 `ghcr.io/just-workspace/` 에 공개되어 있고, 업데이트 채널은 서명된 Beta 채널로 공개 운영 중이다. Stable 채널은 1.0.0 공개와 함께 제공된다. 변경 사항은 [CHANGELOG.md](CHANGELOG.md) 에 버전별로 기록한다.
+현재 Stable 릴리스는 1.2.0 이다. 자체 빌드 이미지는 `ghcr.io/just-workspace/` 에 공개되어 있고, 업데이트는 서명된 Stable·Beta 채널로 제공한다. 1.0.0 을 설치한 서버는 1.1.0 을 경유하여 업데이트한다. 변경 사항은 [CHANGELOG.md](CHANGELOG.md) 에 버전별로 기록한다.
 
 **검수 전용 서버에서 전 과정을 검증한 항목** ([docs/installer.md](docs/installer.md) 13절):
 
@@ -128,7 +128,7 @@ docker logs jw-installer
 
 **미검증 항목:**
 
-- Stable 채널(1.0.0 공개 이후 제공)로의 업데이트와 Beta 에서 Stable 로의 실제 승격 릴리스. 승격 절차 자체는 시험용 채널에서 검증하였다.
+- 실제 Duo 와 외부 IdP(Google Workspace, Microsoft Entra ID, Okta 등) 계정의 로그인. 시험용 서버를 이용한 범위까지 검증하였다.
 - 실제 인증 기관에서 만료 시점에 수행되는 갱신(갱신 시험 실행과 강제 갱신 후 재적재까지 검증).
 - 공개 CA 인증서 환경의 Git 로그인 연동, 사설 CA 인증서 환경의 문서 편집기.
 - 격리 브라우저의 입력(키보드·한글·클립보드)·다운로드·업로드 및 실제 LAN 대상, 노이즈 제거의 실제 음질과 Chromium 이외의 브라우저, 무손실 오디오, 외부 SMTP·AI 제공자 연결, 지정 폴더 저장소.

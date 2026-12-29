@@ -22,9 +22,9 @@ Security vulnerabilities are not to be reported in public issues. They are to be
 
 | 버전 | 보안 수정 |
 |---|---|
-| 1.0.x | Stable 1.0.0 공개 이후 지원한다 |
-| 1.0.0-beta.N | 최신 Beta 에 한하여 수정한다(Beta 채널) |
-| 1.0.0 이전의 소스 | 지원하지 않는다 |
+| 최신 Stable(1.2.x) | 지원한다 |
+| 최신 Stable 보다 상위인 Beta | 최신 Beta 에 한하여 수정한다(Beta 채널) |
+| 그 밖의 이전 버전 | 지원하지 않는다. 최신 Stable 로 업데이트한다 |
 
 보안 수정은 최신 Stable 버전에 대하여 제공한다. 관리 › 시스템 › 업데이트에서 최신 버전으로 업데이트하여야 한다.
 

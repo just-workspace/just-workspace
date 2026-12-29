@@ -6,7 +6,7 @@ English · [한국어](README.md)
 
 Just Workspace is a self-hosted collaboration workspace. Files, mail, chat, calendar/contacts/tasks, document editing with a wiki and boards, video meetings, code hosting and an AI assistant are provided under a single account and a single web application. The software is installed on one Linux server running Docker, and only the required features are enabled, in units called "zones".
 
-> **Prebuilt images are published under `ghcr.io/just-workspace/`, and updates are delivered through a signed channel.** The public channel is currently Beta. The Stable channel becomes available with the 1.0.0 release — see [Project Status](#project-status).
+> **Prebuilt images are published under `ghcr.io/just-workspace/`, and updates are delivered through a signed channel.** The channels are Stable and Beta; Stable is the default — see [Project Status](#project-status).
 
 Most of the documentation is written in Korean. Issues and pull requests may be submitted in English.
 
@@ -59,13 +59,13 @@ docker run -d --name jw-installer --restart unless-stopped \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v /opt/just-workspace:/data \
   -e JW_HOST_DIR=/opt/just-workspace \
-  -e JW_INSTALLER_VERSION=1.0.0 \
-  ghcr.io/just-workspace/just-workspace-installer:1.0.0
+  -e JW_INSTALLER_VERSION=1.2.0 \
+  ghcr.io/just-workspace/just-workspace-installer:1.2.0
 
 docker logs jw-installer
 ```
 
-The value `1.0.0` in the command above is an example of a Stable version. The version is to be taken from the latest entry on the releases page and specified identically in both places. Before the Stable release, a published Beta version (for example `1.0.0-beta.4`) is to be specified; a server installed from a Beta version receives updates from the Beta channel.
+The latest Stable version on the releases page is to be specified identically in both places. A server installed from a Beta version receives updates from the Beta channel.
 
 Opening the address printed in the log (`https://<server address>:8443/?token=…`) in a browser starts the setup wizard. The installer uses a self-signed certificate, and the browser therefore displays a warning; the SHA-256 fingerprint printed in the log is to be compared before proceeding.
 
@@ -115,7 +115,7 @@ All operational tasks are performed from the administration screen. Details are 
 
 ## Project Status
 
-The project is currently in its public Beta phase; the first Stable release is 1.0.0. The self-built images are published under `ghcr.io/just-workspace/`, and the update channel is operated publicly as a signed Beta channel. The Stable channel becomes available with the 1.0.0 release. Changes are recorded per version in [CHANGELOG.md](CHANGELOG.md).
+The current Stable release is 1.2.0. The self-built images are published under `ghcr.io/just-workspace/`, and updates are delivered through signed Stable and Beta channels. A server running 1.0.0 is updated by way of 1.1.0. Changes are recorded per version in [CHANGELOG.md](CHANGELOG.md).
 
 **Verified end to end on a dedicated verification server** ([docs/installer.md](docs/installer.md), section 13):
 
@@ -130,7 +130,7 @@ The project is currently in its public Beta phase; the first Stable release is 1
 
 **Not yet verified:**
 
-- Updates through the Stable channel (available from the 1.0.0 release) and an actual promoted release from Beta to Stable. The promotion procedure itself was verified on a test channel.
+- Sign-in with actual Duo and external IdP accounts (Google Workspace, Microsoft Entra ID, Okta and others). Verification was limited to test servers.
 - Renewal performed by an actual certificate authority at expiry (a renewal dry run and reloading after a forced renewal were verified).
 - Code hosting sign-in integration with a public CA certificate, and the document editor under a private CA certificate.
 - Input (keyboard, IME, clipboard), downloads and uploads in the isolated browser and a target on an actual LAN, the actual audio quality of noise suppression and browsers other than Chromium, lossless audio, external SMTP and AI provider connections, and storage in a designated host folder.

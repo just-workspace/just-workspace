@@ -43,7 +43,7 @@ docker exec -u appuser ws-backend python -m app.cli setup-token >/dev/null 2>&1;
 expect "설정 토큰이 저장되지 않았다" 0 "$(psql_at "SELECT count(*) FROM system_settings WHERE key = 'setup.token_hash'")"
 psql_at "UPDATE users SET is_admin = true WHERE username = 'admin'" >/dev/null
 expect "관리자 표시를 되돌렸다" 1 "$(psql_at 'SELECT count(*) FROM users WHERE is_admin')"
-check "되돌린 뒤 관리자 로그인" ws_login
+check "되돌린 뒤 관리자 로그인" ws_login_fresh
 expect "관리자가 있을 때도 403" 403 "$(first_admin_code)"
 
 say "여는 포트"
@@ -66,8 +66,19 @@ contains "jw status lock done" "lock      done" "$out"
 jw token >/dev/null 2>&1; expect "설치 뒤 jw token 은 거절" 1 "$?"
 (umask 077; jw reset-admin admin > "$E2E_WORK/reset.out" 2>&1); expect "jw reset-admin 종료 코드" 0 "$?"
 (umask 077; grep -v '^\[' "$E2E_WORK/reset.out" | grep -v '^$' | tail -1 | tr -d ' \n' > "$E2E_WORK/temp-pass")
-check "임시 비밀번호로 로그인" ws_login "$E2E_WORK/temp-pass"
-rm -f "$E2E_WORK/reset.out" "$E2E_WORK/temp-pass"
+cp "$(admin_password_file).totp" "$E2E_WORK/temp-pass.totp"
+check "임시 비밀번호 + 등록한 OTP 앱으로 로그인" ws_login_fresh "$E2E_WORK/temp-pass"
+
+say "OTP 앱을 분실한 관리자"
+(umask 077; jw reset-admin admin --disable-2fa > "$E2E_WORK/reset.out" 2>&1); expect "jw reset-admin --disable-2fa 종료 코드" 0 "$?"
+(umask 077; grep -v '^\[' "$E2E_WORK/reset.out" | grep -v '^$' | tail -1 | tr -d ' \n' > "$E2E_WORK/temp-pass"); rm -f "$E2E_WORK/temp-pass.totp"
+expect "임시 비밀번호만으로 로그인" 200 "$(password_login "$E2E_WORK/temp-pass")"
+expect "다시 등록해야 한다" True "$(ws_api GET /api/auth/me | json_get 'd["totp_setup_required"]')"
+out="$(docker exec ws-backend python -m app.cli auth-rescue --require-2fa-off)"
+contains "auth-rescue 로 2단계 필수를 해제한다" "2단계 인증 필수: 사용 안 함" "$out"
+sleep 31          # 다른 워커의 정책 캐시(30초)
+expect "OTP 앱 없이 관리 API 를 사용할 수 있다" 200 "$(ws_api_code GET /api/admin/users)"
+rm -f "$E2E_WORK/reset.out" "$E2E_WORK"/temp-pass*
 
 report_usage
 finish

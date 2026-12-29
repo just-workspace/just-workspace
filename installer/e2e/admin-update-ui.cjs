@@ -16,6 +16,7 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const { chromium } = require('playwright-core')
+const { adminLogin } = require('./login.cjs')
 
 const opt = { out: 'admin-update-shots' }
 for (let a = process.argv.slice(2), i = 0; i < a.length; i++) if (a[i].startsWith('--')) opt[a[i].slice(2)] = a[++i]
@@ -55,8 +56,8 @@ const text = async page => (await page.locator('body').innerText().catch(() => '
     return (await call(page, 'POST', '/api/auth/login', { username, password })).status
   }
 
-  const password = fs.readFileSync(opt['password-file'], 'utf8').trim()
-  expect('관리자 로그인', (await loginAs(admin, 'admin', password)) === 200)
+  await admin.goto(base + '/login')
+  expect('관리자 로그인', (await adminLogin(admin, opt['password-file'])) === 200)
 
   // 일반 사용자 — --user 와 --user-password-file 로 지정하거나, 여기서 가입시킨 후 관리자가 승인한다
   // (가입 후 메일 주소 확인을 요구하는 설치에서는 사전 생성한 계정을 지정한다)

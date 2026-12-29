@@ -77,7 +77,7 @@ note "백업: $backup"
 sleep 2
 check_files
 later="$E2E_LAST_UPLOAD"
-ws_api POST /api/auth/logout >/dev/null 2>&1; check "관리자 로그인" ws_login
+ws_api POST /api/auth/logout >/dev/null 2>&1; check "관리자 로그인" ws_login_fresh
 
 contains "jw restore --list 에 그 백업이 있다" "$backup" "$(jw restore --list 2>&1)"
 out="$(jw restore "$backup" 2>&1)"; rc=$?
@@ -105,7 +105,7 @@ contains "되돌린 항목을 알린다" "복원했습니다: db" "$(cat "$OP/re
 contains "복원 전 DB 덤프의 위치를 알린다" "_pre-restore" "$(cat "$OP/restore.out")"
 check "점검 표식이 남지 않았다" bash -c "! sudo test -e '$E2E_HOST_DIR/stack/nginx/state/maintenance.on'"
 check "컨테이너 ws-backend 준비" wait_ready ws-backend 180
-check "되돌린 뒤 관리자 로그인(세션은 새로)" ws_login
+check "되돌린 뒤 관리자 로그인(세션은 새로)" ws_login_fresh
 expect "백업에 있던 파일은 그대로" 200 "$(ws_curl -b "$UJAR" -o "$OP/kept.bin" -w '%{http_code}' "$WS/api/files/download?path=my/$kept")"
 expect "백업 뒤에 올린 파일은 사라졌다" 404 "$(ws_curl -b "$UJAR" -o /dev/null -w '%{http_code}' "$WS/api/files/download?path=my/$later")"
 check_files                                           # 저장소 마커가 유지되어야 쓰기가 가능하다

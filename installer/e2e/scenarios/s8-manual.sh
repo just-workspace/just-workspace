@@ -99,12 +99,15 @@ expect "토큰은 DB 에서 사라졌다" 0 "$(docker exec ws-postgres psql -U w
 docker compose exec -T backend python -m app.cli setup-token >/dev/null 2>&1; expect "관리자가 있으면 setup-token 은 거절" 1 "$?"
 rm -f "$E2E_WORK"/setup-token-* "$E2E_WORK/short-pass" "$E2E_WORK/first-admin.json"
 
-say "관리자 로그인·파일"
-body="$E2E_WORK/login.json"
-(umask 077; python3 -c 'import json,sys; print(json.dumps({"username": "admin", "password": open(sys.argv[1]).read().strip()}))' "$(admin_password_file)" > "$body")
-jar="$E2E_WORK/jar-manual"; rm -f "$jar"
-expect "만든 관리자로 로그인" 200 "$(curl -s -c "$jar" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -H "Origin: $H" --data-binary "@$body" "$H/api/auth/login")"
-rm -f "$body"
+say "관리자 로그인·최초 설정의 완료·파일"
+WS="$H"; UJAR="$E2E_WORK/jar-manual"; jar="$UJAR"       # 이하 공용 함수도 평문 주소로 접속한다
+expect "만든 관리자로 로그인" 200 "$(password_login)"
+expect "최초 설정을 진행하는 동안에는 관리 API 를 사용할 수 있다" 200 "$(ws_api_code GET /api/setup/features)"
+expect "최초 설정을 완료하면 관리자의 2단계 인증이 필수가 된다" True "$(ws_api POST /api/setup/complete | json_get 'd["require_2fa"]')"
+sleep 31          # 다른 워커의 정책 캐시(30초)
+expect "등록하기 전에는 관리 API 가 거부된다" 403 "$(ws_api_code GET /api/setup/features)"
+check "OTP 앱 등록" totp_enroll "$(admin_password_file)"
+check "다시 로그인(비밀번호 + OTP 앱 코드)" ws_login_fresh
 expect "로그인한 계정은 관리자" True "$(curl -s -b "$jar" "$H/api/auth/me" | json_get 'd["is_admin"]')"
 head -c 100000 /dev/urandom > "$E2E_WORK/up.bin"
 expect "올리기" 200 "$(curl -s -b "$jar" -H "Origin: $H" -o /dev/null -w '%{http_code}' -F "file=@$E2E_WORK/up.bin;filename=e2e-manual.bin" "$H/api/files/upload?path=my/")"

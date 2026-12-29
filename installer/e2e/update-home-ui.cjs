@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 관리 › 업데이트 현황 — "지금 확인"을 누르지 않은 상태에서 받을 수 있는 새 버전이 표시되는지 확인한다.
+ * 관리 › 시스템 › 업데이트 현황 — "지금 확인"을 누르지 않은 상태에서 받을 수 있는 새 버전이 표시되는지 확인한다.
  * 복원 지점으로 복원(또는 롤백)한 직후에 실행한다: 설치 관리자가 완료 시 확인 결과를 무효화하고 즉시 재확인하므로,
  * 화면을 열면 확인 중 표시 후 복원 이전 버전(상위 릴리스)이 표시되어야 한다.
  *
@@ -12,13 +12,13 @@
 const fs = require('fs')
 const path = require('path')
 const { chromium } = require('playwright-core')
+const { adminLogin } = require('./login.cjs')
 
 const opt = { timeout: '90', out: 'update-home-shots' }
 for (let a = process.argv.slice(2), i = 0; i < a.length; i++) if (a[i].startsWith('--')) opt[a[i].slice(2)] = a[++i]
 if (!opt.url || !opt['password-file'] || !opt.expect) { console.error('--url, --password-file, --expect 가 필요합니다'); process.exit(2) }
 const base = opt.url.replace(/\/+$/, '')
 const host = new URL(base).hostname
-const password = fs.readFileSync(opt['password-file'], 'utf8').trim()
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 let pass = 0, fail = 0
 const expect = (n, c, d) => { if (c) { pass++; console.log('  PASS ' + n) } else { fail++; console.log('  FAIL ' + n + (d ? ' — ' + d : '')) } }
@@ -36,9 +36,7 @@ const expect = (n, c, d) => { if (c) { pass++; console.log('  PASS ' + n) } else
   const checks = []
   page.on('request', r => { if (r.method() === 'POST' && /\/api\/admin\/system\/update\/check$/.test(r.url())) checks.push(r.url()) })
   await page.goto(base + '/login')
-  const login = await page.evaluate(async ([u, p]) => (await fetch('/api/auth/login', {
-    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, password: p }),
-  })).status, ['admin', password])
+  const login = await adminLogin(page, opt['password-file'])
   expect('관리자 로그인', login === 200, String(login))
   await page.goto(base + '/admin/update')
   const until = Date.now() + Number(opt.timeout) * 1000

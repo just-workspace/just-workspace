@@ -19,6 +19,7 @@
 const fs = require('fs')
 const path = require('path')
 const { chromium } = require('playwright-core')
+const { adminLogin } = require('./login.cjs')
 
 const opt = { out: 'admin-cert-shots', 'expect-pending': 'yes' }
 for (let a = process.argv.slice(2), i = 0; i < a.length; i++) {
@@ -46,9 +47,8 @@ const want = name => !opt.only || opt.only === name
   const snap = async name => { shot++; await page.screenshot({ path: path.join(opt.out, `${String(shot).padStart(2, '0')}-${name}.png`), fullPage: true }) }
   const api = p => page.evaluate(async u => { const r = await fetch(u, { credentials: 'same-origin' }); return { status: r.status, body: await r.json().catch(() => null) } }, p)
 
-  const password = fs.readFileSync(opt['password-file'], 'utf8').trim()
   await page.goto(base + '/login')
-  const login = await page.evaluate(async pw => (await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: pw }) })).status, password)
+  const login = await adminLogin(page, opt['password-file'])
   expect('관리자 로그인', login === 200, String(login))
 
   if (want('cert')) {

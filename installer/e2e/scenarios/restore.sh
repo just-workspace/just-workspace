@@ -91,7 +91,7 @@ PY
   local subject="restore-mail-$(date +%s)" found="" admin_mail="admin@$E2E_MAIL_DOMAIN"
   expect "메일 보내기" True "$(ws_api POST /api/mail/send "{\"to\":[{\"email\":\"$admin_mail\",\"name\":\"admin\"}],\"subject\":\"$subject\",\"text_body\":\"hello\"}" | json_get 'd["ok"]')"
   for i in $(seq 1 20); do
-    found="$(python3 "$E2E_ROOT/imap-check.py" 127.0.0.1 "$admin_mail" "$(admin_password_file)" find "$subject" 2>/dev/null)" && break
+    found="$(python3 "$E2E_ROOT/imap-check.py" 127.0.0.1 "$admin_mail" "$(mail_password_file)" find "$subject" 2>/dev/null)" && break
     sleep 2
   done
   contains "메일 도착" "From:" "$found"
@@ -137,9 +137,9 @@ print(json.dumps({"kind": kind, "files": files, "message": msg, "subject": subje
                   "install_id": "$(env_value JW_INSTALL_ID)", "users": int("$(psql_at 'SELECT count(*) FROM users')"),
                   "secret_fp": hashlib.sha256("$(env_value SECRET_KEY)".encode()).hexdigest()[:16],
                   "dkim": "$(sudo sha256sum "$E2E_HOST_DIR/state/dkim/$E2E_MAIL_DOMAIN.pem" 2>/dev/null | cut -d' ' -f1)",
-                  "domain": "$E2E_DOMAIN"}, ensure_ascii=False))
+                  "mail_directory": "$(env_value MAIL_DIRECTORY_MODE)", "domain": "$E2E_DOMAIN"}, ensure_ascii=False))
 PY
-  cp "$(admin_password_file)" "$R/admin-pass"
+  cp "$(admin_password_file)" "$R/admin-pass"; cp "$(admin_password_file).totp" "$R/admin-pass.totp"
   note "백업: $(ls -l "$R/backup.jwbak" | awk '{print $5}') 바이트 · 설치 id $(expect_get 'd["install_id"]') · 계정 $(expect_get 'd["users"]')"
   finish
 }
@@ -149,7 +149,7 @@ wipe() {
   cp -a "$R/." "$keep/"
   e2e_reset
   mkdir -p "$R"; cp -a "$keep/." "$R/"; rm -rf "$keep"
-  cp "$R/admin-pass" "$(admin_password_file)" 2>/dev/null
+  cp "$R/admin-pass" "$(admin_password_file)" 2>/dev/null; cp "$R/admin-pass.totp" "$(admin_password_file).totp" 2>/dev/null
   [ "$KIND" = keep-nfs ] || true
   note "남긴 것: $R$(sudo test -d "$NFS_ROOT/rw" && echo " · $NFS_ROOT")"
 }
@@ -353,8 +353,8 @@ verify() {
     check "컨테이너 $c 준비" wait_ready "$c" 240
   done
   expect "/api/health" 200 "$(ws_code "$WS/api/health")"
-  cp "$R/admin-pass" "$(admin_password_file)"
-  check "옛 관리자 계정·옛 비밀번호로 로그인" ws_login
+  cp "$R/admin-pass" "$(admin_password_file)"; cp "$R/admin-pass.totp" "$(admin_password_file).totp"
+  check "옛 관리자 계정·옛 비밀번호·등록한 OTP 앱으로 로그인" ws_login_fresh
   expect "관리자 권한 유지" True "$(ws_api GET /api/auth/me | json_get 'd["is_admin"]')"
   expect "계정 수" "$(expect_get 'd["users"]')" "$(psql_at 'SELECT count(*) FROM users')"
 
@@ -380,10 +380,12 @@ print(next((c["id"] for c in rows if c.get("name")=="restore-check"), ""))')"
   contains "채팅 메시지" "$(expect_get 'd["message"]')" "$(ws_api GET "/api/chat/channels/$chan/messages")"
   local found="" i admin_mail="admin@$E2E_MAIL_DOMAIN"
   for i in $(seq 1 15); do
-    found="$(python3 "$E2E_ROOT/imap-check.py" 127.0.0.1 "$admin_mail" "$(admin_password_file)" find "$(expect_get 'd["subject"]')" 2>/dev/null)" && break
+    found="$(python3 "$E2E_ROOT/imap-check.py" 127.0.0.1 "$admin_mail" "$(mail_password_file)" find "$(expect_get 'd["subject"]')" 2>/dev/null)" && break
     sleep 2
   done
   contains "메일함의 메일(IMAP, 옛 비밀번호)" "From:" "$found"
+  expect "메일 디렉터리의 방식은 백업과 같다" "$(expect_get 'd.get("mail_directory", "off")')" "$(env_value MAIL_DIRECTORY_MODE)"
+  check "메일 디렉터리의 상태(mail-directory status)" docker exec ws-backend python -m app.cli mail-directory status
   contains "일정" "복원 확인 일정" "$(ws_api GET '/api/calendar/events?start=2030-03-01T00:00:00Z&end=2030-03-31T00:00:00Z')"
   expect "메일 서명 키(DKIM)는 백업의 것" "$(expect_get 'd["dkim"]')" "$(docker exec ws-mailserver sha256sum /etc/rspamd/jw-dkim/default.private | cut -d' ' -f1)"
 
@@ -395,7 +397,8 @@ print(next((c["id"] for c in rows if c.get("name")=="restore-check"), ""))')"
   expect "설치 id(설치 관리자)" "$(expect_get 'd["install_id"]')" "$(sudo cat "$E2E_HOST_DIR/state/install.json" | json_get 'd["install_id"]')"
   expect "접속 주소(APP_URL)" "https://$NEW_DOMAIN" "$(env_value APP_URL)"
   expect "메일 도메인(DOMAIN)은 그대로" "$E2E_MAIL_DOMAIN" "$(env_value DOMAIN)"
-  E2E_ADMIN="$SECOND" check "두 번째 계정·옛 비밀번호로 로그인" ws_login "$R/second-pass"
+  rm -f "$R/second-pass.totp"          # 이 계정은 OTP 앱을 등록한 적이 없다 — 복원 후 첫 로그인에서 등록한다
+  E2E_ADMIN="$SECOND" check "두 번째 계정·옛 비밀번호로 로그인" ws_login_fresh "$R/second-pass"
   cp "$R/admin-pass" "$(admin_password_file)"; ws_login >/dev/null 2>&1
 
   check_locked

@@ -13,6 +13,7 @@
 const fs = require('fs')
 const path = require('path')
 const { chromium } = require('playwright-core')
+const { adminLogin } = require('./login.cjs')
 
 const opt = { out: 'meeting-noise-shots' }
 for (let a = process.argv.slice(2), i = 0; i < a.length; i++) if (a[i].startsWith('--')) opt[a[i].slice(2)] = a[++i]
@@ -65,9 +66,8 @@ const expect = (n, c, d) => (c ? ok(n) : bad(n, d))
 
   console.log('== 로그인 · 회의 만들기 ==')
   await page.goto(base + '/login')
-  const password = fs.readFileSync(opt['password-file'], 'utf8').trim()
-  const login = await call('POST', '/api/auth/login', { username: 'admin', password })
-  expect('관리자 로그인', login.status === 200, String(login.status))
+  const login = await adminLogin(page, opt['password-file'])
+  expect('관리자 로그인', login === 200, String(login))
   const room = 'e2e-noise-' + Date.now().toString(36)
   const made = await call('POST', '/api/meetings/rooms', { name: room })
   expect('회의 만들기(201)', made.status === 201, JSON.stringify(made).slice(0, 200))

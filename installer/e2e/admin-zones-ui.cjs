@@ -11,6 +11,7 @@
 const fs = require('fs')
 const path = require('path')
 const { chromium } = require('playwright-core')
+const { adminLogin } = require('./login.cjs')
 
 const opt = { out: 'admin-zones-shots' }
 for (let a = process.argv.slice(2), i = 0; i < a.length; i++) if (a[i].startsWith('--')) opt[a[i].slice(2)] = a[++i]
@@ -37,8 +38,7 @@ const expect = (n, c, d) => (c ? ok(n) : bad(n, d))
   const api = p => page.evaluate(async p => { try { const r = await fetch(p, { credentials: 'same-origin' }); return { status: r.status, body: await r.json().catch(() => null) } } catch { return { status: 0, body: null } } }, p)
 
   await page.goto(base + '/login')
-  const password = fs.readFileSync(opt['password-file'], 'utf8').trim()
-  const login = await page.evaluate(async pw => (await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: pw }) })).status, password)
+  const login = await adminLogin(page, opt['password-file'])
   expect('관리자 로그인', login === 200, String(login))
 
   const open = async () => {

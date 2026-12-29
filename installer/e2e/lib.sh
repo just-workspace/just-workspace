@@ -92,7 +92,7 @@ e2e_reset() {
   [ -n "$ids" ] && docker volume rm -f $ids >/dev/null 2>&1
   docker volume prune -f >/dev/null 2>&1          # 이름 없는(컨테이너에 종속되었던) 볼륨
   sudo rm -rf "$E2E_HOST_DIR"
-  rm -f "$E2E_WORK"/jar-* "$E2E_WORK"/*.json "$E2E_WORK"/*.out
+  rm -f "$E2E_WORK"/jar-* "$E2E_WORK"/*.json "$E2E_WORK"/*.out "$E2E_WORK"/*.totp "$E2E_WORK/mail-pass"
   note "컨테이너 $(docker ps -aq | wc -l)개, 볼륨 $(docker volume ls -q | wc -l)개 남음"
 }
 
@@ -201,17 +201,86 @@ UJAR="$E2E_WORK/jar-ws"
 ws_curl() { curl -sk --max-time 60 --resolve "$E2E_DOMAIN:443:$E2E_ADDR" --resolve "$E2E_DOMAIN:80:$E2E_ADDR" "$@"; }
 ws_code() { ws_curl -o /dev/null -w '%{http_code}' "$@"; }
 
-# 관리자 로그인 → 쿠키. ws_login [비밀번호 파일]
-ws_login() {
+# ── 2단계 인증 ──
+# 신규 설치(1.2.0 이상)는 관리자의 2단계 인증이 필수이다. 등록한 OTP 앱의 비밀키는 비밀번호 파일 옆의 `<비밀번호 파일>.totp` 에
+# 저장하며, 화면 검수 스크립트(*.cjs)도 같은 위치에서 읽는다(PC 에서 실행하면 두 파일을 함께 복사한다).
+
+# totp_code <비밀키 파일> — 현재의 6자리 코드
+totp_code() {
+  python3 -c 'import base64,hashlib,hmac,struct,sys,time
+s=open(sys.argv[1]).read().strip(); k=base64.b32decode(s+"="*(-len(s)%8))
+h=hmac.new(k,struct.pack(">Q",int(time.time())//30),hashlib.sha1).digest(); o=h[-1]&15
+print("%06d" % ((struct.unpack(">I",h[o:o+4])[0]&0x7fffffff)%1000000))' "$1"
+}
+
+# auth_post <경로> <본문 파일> — 세션 쿠키를 갱신하고 본문을 $E2E_WORK/login.out 에 기록한다. 상태 코드를 출력하며,
+# 요청 수 제한(429 — 2단계 확인은 분당 3회)이면 1분을 대기하고 다시 시도한다
+auth_post() {
+  local code i
+  for i in 1 2 3; do
+    code="$(ws_curl -b "$UJAR" -c "$UJAR" -o "$E2E_WORK/login.out" -w '%{http_code}' -H 'Content-Type: application/json' \
+            -H "Origin: $WS" --data-binary "@$2" "$WS$1")"
+    [ "$code" = 429 ] || break
+    sleep 61
+  done
+  printf '%s' "$code"
+}
+
+# 비밀번호만으로 로그인한다(OTP 앱을 등록하지 않은 계정이면 세션이 발급되고, 등록한 계정이면 임시 토큰을 받는다).
+# password_login [비밀번호 파일] → 상태 코드
+password_login() {
   local passfile="${1:-$(admin_password_file)}" body="$E2E_WORK/login.json"
   (umask 077; python3 -c 'import json,sys; print(json.dumps({"username": sys.argv[1], "password": open(sys.argv[2]).read().strip()}))' \
       "${E2E_ADMIN:-admin}" "$passfile" > "$body")
-  rm -f "$UJAR"
-  local code
-  code="$(ws_curl -c "$UJAR" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -H "Origin: $WS" \
-          --data-binary "@$body" "$WS/api/auth/login")"
+  rm -f "$UJAR" "$UJAR.who"
+  auth_post /api/auth/login "$body"
   rm -f "$body"
+}
+
+# OTP 앱을 등록한다(로그인한 상태에서). totp_enroll <비밀번호 파일>
+totp_enroll() {
+  local key="$1.totp" body="$E2E_WORK/login.json"
+  printf '{}' > "$body"
+  [ "$(auth_post /api/auth/2fa/setup "$body")" = 200 ] || return 1
+  (umask 077; json_get 'd["secret"]' < "$E2E_WORK/login.out" > "$key")
+  (umask 077; printf '{"secret":"%s","code":"%s"}' "$(cat "$key")" "$(totp_code "$key")" > "$body")
+  local code; code="$(auth_post /api/auth/2fa/enable "$body")"
+  rm -f "$body" "$E2E_WORK/login.out"
   [ "$code" = 200 ]
+}
+
+# 관리자 로그인 → 쿠키. ws_login [비밀번호 파일]
+# 같은 계정의 세션이 유효하면 그대로 사용한다(2단계 확인의 요청 수 제한 때문이다). 새 로그인을 검증하려면 ws_login_fresh 를 사용한다.
+# OTP 앱을 등록한 계정이면 코드를 입력하고, 정책에 따라 등록이 필요한 계정이면 등록한다.
+ws_login() {
+  local passfile="${1:-$(admin_password_file)}" who
+  who="${E2E_ADMIN:-admin} $(sha256sum < "$passfile" | cut -c1-16)"
+  if [ "$(cat "$UJAR.who" 2>/dev/null)" = "$who" ] && [ "$(ws_code -b "$UJAR" "$WS/api/auth/me")" = 200 ]; then return 0; fi
+  ws_login_fresh "$passfile"
+}
+ws_login_fresh() {
+  local passfile="${1:-$(admin_password_file)}" body="$E2E_WORK/login.json"
+  [ "$(password_login "$passfile")" = 200 ] || return 1
+  if [ "$(json_get 'd.get("requires_2fa")' < "$E2E_WORK/login.out")" = True ]; then
+    [ -s "$passfile.totp" ] || return 1
+    (umask 077; printf '{"temp_token":"%s","code":"%s"}' "$(json_get 'd["temp_token"]' < "$E2E_WORK/login.out")" \
+        "$(totp_code "$passfile.totp")" > "$body")
+    local code; code="$(auth_post /api/auth/2fa/verify "$body")"
+    rm -f "$body"
+    [ "$code" = 200 ] || return 1
+  fi
+  rm -f "$E2E_WORK/login.out"
+  if [ "$(ws_api GET /api/auth/me | json_get 'd.get("totp_setup_required")')" = True ]; then
+    totp_enroll "$passfile" || return 1
+  fi
+  printf '%s' "${E2E_ADMIN:-admin} $(sha256sum < "$passfile" | cut -c1-16)" > "$UJAR.who"
+}
+
+# 메일 앱용 비밀번호 파일 — OTP 앱을 등록한 계정은 비밀번호 뒤에 현재의 코드를 붙인다. 호출할 때마다 새로 작성한다
+mail_password_file() {
+  local passfile="${1:-$(admin_password_file)}" out="$E2E_WORK/mail-pass"
+  (umask 077; cat "$passfile" > "$out"; [ -s "$passfile.totp" ] && totp_code "$passfile.totp" | tr -d '\n' >> "$out")
+  printf '%s' "$out"
 }
 
 # 로그인 상태로 호출: ws_api <메서드> <경로> [본문 JSON]
@@ -272,13 +341,28 @@ check_core() {
   expect "프런트 화면(/)" 200 "$(ws_code "$WS/")"
   contains "프런트 화면은 HTML" "<!doctype html>" "$(ws_curl "$WS/" | head -c 200)"
   expect "/api/health" 200 "$(ws_code "$WS/api/health")"
-  check "관리자 로그인" ws_login
+  check_first_login
   expect "로그인한 계정은 관리자" True "$(ws_api GET /api/auth/me | json_get 'd["is_admin"]')"
   # 설치 관리자로 구성한 설치 — 웹의 최초 관리자 생성은 차단되어 있다(관리자는 설치 관리자가 생성한다)
   expect "최초 설정 방식은 installer" installer "$(ws_curl "$WS/api/setup/status" | json_get 'd["setup_mode"]')"
   expect "첫 관리자 API 는 닫혀 있다(403)" 403 "$(first_admin_code)"
   expect "backend 로그에 설정 토큰이 없다" 0 "$(docker logs ws-backend 2>&1 | grep -c 'setup token:')"
   [ -n "${E2E_SKIP_NETWORK_CHECK:-}" ] || check_network
+}
+
+# 첫 관리자의 로그인 — 신규 설치는 2단계 인증이 필수이며, 등록 화면의 API 만 열린 상태에서 OTP 앱을 등록하면 관리 API 가 열린다.
+# 이전 버전(E2E_NO_ADMIN_2FA=1)은 비밀번호만으로 로그인한다.
+check_first_login() {
+  if [ -n "${E2E_NO_ADMIN_2FA:-}" ]; then check "관리자 로그인" ws_login_fresh; return; fi
+  if [ -s "$(admin_password_file).totp" ]; then check "관리자 로그인(비밀번호 + OTP 앱 코드)" ws_login_fresh; return; fi
+  expect "관리자 로그인(비밀번호)" 200 "$(password_login)"
+  expect "OTP 앱의 등록이 필요하다" True "$(ws_api GET /api/auth/me | json_get 'd["totp_setup_required"]')"
+  expect "등록하기 전에는 관리 API 가 거부된다" 403 "$(ws_api_code GET /api/admin/users)"
+  check "OTP 앱 등록" totp_enroll "$(admin_password_file)"
+  expect "등록한 세션으로 관리 API 를 사용한다" 200 "$(ws_api_code GET /api/admin/users)"
+  expect "신규 설치의 정책: 관리자 2단계 필수, 연속 실패 잠금" "admins True" \
+    "$(ws_api GET /api/admin/settings/security-policy | json_get 'd["require_2fa"]+" "+str(d["lockout_enabled"])')"
+  check "다시 로그인(비밀번호 + OTP 앱 코드)" ws_login_fresh
 }
 
 # 내부망 주소 — 설치 관리자는 예약 주소(호스트 번호 100), 연결된 컨테이너 간 주소 중복 없음

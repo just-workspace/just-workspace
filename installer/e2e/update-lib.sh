@@ -128,6 +128,7 @@ PY
     docker image inspect "$base" >/dev/null 2>&1 || { echo "바탕 이미지가 없다: $base — build-images.sh 로 먼저 빌드한다" >&2; return 1; }
     [ "$base" = "$REG/just-workspace-$n:$ver" ] || docker tag "$base" "$REG/just-workspace-$n:$ver" || return 1
   done
+  docker image inspect alpine:latest >/dev/null 2>&1 || docker pull -q alpine:latest >/dev/null
   docker tag alpine:latest "$REG/just-workspace-rbi-mirror:$ver"       # 검수 서버에서는 빌드하지 않는 이미지 — 자리 표시용
   {
     printf '{"format":1,"version":"%s","registry":"%s","commit":"e2e","images":{' "$ver" "$REG"
@@ -337,7 +338,7 @@ seed_data() {
   printf 'SEED_FILE=%q\nSEED_CH=%q\nSEED_MSG=%q\nSEED_SUBJECT=%q\n' "$SEED_FILE" "$ch" "$SEED_MSG" "$SEED_SUBJECT" > "$E2E_WORK/seed.env"
   local i
   for i in $(seq 1 20); do
-    python3 "$E2E_ROOT/imap-check.py" 127.0.0.1 "admin@$E2E_MAIL_DOMAIN" "$(admin_password_file)" find "$SEED_SUBJECT" >/dev/null 2>&1 && break
+    python3 "$E2E_ROOT/imap-check.py" 127.0.0.1 "admin@$E2E_MAIL_DOMAIN" "$(mail_password_file)" find "$SEED_SUBJECT" >/dev/null 2>&1 && break
     sleep 2
   done
   check_data "넣은 직후"
@@ -352,7 +353,7 @@ check_data() {
   check "[$label] 파일 내용이 같다" cmp "$E2E_WORK/seed.bin" "$E2E_WORK/seed.down"
   contains "[$label] 채팅 메시지" "$SEED_MSG" "$(ws_api GET "/api/chat/channels/$SEED_CH/messages")"
   for i in $(seq 1 10); do
-    found="$(python3 "$E2E_ROOT/imap-check.py" 127.0.0.1 "admin@$E2E_MAIL_DOMAIN" "$(admin_password_file)" find "$SEED_SUBJECT" 2>/dev/null)" && break
+    found="$(python3 "$E2E_ROOT/imap-check.py" 127.0.0.1 "admin@$E2E_MAIL_DOMAIN" "$(mail_password_file)" find "$SEED_SUBJECT" 2>/dev/null)" && break
     sleep 2
   done
   contains "[$label] 메일" "From:" "$found"

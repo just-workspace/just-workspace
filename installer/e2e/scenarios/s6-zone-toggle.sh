@@ -69,6 +69,19 @@ expect "/git/ 앞단 경로" 200 "$(ws_code -L "$WS/git/")"
 contains "게시 포트에 2222" "2222/tcp" "$(published_ports | tr '\n' ' ')"
 ws_login; expect "/api/git/repos" 200 "$(ws_api_code GET /api/git/repos)"
 
+say "메일 켜기 — 메일 없이 신규 설치한 서버"
+expect "켜기 전에도 방식은 기록되어 있다" on "$(env_value MAIL_DIRECTORY_MODE)"
+toggle enable mail "{\"kind\":\"builtin\",\"mail_domain\":\"$E2E_MAIL_DOMAIN\"}"
+check "메일 서버 준비" wait_ready ws-mailserver 240
+expect "메일 서버가 적용한 방식" on "$(docker exec ws-mailserver cat /etc/ws-mail-directory-mode)"
+check "mail-directory status" docker exec ws-backend python -m app.cli mail-directory status
+contains "기존 관리자에게 메일 도메인의 사서함이 부여되었다" "admin@$E2E_MAIL_DOMAIN" "$(docker exec ws-backend python -m app.cli mail-directory list)"
+check "IMAP 로그인(관리자, 비밀번호 + OTP 앱 코드)" python3 "$E2E_ROOT/imap-check.py" 127.0.0.1 "admin@$E2E_MAIL_DOMAIN" "$(mail_password_file)" login
+ws_login; expect "웹메일의 계정" "admin@$E2E_MAIL_DOMAIN" "$(ws_api GET /api/mail/accounts | json_get 'd[0]["email"]')"
+toggle disable mail
+expect "JW_ZONES" "core,chat,docs,git" "$(env_value JW_ZONES)"
+expect "방식은 유지된다" on "$(env_value MAIL_DIRECTORY_MODE)"
+
 say "이미 켜진 구역·모르는 구역"
 expect "이미 켜진 구역은 409" 409 "$(internal_api POST /internal/zones/chat/enable | cut -d' ' -f1)"
 expect "모르는 구역은 404" 404 "$(internal_api POST /internal/zones/nope/enable | cut -d' ' -f1)"

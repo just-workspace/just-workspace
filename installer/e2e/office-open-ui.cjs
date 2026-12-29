@@ -12,13 +12,13 @@
 const fs = require('fs')
 const path = require('path')
 const { chromium } = require('playwright-core')
+const { adminLogin } = require('./login.cjs')
 
 const opt = { kinds: 'doc,sheet,slide', rounds: '1', wait: '35', out: 'office-open-shots' }
 for (let a = process.argv.slice(2), i = 0; i < a.length; i++) if (a[i].startsWith('--')) opt[a[i].slice(2)] = a[++i]
 if (!opt.url || !opt['password-file']) { console.error('--url 과 --password-file 이 필요합니다'); process.exit(2) }
 const base = opt.url.replace(/\/+$/, '')
 const host = new URL(base).hostname
-const password = fs.readFileSync(opt['password-file'], 'utf8').trim()
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 let pass = 0, fail = 0
 const expect = (n, c, d) => { if (c) { pass++; console.log('  PASS ' + n) } else { fail++; console.log('  FAIL ' + n + (d ? ' — ' + d : '')) } }
@@ -34,9 +34,7 @@ const expect = (n, c, d) => { if (c) { pass++; console.log('  PASS ' + n) } else
   const serverErrors = []
   page.on('response', r => { if (r.status() >= 500 && r.url().includes('/onlyoffice/')) serverErrors.push(r.status() + ' ' + r.url().slice(0, 140)) })
   await page.goto(base + '/login')
-  const login = await page.evaluate(async ([u, p]) => (await fetch('/api/auth/login', {
-    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, password: p }),
-  })).status, ['admin', password])
+  const login = await adminLogin(page, opt['password-file'])
   expect('관리자 로그인', login === 200, String(login))
   const started = Date.now()
   for (let round = 1; round <= Number(opt.rounds); round++) {

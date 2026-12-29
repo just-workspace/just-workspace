@@ -17,6 +17,7 @@
 const fs = require('fs')
 const path = require('path')
 const { chromium } = require('playwright-core')
+const { adminLogin } = require('./login.cjs')
 
 const opt = { out: 'rbi-session-shots', target: 'e2e', mark: 'JW-RBI-TARGET-4711', modes: 'mirror,pixel' }
 for (let a = process.argv.slice(2), i = 0; i < a.length; i++) if (a[i].startsWith('--')) opt[a[i].slice(2)] = a[++i]
@@ -77,10 +78,9 @@ const TOLERANCE = 12
 
   console.log('== 로그인 ==')
   await page.goto(base + '/login')
-  const password = fs.readFileSync(opt['password-file'], 'utf8').trim()
-  const login = await call('POST', '/api/auth/login', { username: 'admin', password })
-  expect('관리자 로그인', login.status === 200, String(login.status))
-  // 모듈 rbi 는 구역 설치 후에도 비활성화 상태이다 — 관리 › 모듈·플러그인에서 활성화하는 것과 동일한 호출
+  const login = await adminLogin(page, opt['password-file'])
+  expect('관리자 로그인', login === 200, String(login))
+  // 모듈 rbi 는 구역 설치 후에도 비활성화 상태이다 — 관리 › 워크스페이스 › 모듈·플러그인에서 활성화하는 것과 동일한 호출
   let list = await call('GET', '/api/rbi/targets')
   if (list.status === 403) {
     const on = await call('PATCH', '/api/admin/modules/rbi', { enabled: true })

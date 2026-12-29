@@ -49,7 +49,7 @@ async def db(monkeypatch):
     security_policy.invalidate_cache()
 
 
-# ── 2단계 끄기: 인증 앱 코드 또는 복구 코드 ──
+# ── 2단계 끄기: OTP 앱 코드 또는 복구 코드 ──
 
 
 @pytest.mark.asyncio

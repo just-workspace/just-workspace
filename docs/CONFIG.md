@@ -90,7 +90,7 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` | `mailserver` / `587` / … | 시스템 메일(초대, 비밀번호 재설정)의 발송 서버. 내장인 경우 `noreply@<메일 도메인>` 과 생성된 비밀번호, 외부인 경우 입력값 | 파생·답변·생성 |
 | `MAIL_SSL_TYPE` | `letsencrypt` | 메일 서버의 인증서 탐색 방식 | 고정 |
 | `MAIL_MESSAGE_SIZE_LIMIT` | `104857600` | 메일 1통의 크기 상한(바이트) | 수동 |
-| `MAIL_DIRECTORY_MODE` | `off` | 내장 메일 서버가 사용자와 주소를 조회하는 위치. `off`: 메일 서버의 계정 파일, `on`: 워크스페이스 DB. **값만 변경하지 않는다** — 계정을 먼저 가져와야 한다([operate.md](operate.md#메일-디렉터리)) | 수동 |
+| `MAIL_DIRECTORY_MODE` | `off`(설치 관리자로 신규 설치하면 `on`) | 내장 메일 서버가 사용자와 주소를 조회하는 위치. `off`: 메일 서버의 계정 파일, `on`: 워크스페이스 DB. **값만 변경하지 않는다** — 계정을 먼저 가져와야 한다([operate.md](operate.md#메일-디렉터리)). 설치 관리자는 신규 설치에서만 값을 정하고 이후에는 `.env` 의 값을 유지한다 | 수동(유지) |
 | `MAIL_SENDER_LOGIN_CHECK` | `on` | 내장 메일 서버의 제출(587/465) 발신자 검사. 인증 사용자는 본인 주소와 본인이 대상인 별칭으로만 발송한다. `off` 이면 검사하지 않는다. 변경 후 메일 서버 컨테이너를 재생성한다 | 수동 |
 | `MAIL_SYSTEM_LOGINS` | `SMTP_USER` 값 | 발신자 검사에서 발신 주소를 제한하지 않는 로그인(쉼표 구분). 관리 › 인프라 › 메일 발송에서 계정을 변경하고 보낸이 주소를 계정과 다르게 지정한 경우 해당 계정을 추가한다. `MAIL_DIRECTORY_MODE=on` 이면 관리 › 인프라 › 메일 발송의 계정이 자동으로 포함된다 | 수동 |
 | `MAIL_POLL_CONCURRENCY` | `5` | 새 메일을 동시에 확인하는 메일 계정 수 | 수동 |
@@ -234,7 +234,7 @@ docker run --rm -v "$PWD/.env:/work/.env" <backend 이미지> python -m app.cli 
 docker compose exec backend python -m app.cli seed-admin --username <아이디>      # 비밀번호는 물어본다(.env 에 남기지 않는다)
 docker compose exec backend python -m app.cli reset-admin <아이디>                # 임시 비밀번호 발급 — 화면에 한 번만 나온다
 docker compose exec backend python -m app.cli reset-admin <아이디> --disable-2fa  # OTP 앱도 분실한 경우
-docker compose exec backend python -m app.cli auth-rescue                       # 로그인 보안 설정 표시(--local-login-on · --idp-off · --duo-off · --stepup-off · --unlock <아이디>: 해제)
+docker compose exec backend python -m app.cli auth-rescue                       # 로그인 보안 설정 표시(--local-login-on · --idp-off · --duo-off · --stepup-off · --require-2fa-off · --unlock <아이디>: 해제)
 docker compose exec backend python -m app.cli link-ldap <아이디> --dn "CN=…"      # 기존 계정에 LDAP 항목(DN) 지정
 docker compose exec backend python -m app.cli oauth-clients                     # 동적 등록된 OAuth 클라이언트 목록(--delete <ID>: 삭제)
 docker compose exec backend python -m app.cli revoke-oidc-keys --yes             # OIDC 서명 키 즉시 폐기(유출 대응)
@@ -245,6 +245,7 @@ docker compose exec backend python -m app.cli link-gitea <아이디> --login <�
 - `ADMIN_USERNAME`/`ADMIN_PASSWORD` 에 의한 자동 생성은 사용자가 한 명도 없는 경우에만 실행된다. 이후에는 값이 남아 있더라도 어떠한 동작도 수행하지 않는다.
 - 동일한 이름의 일반 계정이 이미 존재하면 관리자로 승격하지 않고 경고만 기록한다. 서버에서 명시적으로 승격하려면 `seed-admin --username <아이디> --promote` 를 사용한다.
 - `reset-admin` 은 관리자 계정에만 사용한다(일반 계정은 거부한다 — 관리 화면에서 재설정한다). 해당 계정의 활성 세션, 앱 토큰, 앱 비밀번호, MCP 개인 토큰은 모두 무효화된다.
+- 첫 관리자를 생성할 때 연속 실패 잠금과 관리자의 2단계 인증 필수를 함께 기록한다(신규 설치에만 해당한다. 관리자나 로그인한 적이 있는 사용자가 있으면 기록하지 않는다).
 - `auth-rescue` 는 외부 IdP·Duo 의 장애 등으로 웹에 로그인할 수 없을 때 사용한다. 자세한 내용은 [operate.md](operate.md#7-로그인-보안).
 - `link-ldap` 은 로컬 계정을 LDAP 계정으로 전환하거나, 디렉터리에서 항목의 이름이 변경된 LDAP 계정의 DN 을 갱신할 때 사용한다. LDAP 로그인은 사용자명만 같은 로컬 계정에 연결하지 않는다(디렉터리에 같은 이름을 둔 다른 사람이 계정을 넘겨받는 것을 방지한다). 같은 사람임을 확인한 후 지정하면 다음 LDAP 로그인에서 연결된다. 거부된 로그인은 감사 기록에 `auth.ldap.link_refused` 로 남으며, 상세 내용의 `dn` 값을 그대로 사용한다. 이미 연결된 LDAP 계정은 조직 단위(OU)만 이동한 경우 자동으로 갱신된다.
 - `oauth-clients` 는 외부 AI 앱 등이 `/oauth/register` 로 스스로 등록한 클라이언트를 다룬다. 토큰을 한 번도 받지 않은 등록은 24시간 후(`OAUTH_DCR_UNUSED_TTL_HOURS`) 자동으로 삭제되며, 상한(`OAUTH_DYNAMIC_CLIENTS_MAX`, 기본 500)에 도달하면 10분(`OAUTH_DCR_EVICT_MIN_AGE_MINUTES`)이 지난 미사용분부터 대체된다.

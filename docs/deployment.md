@@ -67,7 +67,17 @@ docker compose config --quiet && docker compose up -d
 - 토큰이 없거나 일치하지 않으면 생성할 수 없다(403). 시도는 주소당 분당 5회로 제한된다.
 - 이 화면에서 생성하는 관리자 비밀번호는 12자 이상이어야 한다.
 
+신규 설치에서는 관리자의 2단계 인증이 필수이다. 명령과 `.env` 로 생성한 관리자는 처음 로그인할 때, 웹의 최초 설정 화면에서 생성한 관리자는 최초 설정을 완료한 후 OTP 앱의 등록 화면으로 이동한다. 최초 설정을 완료하지 않은 경우에는 24시간 후의 로그인부터 적용된다. OTP 앱을 분실한 경우의 조치는 [operate.md](operate.md#2단계-인증)에 기술한다.
+
 설치 관리자로 설치한 서버에서는 웹의 최초 관리자 생성 기능이 차단되어 있다(관리자는 설치 관리자가 생성한다).
+
+### 내장 메일 서버
+
+내장 메일 서버가 사용자를 조회하는 방식(`MAIL_DIRECTORY_MODE`)의 기본값은 직접 구성한 서버에서 `off`(계정 파일)이다. 처음 구성하는 서버에서 `on`(워크스페이스 DB)으로 시작하려면 다음과 같이 한다. 두 방식의 차이와 사용 중인 서버의 전환 절차는 [operate.md](operate.md#메일-디렉터리)에 기술한다.
+
+1. `.env` 에 `MAIL_DIRECTORY_MODE=on` 과 시스템 메일의 발신 계정(`SMTP_USER=noreply@<DOMAIN>`, `SMTP_PASSWORD`)을 지정한다.
+2. 메일 서버는 계정 파일에 계정이 하나 이상 있어야 기동한다. 발신 계정을 등록한다: `docker compose run --rm --no-deps mailserver setup email add noreply@<DOMAIN> <SMTP_PASSWORD 의 값>`
+3. 기동하고 최초 관리자를 생성한 후 `docker compose exec backend python -m app.cli mail-directory init` 을 실행한다. 실행하기 전에는 메일 서버가 모든 수신을 일시 거부한다.
 
 ## 프런트 프록시 구성
 

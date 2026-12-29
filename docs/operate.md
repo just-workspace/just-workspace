@@ -269,7 +269,7 @@ docker exec ws-backend python -m app.cli backup list
 
 ### 발신 주소 검사
 
-내장 메일 서버의 제출 포트(587/465)는 인증 사용자가 **본인 주소** 또는 **본인이 대상인 별칭**(`docker exec ws-mailserver setup alias add <별칭> <사서함>`)으로 발송하는 메일만 허용한다. 태그 주소(`user+tag@`)는 본인 주소로 판정한다. 머리글 From 도 봉투 발신자와 일치해야 한다.
+내장 메일 서버의 제출 포트(587/465)는 인증 사용자가 **본인 주소** 또는 **본인이 대상인 별칭**(메일 디렉터리가 `off` 이면 `docker exec ws-mailserver setup alias add <별칭> <사서함>`, `on` 이면 `docker exec ws-backend python -m app.cli mail-directory set-alias <별칭> <사서함>`)으로 발송하는 메일만 허용한다. 태그 주소(`user+tag@`)는 본인 주소로 판정한다. 머리글 From 도 봉투 발신자와 일치해야 한다.
 
 - 공용 주소로 발송하는 사용자가 있으면 해당 주소를 별칭으로 등록하고 대상에 그 사용자의 사서함을 포함한다.
 - 다른 사용자의 주소나 외부 도메인 주소를 From 으로 지정하는 장비·스크립트는 발송이 거부된다(`553 … not owned by user`, `554 From header must match …`). 전용 사서함을 생성하고 From 을 그 주소로 지정한다.
@@ -287,7 +287,7 @@ docker exec ws-backend python -m app.cli backup list
 
 내장 메일 서버가 사용자와 주소를 조회하는 위치는 두 가지이며, `.env` 의 `MAIL_DIRECTORY_MODE` 로 정한다. 외부 메일 서버를 사용하거나 메일을 사용하지 않는 설치에는 해당하지 않는다.
 
-| 항목 | `off` — 계정 파일(기본값) | `on` — 워크스페이스 DB |
+| 항목 | `off` — 계정 파일 | `on` — 워크스페이스 DB |
 |---|---|---|
 | 새 사용자의 사서함 | 승인할 때 메일 서버의 계정 파일에 등록한다. 반영에 수 초가 소요된다 | 승인과 동시에 사용할 수 있다 |
 | LDAP 계정의 사서함 | 관리자가 메일 서버에 등록한다 | 이메일이 `<아이디>@<DOMAIN>` 이면 로그인할 때 부여한다. 그 외에는 `mail-directory assign` 으로 지정한다 |
@@ -298,7 +298,16 @@ docker exec ws-backend python -m app.cli backup list
 | 시스템 발신 계정 | 모든 주소로 발송할 수 있다 | 개인 사서함의 주소, 예약된 주소, 외부 도메인 주소로는 발송할 수 없다 |
 | backend 중지 중의 수신 | 정상 배달 | 최근에 조회한 주소는 수락하고 배달을 보류한다. 그 외의 주소는 일시 거부(451)하며 발신 서버가 다시 보낸다 |
 
-업데이트는 이 값을 변경하지 않는다. 신규 설치의 기본값도 `off` 이다.
+기본값은 서버를 처음 설치한 버전에 따라 결정된다.
+
+| 설치 | 값 |
+|---|---|
+| 설치 관리자로 1.2.0 이상을 신규 설치 | `on`. 메일 구역을 나중에 켜는 경우에도 같다 |
+| 1.1.0 이하에서 업데이트 | `off`. 업데이트, 구역 변경, 인증서 교체로 바뀌지 않으며 메일 구역을 나중에 켜도 같다. 전환하려면 아래의 절차를 따른다 |
+| 백업에서 복원 | 백업을 만든 서버의 값 |
+| 설치 관리자 없이 직접 구성 | `off`([deployment.md](deployment.md#내장-메일-서버)) |
+
+신규 설치에서는 설치 관리자가 시스템 메일의 발신 계정(`noreply@<메일 도메인>`)과 첫 관리자의 사서함을 등록한다(`mail-directory init`). 메일 구역을 나중에 켜면 그때까지 만든 사용자의 사서함(`<아이디>@<메일 도메인>`)도 함께 등록한다.
 
 **주소의 예약.** 두 방식 모두, 사용자를 삭제하면 그 사서함 주소를 예약하여 다른 사람이 같은 이름으로 가입하는 것을 거부한다. 메일 데이터가 남아 있어 이전 사용자의 메일이 표시될 수 있기 때문이다. 같은 이름을 다시 사용하려면 예약을 삭제한다(`mail-directory remove <주소>`). 계정 파일 방식에서는 메일 서버의 계정도 삭제한다(`docker exec -it ws-mailserver setup email del <주소>` — 저장된 메일의 삭제 여부를 묻는다). 이전 버전에서 삭제한 사용자의 메일 계정은 메일 서버의 계정 파일에 남아 있어 이전 비밀번호로 메일에 로그인할 수 있다. `check-config` 가 해당 주소를 표시하며, `mail-directory reserve <주소>` 로 로그인을 차단한다. 수신과 저장된 메일은 유지된다. 퇴사자의 사서함을 다른 사용자가 인계받으려면 별칭을 사용하거나 `mail-directory assign <아이디> --address <주소> --replace` 를 실행한다.
 
@@ -328,7 +337,7 @@ docker exec ws-backend python -m app.cli backup list
 
    ```bash
    cd <설치 폴더>/stack
-   echo 'MAIL_DIRECTORY_MODE=on' >> .env
+   sed -i 's/^MAIL_DIRECTORY_MODE=.*/MAIL_DIRECTORY_MODE=on/' .env       # 변수가 없으면 추가한다
    docker compose -f docker-compose.yml -f docker-compose.site.yml up -d backend mailserver
    docker exec ws-backend python -m app.cli mail-directory status       # 두 방식이 모두 on 인지 확인
    ```
@@ -361,6 +370,17 @@ docker exec ws-backend python -m app.cli backup list
 ### 2단계 인증
 
 사용자는 설정 › 보안에서 OTP 앱을 등록한다. 등록하면 로그인할 때 OTP 앱의 6자리 코드를 요구하며, 복구 코드 10개가 발급된다. 관리 › 로그인·보안 › 로그인 정책 › 로그인 보호의 "2단계 인증 필수"로 관리자 또는 전체 사용자에게 등록을 요구할 수 있다.
+
+**1.2.0 이상으로 신규 설치한 서버는 관리자의 2단계 인증이 필수이다.** 첫 관리자는 처음 로그인할 때 등록 화면으로 이동하며, 등록을 완료할 때까지 관리 화면과 다른 기능을 사용할 수 없다. 관리자가 정책을 "사용 안 함"으로 변경할 수 있다. 업데이트한 서버의 설정은 변경하지 않는다. 필수 대상이면서 OTP 앱을 등록하지 않은 계정은 메일 앱과 LDAP 에도 계정 비밀번호로 로그인할 수 없다. 등록한 후에는 앱 비밀번호를 사용하거나 비밀번호 뒤에 OTP 6자리를 붙인다.
+
+관리자가 OTP 앱을 분실한 경우에는 먼저 복구 코드로 로그인한다. 복구 코드도 없으면 서버에서 다음을 실행한다.
+
+```bash
+docker exec jw-installer jw reset-admin <아이디> --disable-2fa                # 임시 비밀번호 발급과 2단계 인증 초기화. 로그인하면 다시 등록한다
+docker exec ws-backend python -m app.cli auth-rescue --require-2fa-off       # OTP 앱을 등록할 수 없는 경우 — 필수 정책을 해제한다
+```
+
+등록 화면에서 코드가 계속 거부되면 서버와 휴대폰의 시각을 확인한다. 30초 이상 차이가 나면 코드가 일치하지 않는다.
 
 OTP 앱과 복구 코드를 모두 분실한 사용자는 관리 › 사람·권한 › 사용자 › (사용자 메뉴) › 2단계 인증 초기화로 구제한다. 열린 세션이 종료되며, 필수 대상이면 다음 로그인 시 다시 등록한다.
 
@@ -483,10 +503,11 @@ docker exec ws-backend python -m app.cli auth-rescue --local-login-on   # 비밀
 docker exec ws-backend python -m app.cli auth-rescue --idp-off          # 외부 IdP 를 모두 끄고 차단도 해제
 docker exec ws-backend python -m app.cli auth-rescue --duo-off          # Duo 끄기
 docker exec ws-backend python -m app.cli auth-rescue --stepup-off       # 재인증 끄기
+docker exec ws-backend python -m app.cli auth-rescue --require-2fa-off  # 2단계 인증 필수 정책 해제(계정에 등록한 OTP 앱은 유지)
 docker exec ws-backend python -m app.cli auth-rescue --unlock <아이디>   # 연속 실패의 잠금 해제
 ```
 
-비밀번호를 모르는 관리자 계정은 `reset-admin <아이디>` 로 임시 비밀번호를 발급한다. 관리자가 모두 외부 IdP 가 만든 계정이면 `--idp-off` 를 먼저 실행한다(IdP 가 켜져 있는 동안 이 계정은 비밀번호로 로그인할 수 없다).
+비밀번호를 모르는 관리자 계정은 `reset-admin <아이디>` 로 임시 비밀번호를 발급한다. OTP 앱도 분실했으면 `--disable-2fa` 를 추가한다. 관리자가 모두 외부 IdP 가 만든 계정이면 `--idp-off` 를 먼저 실행한다(IdP 가 켜져 있는 동안 이 계정은 비밀번호로 로그인할 수 없다).
 
 ## 8. 로그
 

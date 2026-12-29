@@ -443,6 +443,7 @@ compose 는 저장소 볼륨(`ws-storage-data`)을 `external` 로 사용한다. 
 | `RBI_PUBLISH_IP` | 파생 | 내부 대역의 `.1` |
 | `RBI_PROTECTED` | 감지 | 격리 브라우저인 경우 이 서버의 주소와 기본 게이트웨이(사전 점검이 감지한 값, 사설 주소만), 프런트 프록시의 내부 주소가 확인되면 해당 주소도 포함. 감지하지 못하면 빈 값 |
 | `LDAP_PLAIN_BIND` | 고정 | `127.0.0.1` |
+| `MAIL_DIRECTORY_MODE` | 유지 | 내장 메일 서버가 사용자와 주소를 조회하는 위치. **신규 설치의 `config` 단계에서 한 번만** `render.NEW_INSTALL_MAIL_DIRECTORY`(`on`)를 보관값으로 기록하고(`engine.step_config`), 이후에는 보관값과 `.env` 의 값을 유지한다(`SAML_SPS_JSON` 과 같은 방식). 보관값이 없는 설치(1.1.0 이하에서 업데이트)는 `off` 이다. 복원 시 백업의 값을 승계하며, 없으면 `off` 이다 |
 | `SAML_SPS_JSON` | 유지 | 관리자가 `.env` 에 직접 기재하는 SAML SP 등록부. 재작성 직전에 현재 `.env` 의 값이 직전에 기록한 값과 다르면 보관값으로 채택하고(`render.settle_manual_env`), 보관값을 기록한다. 복원 시 백업의 값을 승계한다 |
 | `LETSENCRYPT_EMAIL` | 입력/파생 | `access.acme_email` 또는 `admin@DOMAIN` |
 | `ACME_DOMAINS` | 파생 | 인증서에 포함될 이름(첫 번째 이름 = 접속 주소) |
@@ -468,7 +469,7 @@ compose 는 저장소 볼륨(`ws-storage-data`)을 `external` 로 사용한다. 
 | `database` | postgres·redis 기동, healthy 대기 → backend 이미지의 일회용 컨테이너로 `python -m app.cli migrate`(DB 스키마를 해당 버전에 맞춘다 — [data-safety.md](data-safety.md)). 종료 코드가 0 이 아니면 backend 를 기동하지 않고 중단한다 | `database_not_ready`, `database_migrate_failed` |
 | `cert` | (프록시가 담당하고 별도로 필요한 이름도 없으면 생략) 발급·배치 | 자동 발급 실패(대안: 임시 인증서) — 발급 명령의 출력으로 분류: `cert_service_start_failed`(발급 컨테이너 기동 실패), `cert_acme_challenge_failed`(인증 기관의 검증 실패), `cert_rate_limited`(발급 한도 초과), `cert_dns_mismatch`(DNS 없음·불일치), 분류 불가 시 `cert_issue_failed`. 그 밖: `cert_invalid`, `cert_upload_missing` |
 | `zones` | backend·frontend·nginx 기동 → 설치 관리자를 내부망에 연결 → (자동 발급이면) 갱신 컨테이너 기동 → 구역별 `install` → 구역별 `connect` → 연동 값이 변경되었으면 backend 재기동 → (문서 구역) 문서 서버의 `/healthcheck` 준비 대기 → DB 에 저장되는 설정 반영 | `service_not_ready`, `git_*` |
-| `admin` | `seed-admin`(비밀번호는 env 파일로 전달 후 삭제한다). 웹의 최초 관리자 생성(`POST /api/setup/admin`)은 설치 관리자가 구성한 설치(`JW_INSTALLER_KEY` 가 설정됨)에서 항상 차단되므로, `zones` 단계에서 backend 가 기동된 후 이 단계가 완료되기 전까지도 외부에서 관리자를 생성할 수 없다 | `admin_username_taken` |
+| `admin` | `seed-admin`(비밀번호는 env 파일로 전달 후 삭제한다). 웹의 최초 관리자 생성(`POST /api/setup/admin`)은 설치 관리자가 구성한 설치(`JW_INSTALLER_KEY` 가 설정됨)에서 항상 차단되므로, `zones` 단계에서 backend 가 기동된 후 이 단계가 완료되기 전까지도 외부에서 관리자를 생성할 수 없다. 첫 관리자를 생성하면서 신규 설치의 보안 기본값(연속 실패 잠금, 관리자의 2단계 인증 필수)도 기록된다. 이어서 메일 디렉터리가 `on` 이고 내장 메일을 사용하면 `mail-directory init` 으로 발신 계정과 관리자의 사서함을 등록한다 | `admin_username_taken`, `mail_directory_failed` |
 | `lock` | 단계 `installed`, 토큰·세션 폐기 | |
 
 - 시작 전에 입력값 검증과 사전 점검을 수행한다. 실패하면 단계 진입 없이 `failed`(`answers_invalid`, `preflight_failed`)로 처리한다.
@@ -571,6 +572,7 @@ docker 없이 실행된다. docker·DNS·HTTP·SMTP 는 모의 객체(fake)로 �
 
 ```bash
 installer/e2e/remote.sh <ssh 대상> push                 # 커밋된 상태를 서버에 전송한다
+installer/e2e/remote.sh <ssh 대상> push-old [v1.1.0]    # 이전 릴리스의 소스를 전송한다(u-from-110 용)
 installer/e2e/remote.sh <ssh 대상> build                # 서버에서 이미지를 소스로 빌드(localhost/just-workspace-<이름>:<VERSION>)
 installer/e2e/remote.sh <ssh 대상> run s1-minimal api   # 시나리오 하나
 installer/e2e/remote.sh <ssh 대상> run s9-operate       # 설치 후의 jw 명령(복원·채널 키)과 사설 CA 인증서
@@ -581,28 +583,32 @@ node installer/e2e/meeting-noise-ui.cjs --url https://<접속 주소> --addr <�
 node installer/e2e/wizard-ui.cjs --url https://<서버 주소>:8443 --token <설치 토큰> [--flow quick] [--width 390]
 node installer/e2e/admin-zones-ui.cjs --url https://<접속 주소> --addr <서버 주소> --password-file <파일>
 installer/e2e/remote.sh <ssh 대상> run u-update setup u9 u1 u7 u2 u3     # 업데이트(모의 릴리스 환경 — 16절). 후속 단계: r103 u5 u4 u6 u8
+installer/e2e/remote.sh <ssh 대상> run u-from-110        # 1.1.0 에서 현재 소스로 업데이트(자동 롤백·업데이트·복원·재업데이트)
 node installer/e2e/admin-update-ui.cjs --url https://<접속 주소> --addr <서버 주소> --password-file <파일>
 node installer/e2e/office-open-ui.cjs --url https://<접속 주소> --addr <서버 주소> --password-file <파일>      # u1·u7 직후
 node installer/e2e/update-home-ui.cjs --url https://<접속 주소> --addr <서버 주소> --password-file <파일> --expect <버전>   # u7 직후
 ```
 
-요구 사항: 리눅스 x86_64, Docker Engine 24+, compose 플러그인 2.20+, 4코어·메모리 12GB·디스크 40GB 이상, 인터넷 아웃바운드 연결(인바운드 경로는 불필요). 접속 주소는 DNS 에 등록되지 않은 이름을 사용하고 서버 주소로 직접 접속한다.
+요구 사항: 리눅스 x86_64, Docker Engine 24+, compose 플러그인 2.20+, 4코어·메모리 12GB·디스크 40GB 이상(`u-from-110` 은 두 버전의 이미지를 빌드하므로 80GB), 인터넷 아웃바운드 연결(인바운드 경로는 불필요). 접속 주소는 DNS 에 등록되지 않은 이름을 사용하고 서버 주소로 직접 접속한다.
+
+신규 설치는 관리자의 2단계 인증이 필수이므로 시나리오가 OTP 앱을 등록하고 코드를 입력한다. 비밀키는 서버의 `~/e2e-work/admin-pass.totp`(비밀번호 파일의 이름 + `.totp`)에 저장된다. 화면 검수 스크립트(`*.cjs`)는 `--password-file` 옆의 같은 이름의 파일을 읽으므로 두 파일을 함께 복사한다. 이 파일이 없고 등록이 필요한 계정이면 스크립트가 등록하고 파일을 만든다.
 
 | 시나리오 | 실서버 검증 내용 |
 |---|---|
-| `s1-minimal` (응답 파일 · API) | 최소 프리셋 설치 완료, 컨테이너 준비, 프런트·`/api/health`, 관리자 로그인, 파일 업로드·다운로드, 잠금(423), 관리자가 0명인 경우와 존재하는 경우 모두 웹의 최초 관리자 API 가 차단됨(403 `setup_closed`), 설치 관리자 재시작 후 상태 유지, `jw status`·`jw reset-admin` |
-| `s2-collab` (응답 파일 · API) | 내장 메일(IMAP 993 로그인, 내부 발송·수신, DKIM 서명 — 사전 생성한 키와 서버의 키가 일치), 문서 편집기 discovery, 채팅 웹소켓, 일정 생성, 요약의 포트 = 실제 게시 포트(143 은 개방되지 않음) |
+| `s1-minimal` (응답 파일 · API) | 최소 프리셋 설치 완료, 컨테이너 준비, 프런트·`/api/health`, 관리자의 첫 로그인(OTP 앱을 등록하기 전에는 관리 API 403, 등록한 후 사용), 신규 설치의 보안 정책, 파일 업로드·다운로드, 잠금(423), 관리자가 0명인 경우와 존재하는 경우 모두 웹의 최초 관리자 API 가 차단됨(403 `setup_closed`), 설치 관리자 재시작 후 상태 유지, `jw status`·`jw reset-admin`, OTP 앱을 분실한 경우의 `--disable-2fa` 와 `auth-rescue --require-2fa-off` |
+| `s2-collab` (응답 파일 · API) | 메일 디렉터리의 초기 상태(두 컨테이너의 방식이 `on`, 발신 계정과 관리자의 사서함 등록, 조치가 필요한 설정 없음), 승인과 동시에 등록되는 사서함, 없는 주소의 수신 거부(550), 내장 메일(IMAP 993 로그인 — 비밀번호 + OTP 앱 코드, 내부 발송·수신, DKIM 서명 — 사전 생성한 키와 서버의 키가 일치), 문서 편집기 discovery, 채팅 웹소켓, 일정 생성, 요약의 포트 = 실제 게시 포트(143 은 개방되지 않음) |
 | `s3-full-sso` (응답 파일 · API) | 전체 프리셋 + SSO·LDAP 가 12GB 에서 기동(유휴 시 실측 약 1.9GB). 회의 토큰 발급·UDP 게시, Gitea 구역 훅(고정 이미지, PostgreSQL 연결, 관리 계정, 토큰의 backend 주입, OAuth 클라이언트, `/git/`·`/api/git/repos`), LDAPS 636·평문 389 는 루프백 한정. 인증 소스 등록은 임시 인증서이므로 보류됨(주의) — 명령 자체는 내부 주소로 시험 등록해 검증 |
 | `s4-nfs` | 검증 5개 항목 통과, 실패 분류(`unreachable`·`export_not_found`·`permission_denied`·`read_only`), 검증이 export 루트의 소유자를 변경하지 않음, root squash 가 적용된 export 에 설치, 마커·업로드가 NFS 에 기록됨, 서버 중지 시 쓰기 503(`storage_unavailable`, 3초 이내)·다른 API 는 정상, 재기동 시 복구. `no_locking` 은 재현하지 못하였다(NFSv4.1 은 잠금을 비활성화할 수 없다) |
 | `s5-proxy` | 80 평문만 제공(443 미게시, HSTS 없음), 프록시 주소에서 수신한 `X-Real-IP` 만 클라이언트 주소로 인정하고 다른 출발지의 헤더는 무시, backend 의 세션 기록에도 해당 주소가 기록됨 |
-| `s6-zone-toggle` | 내부 API 로 채팅 → 문서 → Git 활성화, 문서·Git 비활성화. `.env` 의 `JW_ZONES`·`COMPOSE_PROFILES`, `/api/health` 의 zones, 비활성화한 구역의 볼륨 유지. 8443·호스트에서는 내부 API 에 접근 불가, 잘못된 키·내부 대역 외부는 404 |
+| `s6-zone-toggle` | 내부 API 로 채팅 → 문서 → Git → 메일 활성화, 메일·문서·Git 비활성화. 메일 없이 설치한 서버에 메일 구역을 추가하면 메일 디렉터리로 시작하고 기존 관리자의 사서함이 등록됨. `.env` 의 `JW_ZONES`·`COMPOSE_PROFILES`, `/api/health` 의 zones, 비활성화한 구역의 볼륨 유지. 8443·호스트에서는 내부 API 에 접근 불가, 잘못된 키·내부 대역 외부는 404 |
 | `s7-failure-retry` | 토큰(불일치·재발급·만료·5회 잠금), 존재하지 않는 이미지 → `pull` 실패·원인 키 → 수정 후 해당 단계부터 재개, 적용 도중 설치 관리자 재시작 → 재개 후 완료, 인증서 자동 발급 실패 → 임시 인증서로 계속 |
-| `s8-manual` | 설치 관리자 없이 [deployment.md](deployment.md) 의 절차에 따라 최소 구성 기동, 설정 토큰으로 최초 관리자 생성(로그의 토큰은 1개, 토큰 없이 또는 이전 토큰으로는 403, 11자 비밀번호 400, 생성 후 폐기), `scripts/update.sh --no-pull` 로 재빌드 후 교체 및 `--rollback`(업데이트 전에 부여한 태그의 이미지로 이름을 복원한다) |
+| `s8-manual` | 설치 관리자 없이 [deployment.md](deployment.md) 의 절차에 따라 최소 구성 기동, 설정 토큰으로 최초 관리자 생성(로그의 토큰은 1개, 토큰 없이 또는 이전 토큰으로는 403, 11자 비밀번호 400, 생성 후 폐기), 최초 설정을 완료한 후에 관리자의 2단계 인증이 필수가 됨, `scripts/update.sh --no-pull` 로 재빌드 후 교체 및 `--rollback`(업데이트 전에 부여한 태그의 이미지로 이름을 복원한다) |
 | `s9-operate` | 기본 + Git 구성에서: 버전 환경변수 없이 기동한 경우의 로그 고지, `jw update-key`(이미지에 포함된 공개 키를 사용하지 않도록 기동해 "키가 없는 설치"에서 검증 — 비공개 키·무관한 파일 거부, 등록하면 확인 결과가 `unconfigured` → 채널 조회로 전환)·`jw update-channel`, `jw restore`(목록, `--yes` 없이는 내용만 출력, 백업 볼륨의 이름·서버 경로, 복원 후 백업 시점의 파일만 존재하고 쓰기 가능, 존재하지 않는 파일·잘못된 경로 거부), 사설 CA 인증서 — 서버 인증서만 업로드하면 Git 연동이 보류 상태로 유지되고 backend 도 해당 인증서를 신뢰하지 못함 → **CA 인증서만 이후에 업로드하면**(무관한 CA·서버 인증서는 거부) 두 컨테이너에 CA 가 마운트되고 인증 소스가 등록되며 backend 가 접속 주소의 인증서를 신뢰함(공개 CA 번들은 유지) → 제거하면 다시 신뢰하지 못함 → 인증서와 CA 를 두 항목으로 분리해 업로드 → 인증서 파일에 CA 를 체인으로 포함해 업로드(CA 는 1회만 포함됨) |
 | `s10-rbi` + `rbi-session-ui.cjs` | 기본 + 회의 + 격리 브라우저 구성에서: `.env`·backend 의 `RBI_PROTECTED` = 이 서버의 주소·기본 게이트웨이, 서버 자신을 가리키는 대상은 강제 옵션 없이 거부, 다른 호스트(별도로 생성한 네트워크 네임스페이스의 웹 서버)를 가리키는 대상 저장. 화면: 전용 출처로 로그인 홉 → **미러 방식** 세션의 화면에 대상 페이지의 텍스트와 색상이 렌더링됨(미러 문서의 텍스트를 읽고, 캡처에서 대상의 색상 비율을 측정한다) → **픽셀 방식** 세션(외부 세션 이미지)의 화면에 대상 페이지가 렌더링됨(캡처의 색상 비율 — 캡처는 담당자가 1회 육안으로 확인하였다) → 종료한 세션의 화면 경로 403. 이후(`s10-rbi.sh post`): 격리 규칙 상태·출구 규칙에 대상이 포함됨·세션 컨테이너가 잔존하지 않음·호스트 INPUT 의 세션 브리지 차단 |
 | `s11-acme-local` | 임시 인증서로 설치한 서버에서 ACME 시험 서버(Pebble, 내부망에 기동)를 인증 기관으로 지정해: [다시 발급](auto) 작업 성공, nginx 가 신규 인증서 제공, 갱신 컨테이너가 고정 주소(35번)로 실행, `certbot renew --dry-run`, 강제 갱신 후 설치 관리자가 지문 변경을 감지해 nginx 를 reload, 인증서 상태·`jw status` 의 갱신 정보, 중지된 갱신 컨테이너의 재기동 |
 | `s12-low-cpu` | 코어 4개 미만 서버에서 회의 구역 포함 설치: 사전 점검의 `cpu` 경고(`cpu_below_recording`)·요약의 주의, `EGRESS_CPUS` = 코어 수, 녹화 컨테이너의 CPU 상한과 기동 유지, 회의 토큰 발급 |
 | `s13-git-proxy` | 프런트 프록시 하단 + Git 구성에서, 프록시 역할의 요청(80, `X-Forwarded-Proto: https`)에 대해 Gitea 가 생성하는 절대 주소가 https 임: 저장소 API 의 `html_url`·`clone_url`, 릴리스 첨부의 `browser_download_url`·`zipball_url`, 저장소 페이지의 복제 주소(http 절대 주소 없음) |
+| `u-from-110` | 1.1.0 의 소스에서 빌드한 이미지로 전체 프리셋 + SSO·LDAP 를 설치하고 사용자·파일·채팅·메일(공용 사서함·별칭 포함)·일정·Git 저장소·직접 추가한 `.env` 변수를 입력한 뒤: (1) 모든 이미지를 교체한 후 마지막 확인에서 실패하는 릴리스 → 자동 롤백(컨테이너 이미지·스키마·설치 관리자·데이터가 업데이트 전과 같음), (2) 현재 소스로 업데이트(세션 유지, 비밀번호 로그인, 스키마, 기존 설치의 기본값 유지, 모든 서비스가 새 compose 의 이미지로 실행, 새 설정 파일, 관리 화면의 API, 감사 기록의 해시 체인), (3) Redis 가 기준 파일을 다시 쓴 상태에서 복원 지점으로 1.1.0 복원, (4) 재업데이트 |
 | `u-from-public` | 공개된 이전 버전(기본 1.0.0-beta.2)의 이미지로 자동 발급 구성을 설치한 뒤 현재 소스의 빌드로 업데이트: 네트워크 미재생성(id 동일), 설치 관리자가 예약 주소(100번)로 재연결, 갱신 컨테이너가 35번으로 실행, 주소 중복 없음, 데이터 보존, 실행 중인 backend 와 일회용 실행의 공존, 도커 재시작 후 주소 유지 |
 | `meeting-noise-ui.cjs` | 가상 마이크를 사용하는 Chromium 으로 회의에 참가해: "노이즈 제거" 토글을 전환할 때마다 **송신 중인 마이크 트랙**의 `getSettings().noiseSuppression` 이 변경됨(Chromium 은 즉시 변경할 수 없어 트랙을 재획득한다 — 트랙 id 가 변경된다), 반향 제거는 유지, 마이크를 껐다 켜도 선택한 값 유지, 마이크가 꺼지면 토글 잠금 |
 | `wizard-ui.cjs` | 화면 조작으로 일반 설치(협업 프리셋·임시 인증서)와 빠른 설치를 완료 화면까지 수행 — 1280 폭과 390 폭. 토큰이 없는 주소·잘못된 토큰, 사전 점검 14항목, 구역·메모리 합계, 메일 레코드 표, 이어 하기, 요약, 적용, 잠금 화면. 콘솔 오류 없음 |

@@ -1156,6 +1156,7 @@ class GeneralUpdate(BaseModel):
     announcement: str | None = None
     announcement_type: str | None = None  # info | warning | error
     git_visibility: str | None = None  # public | private
+    git_anon_clone: bool | None = None  # 비공개여도 공개 저장소의 익명 git clone 을 허용(app/git/gate.py)
     trash_retention_days: int | None = None     # 휴지통 자동 삭제(일, 0=비활성)
     versions_max_age_days: int | None = None    # 버전 스냅샷 상한(일, 0=간격표만)
 
@@ -1499,6 +1500,7 @@ async def get_general_settings(
         "announcement": gen_vals.get("general.announcement") or "",
         "announcement_type": gen_vals.get("general.announcement_type") or "info",
         "git_visibility": gen_vals.get("general.git_visibility") or "private",
+        "git_anon_clone": (gen_vals.get("general.git_anon_clone") or "true") != "false",
         # 파일 보존 정책(app/files/retention.py 가 매시간 적용)
         "trash_retention_days": int(file_vals.get(retention.KEY_TRASH_DAYS) or retention.DEFAULT_TRASH_DAYS),
         "versions_max_age_days": int(file_vals.get(retention.KEY_VERSIONS_MAX_AGE_DAYS) or retention.DEFAULT_VERSIONS_MAX_AGE_DAYS),
@@ -1539,6 +1541,11 @@ async def update_general_settings(
         if body.git_visibility not in ("public", "private"):
             raise HTTPException(status_code=400, detail="유효하지 않은 Git 공개 설정입니다")
         await set_setting(db, "general.git_visibility", body.git_visibility)
+    if body.git_anon_clone is not None:
+        await set_setting(db, "general.git_anon_clone", "true" if body.git_anon_clone else "false")
+    if body.git_visibility is not None or body.git_anon_clone is not None:
+        from app.git import gate as git_gate
+        git_gate.reset_caches()   # 이 워커는 즉시, 다른 워커는 10초 이내에 /git/ 관문에 반영된다
     if body.trash_retention_days is not None:
         if body.trash_retention_days < 0 or body.trash_retention_days > 3650:
             raise HTTPException(status_code=400, detail="휴지통 보존 기간은 0~3650일 범위여야 합니다")

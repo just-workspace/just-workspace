@@ -20,6 +20,7 @@ import { UiSkeleton } from '~/components/ui/Skeleton'
 import { UiErrorTile } from '~/components/ui/ErrorTile'
 import { UiInput } from '~/components/ui/Input'
 import { UiSelect } from '~/components/ui/Select'
+import { UiSwitch } from '~/components/ui/Switch'
 
 type Level = 'info' | 'warning' | 'danger'
 type Where = 'band' | 'dash' | 'both'
@@ -28,9 +29,9 @@ const COPY_EMPTY: Copy = { notice: '', level: 'warning', where: 'both', greeting
 const BAND_TYPE: Record<Level, string> = { info: 'info', warning: 'warning', danger: 'error' }
 const DASH_LEVEL: Record<Level, string> = { info: 'accent', warning: 'warning', danger: 'danger' }
 
-interface General { registration_mode: string; upload_max_size_mb: number | string; session_hours: number | string; session_remember_days: number | string; git_visibility: string; trash_retention_days: number | string; versions_max_age_days: number | string }
-const GEN_KEYS: (keyof General)[] = ['registration_mode', 'upload_max_size_mb', 'session_hours', 'session_remember_days', 'git_visibility', 'trash_retention_days', 'versions_max_age_days']
-const GEN_DEFAULT: General = { registration_mode: 'approval', upload_max_size_mb: 1024, session_hours: 8, session_remember_days: 30, git_visibility: 'private', trash_retention_days: 30, versions_max_age_days: 0 }
+interface General { registration_mode: string; upload_max_size_mb: number | string; session_hours: number | string; session_remember_days: number | string; git_visibility: string; git_anon_clone: boolean; trash_retention_days: number | string; versions_max_age_days: number | string }
+const GEN_KEYS: (keyof General)[] = ['registration_mode', 'upload_max_size_mb', 'session_hours', 'session_remember_days', 'git_visibility', 'git_anon_clone', 'trash_retention_days', 'versions_max_age_days']
+const GEN_DEFAULT: General = { registration_mode: 'approval', upload_max_size_mb: 1024, session_hours: 8, session_remember_days: 30, git_visibility: 'private', git_anon_clone: true, trash_retention_days: 30, versions_max_age_days: 0 }
 
 /** 서버 두 계통(상단 띠 · 대시보드) → 화면의 공지 한 계통 */
 function copyFrom(g: { announcement?: string; announcement_type?: string }, v: Record<string, string>): Copy {
@@ -217,6 +218,15 @@ export default function AdminSettingsPage() {
             <UiInput modelValue={general.session_hours} onUpdateModelValue={v => setG('session_hours', v)} type="number" min="1" max="720" label={`${t('admin.settings.general.sessionHours')} (${t('admin.settings.general.hours')})`} mono />
             <UiInput modelValue={general.session_remember_days} onUpdateModelValue={v => setG('session_remember_days', v)} type="number" min="1" max="365" label={`${t('admin.settings.general.sessionRememberDays')} (${t('admin.settings.general.days')})`} mono />
             <UiSelect modelValue={general.git_visibility} onUpdateModelValue={v => setG('git_visibility', String(v))} options={GIT_VIS} label={t('admin.settings.general.gitVisibility')} hint={t('admin.settings.general.gitVisibilityHint')} className="sm:col-span-2" />
+            {general.git_visibility === 'private' && (
+              <UiSwitch
+                modelValue={general.git_anon_clone !== false}
+                onUpdateModelValue={v => setG('git_anon_clone', !!v)}
+                label={t('admin.settings.general.gitAnonClone')}
+                description={t('admin.settings.general.gitAnonCloneHint')}
+                className="sm:col-span-2"
+              />
+            )}
             <UiInput modelValue={general.trash_retention_days} onUpdateModelValue={v => setG('trash_retention_days', v)} type="number" min="0" max="3650" label={`${t('admin.settings.general.trashRetentionDays')} (${t('admin.settings.general.days')})`} hint={t('admin.settings.general.trashRetentionHint')} mono />
             <UiInput modelValue={general.versions_max_age_days} onUpdateModelValue={v => setG('versions_max_age_days', v)} type="number" min="0" max="3650" label={`${t('admin.settings.general.versionsMaxAgeDays')} (${t('admin.settings.general.days')})`} hint={t('admin.settings.general.versionsMaxAgeHint')} mono />
             <button type="submit" className="hidden" />

@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     gitea_external_url: str = ""  # browser-facing URL (empty → APP_URL/git/)
     gitea_token: str = ""
     gitea_webhook_secret: str = ""
+    # Gitea 웹 세션 쿠키 이름 — /git/ 공개 범위 관문이 Gitea 세션을 확인할 때 사용한다(app/git/gate.py). Gitea 기본값.
+    gitea_session_cookie: str = "i_like_gitea"
 
     # Web Push(VAPID). 미지정 시 최초 사용 시점에 생성하여 DB(system_settings "push.vapid")에 저장한다 — 워커·재시작 간 동일한 키를 사용한다.
     # 공개 키 = P-256 비압축 점(65바이트) base64url, 비공개 키 = 32바이트 정수 base64url(py_vapid from_string 형식).

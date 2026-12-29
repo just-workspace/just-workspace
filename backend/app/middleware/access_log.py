@@ -20,7 +20,7 @@ from app.middleware.ua_parser import parse_user_agent
 logger = logging.getLogger(__name__)
 
 # Paths to skip logging
-_SKIP_PREFIXES = ("/api/health", "/api/docs", "/api/openapi")
+_SKIP_PREFIXES = ("/api/health", "/api/docs", "/api/openapi", "/api/internal/git/gate")  # 관문은 /git/ 요청마다 호출된다
 
 # Path prefix → service name mapping
 _SERVICE_MAP = [

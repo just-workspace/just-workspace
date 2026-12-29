@@ -100,6 +100,7 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 | `GITEA_URL` / `GITEA_EXTERNAL_URL` | `http://gitea:3000` / `APP_URL/git/` | Git 의 내부 주소 / 브라우저 접속 주소 | 고정 / 파생 |
 | `GITEA_TOKEN` | (비움) | backend 가 Git API 를 호출하는 관리 토큰. 사이트 관리자 계정으로 발급하며 범위는 `read:user`·`read:admin`·`write:admin`·`write:repository`·`write:issue`(또는 `all`)이다. 관리 범위가 없으면 계정 연결을 판정할 수 없어 모든 사용자가 공개 저장소 읽기 전용이 된다 | 구역 |
 | `GITEA_ACCOUNT_LINKING` | `login` | Git 에 워크스페이스로 로그인할 때 이름·이메일이 같은 기존 Gitea 계정의 처리. `login` = 해당 계정의 비밀번호를 확인한 후 연결, `auto` = 일치만으로 자동 연결(같은 이름으로 가입한 사용자가 기존 계정을 넘겨받을 수 있으므로 권장하지 않는다), `disabled` = 연결하지 않음 | 고정 |
+| `GITEA_SESSION_COOKIE` | `i_like_gitea` | Gitea 웹 세션 쿠키의 이름. `/git/` 의 공개 범위 확인에 사용한다(Gitea 의 `[session] COOKIE_NAME` 을 변경한 경우 동일하게 지정한다) | 고정 |
 | `GITEA_IMAGE` | (비움 = compose 에 고정한 검증된 버전) | Git 이미지 | 답변 |
 | `GIT_SSH_PORT` / `GIT_SSH_DOMAIN` | `2222` / `DOMAIN` | Git SSH 의 호스트 포트 / 주소에 표시할 이름 | 고정 / 파생 |
 | `GITEA_DATA_PATH` | `gitea-data` 볼륨 | Git 데이터를 저장할 볼륨 또는 호스트 경로 | 수동 |

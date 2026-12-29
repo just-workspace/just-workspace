@@ -36,6 +36,10 @@ expect "clone_url" "https://$E2E_DOMAIN/git/$owner/e2e-proto.git" "$(printf '%s'
 release="$(gapi "$G/repos/$owner/e2e-proto/releases/$rel")"
 contains "browser_download_url 은 https" "https://$E2E_DOMAIN/git/" "$(printf '%s' "$release" | json_get 'd["assets"][0]["browser_download_url"]')"
 contains "zipball_url 은 https" "https://$E2E_DOMAIN/git/" "$(printf '%s' "$release" | json_get 'd["zipball_url"]')"
+expect "Git 공개 설정 = 비공개(기본): 익명 화면 요청은 로그인으로 이동" 302 "$(as_proxy -o /dev/null -w '%{http_code}' "http://$E2E_ADDR/git/$owner/e2e-proto")"
+# 저장소 화면의 주소를 익명으로 확인하기 위해 공개로 변경한다(관문의 설정 캐시 10초)
+docker exec ws-postgres psql -U workspace -d workspace -qc "INSERT INTO system_settings (key, value, updated_at) VALUES ('general.git_visibility', 'public', now()) ON CONFLICT (key) DO UPDATE SET value = 'public'"
+sleep 11
 page="$(as_proxy "http://$E2E_ADDR/git/$owner/e2e-proto")"
 contains "저장소 페이지의 복제 주소는 https" "https://$E2E_DOMAIN/git/$owner/e2e-proto.git" "$page"
 check "저장소 페이지에 http 절대 주소가 없다" bash -c "! printf '%s' \"\$1\" | grep -q 'http://$E2E_DOMAIN/git/'" _ "$page"

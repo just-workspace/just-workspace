@@ -151,6 +151,7 @@ ROUTERS: list[tuple[str, str]] = [
     ("core", "app.system.update_router:public_router"),    # 업데이트 사전 공지·점검 모드 상태(로그인한 모든 사용자)
     ("core", "app.system.update_router:internal_router"),  # 설치 관리자가 사전 공지·점검 모드를 통지하는 경로(키 필수)
     ("core", "app.setup.router:router"),
+    ("core", "app.git.gate:router"),                 # /git/ 공개 범위 관문(nginx auth_request — 구역 미설치 시에도 응답 필요)
     ("git", "app.git.router:router"),
     ("git", "app.git.admin_router:router"),          # 관리 › 사용자 › Git 계정 연결
     ("core", "app.dashboard.router:router"),

@@ -205,8 +205,28 @@ async def oauth_put_config(body: OAuthConfig, user: User = Depends(get_current_u
 
 
 # ─── 엔드포인트: OAuth 흐름 ───
+# 연결 흐름 브라우저 묶음 쿠키 — authorize·callback 이 모두 이 경로 아래다(app/auth/flow_binding.py)
+FLOW = "mailoauth"
+FLOW_PATH = "/api/mail/oauth/"
+
+
+async def _callback_session_uid(request: Request, db: AsyncSession) -> str | None:
+    """콜백 요청의 워크스페이스 세션 사용자 id. 세션이 없거나 무효면 None."""
+    from app.auth.deps import SessionInvalid, unsign_value, verify_session_data
+
+    data = unsign_value(request.cookies.get("ws_session") or "")
+    if not data or "user_id" not in data:
+        return None
+    try:
+        user, _sid, _rec, _pol = await verify_session_data(db, data)
+    except SessionInvalid:
+        return None
+    return user.id
+
+
 @router.get("/{provider}/authorize")
-async def oauth_authorize(provider: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def oauth_authorize(provider: str, request: Request, user: User = Depends(get_current_user),
+                          db: AsyncSession = Depends(get_db)):
     if provider not in PROVIDERS:
         raise HTTPException(404, "지원하지 않는 provider")
     cfg = await _provider_cfg(db, provider)
@@ -219,7 +239,13 @@ async def oauth_authorize(provider: str, user: User = Depends(get_current_user),
     }
     params.update(PROVIDERS[provider].get("extra", {}))
     auth_url = (PROVIDERS["google"]["auth"] if provider == "google" else _ms_url("authorize", cfg["tenant"]))
-    return RedirectResponse(url=f"{auth_url}?{urlencode(params)}", status_code=302)
+    resp = RedirectResponse(url=f"{auth_url}?{urlencode(params)}", status_code=302)
+    # state 를 시작한 브라우저에 묶는다 — 동의 URL 을 남에게 넘겨 그 사람의 메일 계정을
+    # 내 계정에 연결시키는 계정 연결 CSRF 를 막는다(콜백에서 쿠키·세션 사용자 대조).
+    from app.auth import flow_binding
+
+    flow_binding.bind(request, resp, FLOW, state, path=FLOW_PATH, ttl=600)
+    return resp
 
 
 @router.get("/{provider}/callback")
@@ -237,6 +263,14 @@ async def oauth_callback(provider: str, request: Request, db: AsyncSession = Dep
         assert st["p"] == provider
     except (BadSignature, Exception):
         return RedirectResponse(url="/mail/accounts?oauth_error=state", status_code=302)
+
+    # 토큰 교환 전에 ① 이 흐름을 시작한 브라우저인지(쿠키), ② 지금 로그인한 사용자가 state 의 사용자인지 본다.
+    # 둘 중 하나라도 어긋나면 남이 시작한 동의 URL 이다 — 코드를 교환하지 않고 거절한다.
+    from app.auth import flow_binding
+
+    if not flow_binding.verify(request, FLOW, state) or await _callback_session_uid(request, db) != uid:
+        logger.warning("[mail-oauth] 콜백 브라우저·세션 불일치 provider=%s", provider)
+        return RedirectResponse(url="/mail/accounts?oauth_error=session", status_code=302)
 
     cfg = await _provider_cfg(db, provider)
     try:

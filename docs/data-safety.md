@@ -83,6 +83,7 @@ DB 의 버전은 `schema_migrations` 의 최대 `version` 값이다.
 | 11 | 소유자가 나가서 관리할 사람이 없던 채널에 소유자를 지정한다. 활성 멤버 중 채널 관리자, 먼저 참여한 멤버 순으로 한 명을 정한다. DM 과 소유자가 있는 채널은 변경하지 않는다. 모델 변경은 없다 |
 | 12 | `meeting_invite_mail_log` 테이블 추가(회의 외부 초대 메일의 하루 상한 판정). 기존 행은 변경하지 않는다 |
 | 13 | `calendars.ctag_seq`·`address_books.ctag_seq`(CalDAV·CardDAV 변경 카운터), `calendar_events.dav_name`·`contacts.dav_name`(36자를 초과하는 리소스 이름)와 유일 인덱스 추가. 기존 행의 값은 변경하지 않는다 |
+| 14 | `audit_logs.seq`·`prev_hash`·`chain_hash`(감사 기록 해시 체인)와 부분 인덱스 2개 추가. 기존 행의 값은 변경하지 않으며, 기동 후 봉인 작업이 나누어 채운다 |
 
 ### 명령
 

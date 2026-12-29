@@ -13,7 +13,7 @@ import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, or_
+from sqlalchemy import and_, delete, or_
 
 logger = logging.getLogger(__name__)
 
@@ -23,13 +23,18 @@ AI_AUDIT_PREFIXES = ("ai_tool.", "ai_write.", "ai_feedback.")
 
 
 async def purge_ai_audit(db, years: int, *, now: datetime | None = None) -> int:
+    from app.admin.audit_chain import record_purge
     from app.db.models import AuditLog
 
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=365 * max(1, years))
-    res = await db.execute(delete(AuditLog).where(
+    where = and_(
         AuditLog.created_at < cutoff,
         or_(*[AuditLog.action.like(p + "%") for p in AI_AUDIT_PREFIXES]),
-    ))
+    )
+    # 해시 체인 검증이 정상 정리로 판정하도록 삭제할 봉인 범위를 같은 트랜잭션에 기록한다(감사 68).
+    # 삭제는 기록한 범위와 미봉인 행으로 한정한다 — 기록 후 봉인된 행은 다음 정리에서 기록하고 삭제한다
+    bound = await record_purge(db, where, reason=f"ai_audit_retention_{max(1, years)}y")
+    res = await db.execute(delete(AuditLog).where(where, bound).execution_options(synchronize_session=False))
     await db.commit()
     return int(res.rowcount or 0)
 

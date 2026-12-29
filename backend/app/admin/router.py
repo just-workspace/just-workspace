@@ -1898,3 +1898,22 @@ async def list_audit_logs(
         db, page=page, limit=limit, actor_id=actor_id, action=action
     )
     return {"logs": logs, "total": total, "page": page, "limit": limit}
+
+
+@router.get("/audit-logs/verify")
+async def verify_audit_chain(
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """감사 기록의 해시 체인 검증(감사 68) — 변조(modified)·삭제(missing·broken_link)를 보고한다.
+
+    head 는 체인의 끝이다. 애플리케이션 로그의 "[audit-chain] head" 줄과 대조하면 끝부분의 삭제도 확인할 수 있다.
+    """
+    from app.admin import audit_chain
+
+    out = await audit_chain.snapshot_verify()
+    await audit.log_action(db, admin.id, "audit.verify", "audit", None,
+                           {"ok": out["ok"], "checked": out["checked"], "problems": len(out["problems"])},
+                           _client_ip(request))
+    return out

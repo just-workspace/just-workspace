@@ -685,6 +685,15 @@ def _cmd_schema_version(args) -> int:
     return 0
 
 
+def _cmd_verify_audit(args: argparse.Namespace) -> int:
+    """감사 기록 해시 체인 검증 — 결과(JSON)를 출력한다. 실행 사실은 감사 기록에 남기지 않는다."""
+    from app.admin.audit_chain import snapshot_verify
+
+    out = asyncio.run(snapshot_verify())
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0 if out["ok"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="app.cli", description="Workspace CLI")
     sub = parser.add_subparsers(dest="command")
@@ -735,6 +744,9 @@ def build_parser() -> argparse.ArgumentParser:
     rk = sub.add_parser("revoke-oidc-keys", help="OIDC 서명 키를 즉시 폐기하고 새 키를 만든다(유출 대응)")
     rk.add_argument("--yes", action="store_true", help="실행 확인")
     rk.set_defaults(func=_cmd_revoke_oidc_keys)
+
+    va = sub.add_parser("verify-audit", help="감사 기록의 해시 체인을 검증한다(문제가 있으면 종료 코드 1)")
+    va.set_defaults(func=_cmd_verify_audit)
 
     st = sub.add_parser("setup-token", help="첫 관리자 만들기용 설정 토큰을 다시 발급한다(관리자가 없을 때만)")
     st.set_defaults(func=_cmd_setup_token)

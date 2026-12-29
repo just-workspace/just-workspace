@@ -445,3 +445,48 @@ async def test_step12_13_add_invite_log_and_dav_columns(eng):
     with pytest.raises(IntegrityError):
         async with eng.begin() as conn:
             await conn.execute(text("UPDATE contacts SET dav_name = 'x' WHERE id = 'k2'"))
+
+
+async def test_step14_adds_audit_chain_and_seals_existing_rows(eng, monkeypatch):
+    """단계 14 — 기존 감사 행을 변경하지 않고 열·부분 색인을 추가한다. 기존 행은 봉인 작업이 채우며 동시 봉인은 배타적이다."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    from app.admin import audit_chain as ac
+
+    await mg.migrate(eng, log=quiet)
+    fresh = await indexes(eng)
+    assert {"ix_audit_logs_seq", "ix_audit_logs_unsealed"} <= fresh
+    async with eng.begin() as conn:
+        for sql in (
+            "DROP INDEX ix_audit_logs_seq", "DROP INDEX ix_audit_logs_unsealed",
+            "ALTER TABLE audit_logs DROP COLUMN seq, DROP COLUMN prev_hash, DROP COLUMN chain_hash",
+            "DELETE FROM schema_migrations WHERE version >= 14",
+            "INSERT INTO audit_logs (id, action, details, created_at) SELECT 'a' || g, 'settings.update', '{}', "
+            "now() - g * interval '1 second' FROM generate_series(1, 500) g",
+        ):
+            await conn.execute(text(sql))
+    for _ in range(2):
+        await mg.migrate(eng, log=quiet)
+        assert await indexes(eng) == fresh
+        assert await scalar(eng, "SELECT count(*) FROM audit_logs WHERE chain_hash IS NULL") == 500
+        async with eng.begin() as conn:
+            await conn.execute(text("DELETE FROM schema_migrations WHERE version >= 14"))
+    await mg.migrate(eng, log=quiet)
+
+    factory = async_sessionmaker(eng, class_=AsyncSession, expire_on_commit=False)
+
+    async def worker():
+        total = 0
+        while await scalar(eng, "SELECT count(*) FROM audit_logs WHERE chain_hash IS NULL"):
+            async with factory() as s:
+                total += await ac.seal_pending(s, limit=100)      # 다른 워커가 봉인 중이면 0
+        return total
+
+    assert sum(await asyncio.gather(*[worker() for _ in range(4)])) == 500
+    import app.db.session as session_mod
+    monkeypatch.setattr(session_mod, "async_session", factory)
+    out = await ac.snapshot_verify()
+    assert out["ok"], out["problems"]
+    assert out["checked"] == 500 and out["unsealed"] == 0

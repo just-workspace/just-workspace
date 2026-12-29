@@ -279,6 +279,16 @@ async def _0013_dav_ctag_and_names(conn: AsyncConnection) -> None:
     await run_sql(conn, "CREATE UNIQUE INDEX IF NOT EXISTS ix_contacts_dav_name ON contacts (address_book_id, dav_name)")
 
 
+async def _0014_audit_chain(conn: AsyncConnection) -> None:
+    """감사 기록의 해시 체인 열과 색인. 기존 행의 값은 변경하지 않는다 — 기동 후 봉인 작업이 나누어 채운다."""
+    await add_column(conn, "audit_logs", "seq")
+    await add_column(conn, "audit_logs", "prev_hash")
+    await add_column(conn, "audit_logs", "chain_hash")
+    await run_sql(conn, "CREATE UNIQUE INDEX IF NOT EXISTS ix_audit_logs_seq ON audit_logs (seq) WHERE seq IS NOT NULL")
+    await run_sql(conn, "CREATE INDEX IF NOT EXISTS ix_audit_logs_unsealed ON audit_logs (created_at, id) "
+                        "WHERE chain_hash IS NULL")
+
+
 STEPS: tuple[Step, ...] = (
     Step(2, "개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 DB 로", _0002_state_out_of_redis),
     Step(3, "SCIM 내보내기 대상·대응표", _0003_scim_push),
@@ -292,4 +302,5 @@ STEPS: tuple[Step, ...] = (
     Step(11, "소유자 없는 채널의 소유자 지정", _0011_channel_owner_backfill),
     Step(12, "회의 외부 초대 메일 발송 기록", _0012_meeting_invite_mail_log),
     Step(13, "CalDAV·CardDAV 변경 카운터와 리소스 이름", _0013_dav_ctag_and_names),
+    Step(14, "감사 기록 해시 체인", _0014_audit_chain),
 )

@@ -1370,6 +1370,9 @@ class AuditLog(Base):
         Index("ix_audit_logs_actor_id", "actor_id"),
         Index("ix_audit_logs_created_at", "created_at"),
         Index("ix_audit_logs_action", "action"),
+        # 해시 체인 — 봉인 순번(유일)과 봉인 대기 행. 부분 색인이므로 업데이트 시 기존 행을 모두 색인하지 않는다
+        Index("ix_audit_logs_seq", "seq", unique=True, postgresql_where=text("seq IS NOT NULL")),
+        Index("ix_audit_logs_unsealed", "created_at", "id", postgresql_where=text("chain_hash IS NULL")),
     )
 
     id: Mapped[str] = mapped_column(
@@ -1385,6 +1388,10 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
+    # 위변조 탐지 해시 체인(app/admin/audit_chain.py) — 봉인 시 채운다. 봉인 전에는 비어 있다
+    seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    prev_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    chain_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class PushSubscription(Base):

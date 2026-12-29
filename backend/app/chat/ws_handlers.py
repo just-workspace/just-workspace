@@ -18,9 +18,8 @@ async def _sender_active(db, user_id: str) -> bool:
 
 async def _send_message(ctx: SocketContext, data: dict) -> None:
     channel_id = data.get("channel_id")
-    content = data.get("content", "").strip()
-    message_type = data.get("message_type", "text")
-    file_meta = data.get("file_meta")
+    content = data.get("content", "")
+    content = content.strip() if isinstance(content, str) else ""
     parent_id = data.get("parent_id")
     also_to_channel = bool(data.get("also_to_channel", False))   # 답글을 채널에도 표시
     # chat22 — 인라인 답장·답장 대상 알림(기본 활성)·@silent(본문 선두 "@silent " 도 동일)
@@ -32,6 +31,10 @@ async def _send_message(ctx: SocketContext, data: dict) -> None:
 
     if not channel_id or not content:
         ctx.reply({"type": "error", "detail": "Missing channel_id or content"})
+        return
+    from app.chat.schemas import MESSAGE_MAX_LEN
+    if len(content) > MESSAGE_MAX_LEN:
+        ctx.reply({"type": "error", "detail": f"메시지는 {MESSAGE_MAX_LEN}자를 초과할 수 없습니다", "code": "too_long"})
         return
 
     async with async_session() as db:
@@ -46,7 +49,7 @@ async def _send_message(ctx: SocketContext, data: dict) -> None:
         try:
             msg = await service.create_message(
                 db, channel_id, ctx.user_id, content,
-                message_type=message_type, file_meta=file_meta,
+                message_type="text", file_meta=None,   # REST 와 동일 — 프레임의 값은 무시한다
                 parent_id=parent_id, thread_broadcast=also_to_channel,
                 reply_to_id=reply_to_id,
                 flags=msg22.make_flags(silent=silent, reply_ping=bool(reply_to_id and reply_ping)),

@@ -43,9 +43,16 @@ class ChannelResponse(BaseModel):
 
 # ─── Message ───
 
+# 사용자가 전송하는 메시지 본문 상한 — REST(MessageCreate)·WS(send_message) 공용
+MESSAGE_MAX_LEN = 10000
+
+
 class MessageCreate(BaseModel):
-    content: str = Field(..., min_length=1, max_length=10000)
-    message_type: str = Field("text", pattern=r"^(text|file|system)$")
+    content: str = Field(..., min_length=1, max_length=MESSAGE_MAX_LEN)
+    # 사용자 입력 경로는 일반 글(text)만 생성한다. system 은 서버 내부(채널 생성·고정 안내·웹훅)에서만 사용하고,
+    # 파일 메시지는 업로드 엔드포인트가 생성한다. 이전 클라이언트 호환을 위해 file 값과 file_meta 는 받되
+    # 서버가 무시한다(router.send_message).
+    message_type: str = Field("text", pattern=r"^(text|file)$")
     file_meta: str | None = None
     parent_id: str | None = None
     # 답글을 채널 타임라인에도 표시("채널에도 보내기"). parent_id 가 없으면 무시.

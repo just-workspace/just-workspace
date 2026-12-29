@@ -381,3 +381,27 @@ async def test_step10_widens_filter_account_and_resets_email_pref_once(eng):
         await conn.execute(text("DELETE FROM schema_migrations WHERE version >= 10"))
     await mg.migrate(eng, log=quiet)
     assert await scalar(eng, "SELECT email FROM notification_prefs WHERE id = 'p1'") is True
+
+
+async def test_step11_assigns_owner_only_to_ownerless_channels(eng):
+    """단계 11 — 소유자 없는 채널에만 소유자를 지정하고, 다시 실행해도 결과가 같다."""
+    await mg.migrate(eng, log=quiet)
+    async with eng.begin() as conn:
+        for sql in (
+            "INSERT INTO users (id, username, email_verified, is_admin, is_active, created_at, updated_at) VALUES "
+            "('u1', 'kim', true, false, true, now(), now()), ('u2', 'lee', true, false, false, now(), now()), "
+            "('u3', 'park', true, false, true, now(), now())",
+            "INSERT INTO channels (id, name, type, created_by, created_at) VALUES "
+            "('c1', 'lost', 'public', 'u1', now()), ('c2', 'kept', 'public', 'u1', now()), ('c3', 'dm', 'dm', 'u1', now())",
+            "INSERT INTO channel_members (id, channel_id, user_id, role, joined_at) VALUES "
+            "('m1', 'c1', 'u2', 'admin', now() - interval '3 days'), ('m2', 'c1', 'u3', 'member', now() - interval '1 day'), "
+            "('m3', 'c1', 'u1', 'member', now() - interval '2 days'), ('m4', 'c2', 'u1', 'owner', now()), "
+            "('m5', 'c2', 'u3', 'admin', now()), ('m6', 'c3', 'u1', 'member', now()), ('m7', 'c3', 'u3', 'member', now())",
+        ):
+            await conn.execute(text(sql))
+    for _ in range(2):
+        async with eng.begin() as conn:
+            await conn.execute(text("DELETE FROM schema_migrations WHERE version >= 11"))
+        result = await mg.migrate(eng, log=quiet)
+        assert [v for v, _ in result.applied] == [v for v, _ in mg.all_steps() if v >= 11]
+        assert await scalar(eng, "SELECT string_agg(id, ',' ORDER BY id) FROM channel_members WHERE role = 'owner'") == "m3,m4"

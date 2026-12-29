@@ -245,6 +245,24 @@ async def _0010_mail_filters_schedule_digest(conn: AsyncConnection) -> None:
     ))
 
 
+# 소유자 없이 멤버만 남은 채널의 소유자 지정. 순위는 app/chat/service.ensure_channel_owner 와 동일하다(활성 사용자,
+# 채널 관리자, 참여 순). DM 과 소유자가 있는 채널은 변경하지 않는다. SQLite(시험)에서도 실행되도록 표준 SQL 만 사용한다.
+CHANNEL_OWNER_BACKFILL = (
+    "UPDATE channel_members SET role = 'owner' WHERE id IN (SELECT id FROM ("
+    "SELECT m.id AS id, ROW_NUMBER() OVER (PARTITION BY m.channel_id ORDER BY "
+    "CASE WHEN u.is_active THEN 0 ELSE 1 END, CASE WHEN m.role = 'admin' THEN 0 ELSE 1 END, "
+    "CASE WHEN m.joined_at IS NULL THEN 1 ELSE 0 END, m.joined_at, m.id) AS rn "
+    "FROM channel_members m JOIN channels c ON c.id = m.channel_id JOIN users u ON u.id = m.user_id "
+    "WHERE c.type <> 'dm' AND NOT EXISTS (SELECT 1 FROM channel_members o "
+    "WHERE o.channel_id = m.channel_id AND o.role = 'owner')) ranked WHERE rn = 1)"
+)
+
+
+async def _0011_channel_owner_backfill(conn: AsyncConnection) -> None:
+    """소유자가 나간 채널에 소유자를 지정한다(데이터 단계, 모델 변경 없음). 이후에는 나가는 시점에 승계한다."""
+    await run_sql(conn, CHANNEL_OWNER_BACKFILL)
+
+
 STEPS: tuple[Step, ...] = (
     Step(2, "개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 DB 로", _0002_state_out_of_redis),
     Step(3, "SCIM 내보내기 대상·대응표", _0003_scim_push),
@@ -255,4 +273,5 @@ STEPS: tuple[Step, ...] = (
     Step(8, "감사·접속 기록의 users 외래 키 제거(행위자 보존)", _0008_log_actor_without_fk),
     Step(9, "users.gitea_login(Gitea 계정 명시 연결)", _0009_users_gitea_login),
     Step(10, "메일 필터 계정 ID 확장·예약 발송 선점 시각·알림 메일 대기 상태", _0010_mail_filters_schedule_digest),
+    Step(11, "소유자 없는 채널의 소유자 지정", _0011_channel_owner_backfill),
 )

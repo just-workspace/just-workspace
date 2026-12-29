@@ -212,6 +212,16 @@ async def push_thread_reply(
     targets = thread_push_targets(members, followers, sender_id, already_notified)
     if not targets:
         return set()
+    # 설정 › 알림에서 '스레드 답글'의 푸시를 해제한 사용자 제외
+    try:
+        from app.notifications.service import push_disabled_users
+        off = await push_disabled_users(db, targets, "thread_reply")
+    except Exception as e:
+        logger.debug("스레드 답글 알림 설정 조회 실패: %s", e)
+        off = set()
+    targets = [u for u in targets if u not in off]
+    if not targets:
+        return set()
     online = await connected_users(targets)
     sender = next((m for m in members if m["user_id"] == sender_id), None)
     sender_name = (sender or {}).get("display_name") or (sender or {}).get("username") or "새 답글"

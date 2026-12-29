@@ -358,14 +358,75 @@ async def add_members(
 async def remove_member(
     db: AsyncSession, channel_id: str, user_id: str
 ) -> bool:
+    """멤버 행과 해당 채널의 스레드 팔로우를 함께 삭제한다.
+
+    팔로우가 남으면 내보내진 사용자에게 새 답글(thread_update)이 계속 전달되고 '내 스레드' 목록에 본문이 남는다.
+    저장한 메시지 행은 재참여에 대비하여 유지하되, 조회 시 멤버십으로 제외한다.
+    """
     result = await db.execute(
         delete(ChannelMember).where(
             ChannelMember.channel_id == channel_id,
             ChannelMember.user_id == user_id,
         )
     )
+    if result.rowcount > 0:
+        await db.execute(
+            delete(ThreadFollow).where(
+                ThreadFollow.channel_id == channel_id,
+                ThreadFollow.user_id == user_id,
+            )
+        )
     await db.commit()
     return result.rowcount > 0
+
+
+async def ensure_channel_owner(
+    db: AsyncSession, channel_id: str, *, leaving_user_id: str | None = None, commit: bool = True,
+) -> str | None:
+    """DM 이 아닌 채널에 소유자가 없고 멤버가 남아 있으면 한 사람을 소유자로 지정한다.
+
+    활성 사용자를 우선하고, 그중 채널 관리자(admin), 가장 먼저 참여한 멤버 순이다. 소유권 이전 API 가 없어 소유자가
+    나가면 수정·삭제·내보내기를 수행할 사람이 없게 되는 결함을 방지한다. 지정한 사용자 id(없으면 None)를 반환한다.
+    leaving_user_id 는 아직 멤버 행이 남아 있으나 곧 삭제될 사용자이다(계정 삭제). 후보와 소유자 판정에서 제외한다.
+    """
+    ch = await db.get(Channel, channel_id)
+    if ch is None or ch.type == "dm":
+        return None
+    q = (
+        select(ChannelMember, User.is_active)
+        .join(User, User.id == ChannelMember.user_id)
+        .where(ChannelMember.channel_id == channel_id)
+    )
+    if leaving_user_id:
+        q = q.where(ChannelMember.user_id != leaving_user_id)
+    rows = (await db.execute(q)).all()
+    if not rows or any(m.role == "owner" for m, _active in rows):
+        return None
+    _far = datetime.max.replace(tzinfo=timezone.utc)
+
+    def _key(row):
+        m, active = row
+        j = m.joined_at
+        if j is not None and j.tzinfo is None:
+            j = j.replace(tzinfo=timezone.utc)
+        return (0 if active else 1, 0 if m.role == "admin" else 1, j or _far, m.id)
+
+    heir = sorted(rows, key=_key)[0][0]
+    heir.role = "owner"
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
+    return heir.user_id
+
+
+async def channels_owned_by(db: AsyncSession, user_id: str) -> list[str]:
+    """이 사용자가 소유자(role=owner)인 채널 id 목록 — 멤버 행이 CASCADE 로 삭제되는 계정 삭제에서 사용한다."""
+    return list((await db.execute(
+        select(ChannelMember.channel_id).where(
+            ChannelMember.user_id == user_id, ChannelMember.role == "owner",
+        )
+    )).scalars().all())
 
 
 async def is_channel_member(
@@ -928,7 +989,11 @@ async def get_members_for_notify(db: AsyncSession, channel_id: str) -> list[dict
 async def get_or_create_dm(
     db: AsyncSession, user_id: str, other_user_id: str
 ) -> Channel:
-    """Find existing DM channel between two users, or create one."""
+    """Find existing DM channel between two users, or create one.
+
+    멤버가 정확히 두 사람(본인·상대)인 DM 만 재사용한다. 이전 버전에서 제3자가 추가된 DM 을 1:1 대화로
+    반환하면 이후 메시지가 그 사람에게도 전달된다.
+    """
     # Find channels where both users are members and type is dm
     my_channels = select(ChannelMember.channel_id).where(
         ChannelMember.user_id == user_id
@@ -936,6 +1001,12 @@ async def get_or_create_dm(
     their_channels = select(ChannelMember.channel_id).where(
         ChannelMember.user_id == other_user_id
     ).subquery()
+    pair_channels = (
+        select(ChannelMember.channel_id)
+        .group_by(ChannelMember.channel_id)
+        .having(func.count(ChannelMember.id) == 2)
+        .subquery()
+    )
 
     row = (
         await db.execute(
@@ -944,7 +1015,9 @@ async def get_or_create_dm(
                 Channel.type == "dm",
                 Channel.id.in_(select(my_channels.c.channel_id)),
                 Channel.id.in_(select(their_channels.c.channel_id)),
+                Channel.id.in_(select(pair_channels.c.channel_id)),
             )
+            .order_by(Channel.created_at)
             .limit(1)
         )
     ).scalar_one_or_none()
@@ -1637,6 +1710,11 @@ async def get_saved_messages(
         await db.execute(
             select(Message)
             .join(SavedMessage, SavedMessage.message_id == Message.id)
+            # 현재 멤버인 채널의 메시지만 — 나가거나 내보내진 채널의 본문(이후 수정분 포함)은 반환하지 않는다
+            .join(ChannelMember, and_(
+                ChannelMember.channel_id == Message.channel_id,
+                ChannelMember.user_id == user_id,
+            ))
             .where(
                 SavedMessage.user_id == user_id,
                 Message.is_deleted == False,  # noqa: E712
@@ -1806,6 +1884,11 @@ async def get_thread_followers_unread(
         select(ThreadFollow.user_id, func.count(Message.id))
         .select_from(ThreadFollow)
         .join(root, and_(root.id == ThreadFollow.root_message_id, root.channel_id == ThreadFollow.channel_id))
+        # 채널 멤버인 팔로워만 — 팔로우 행이 남아 있어도 나간 사용자에게 답글 전문을 전송하지 않는다
+        .join(ChannelMember, and_(
+            ChannelMember.channel_id == ThreadFollow.channel_id,
+            ChannelMember.user_id == ThreadFollow.user_id,
+        ))
         .outerjoin(Message, _thread_unread_expr(ThreadFollow.user_id, ThreadFollow.last_read_seq))
         .where(ThreadFollow.root_message_id == root_id, ThreadFollow.followed == True)  # noqa: E712
         .group_by(ThreadFollow.user_id)
@@ -1819,6 +1902,10 @@ async def get_thread_unread_count(db: AsyncSession, user_id: str) -> dict:
     """{threads: 미읽음 답글이 있는 팔로우 스레드 수, replies: 미읽음 답글 총수} — 셸 배지용."""
     per_thread = (
         select(ThreadFollow.root_message_id, func.count(Message.id).label("n"))
+        .join(ChannelMember, and_(
+            ChannelMember.channel_id == ThreadFollow.channel_id,
+            ChannelMember.user_id == ThreadFollow.user_id,
+        ))
         .join(Message, _thread_unread_expr(ThreadFollow.user_id, ThreadFollow.last_read_seq))
         .where(ThreadFollow.user_id == user_id, ThreadFollow.followed == True)  # noqa: E712
         .group_by(ThreadFollow.root_message_id)
@@ -1878,6 +1965,11 @@ async def get_my_threads(
         await db.execute(
             select(Message, ThreadFollow.last_read_seq, last_reply_sq.c.last_seq)
             .join(ThreadFollow, ThreadFollow.root_message_id == Message.id)
+            # 현재 멤버인 채널의 스레드만(원문·마지막 답글 본문 노출 차단)
+            .join(ChannelMember, and_(
+                ChannelMember.channel_id == Message.channel_id,
+                ChannelMember.user_id == user_id,
+            ))
             .outerjoin(last_reply_sq, and_(last_reply_sq.c.root_id == Message.id,
                                            last_reply_sq.c.channel_id == Message.channel_id))
             .where(

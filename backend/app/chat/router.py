@@ -162,6 +162,10 @@ async def add_members(
 ):
     if not await perms.allowed(db, user, "member.invite", channel_id):
         raise HTTPException(403, "채널 멤버가 아닙니다")
+    # 1:1 DM 은 두 사람으로 고정한다. 제3자가 추가되면 상대가 1:1 로 알고 보낸 메시지가 그 사람에게도 전달된다.
+    ch = await service.get_channel(db, channel_id)
+    if ch is not None and ch.type == "dm":
+        raise HTTPException(400, "1:1 대화에는 멤버를 추가할 수 없습니다")
     added = await service.add_members(db, channel_id, body.user_ids)
     await manager.notify_channels_changed(body.user_ids)
     return {"added": added}
@@ -185,7 +189,9 @@ async def remove_member(
     ok = await service.remove_member(db, channel_id, target_user_id)
     if not ok:
         raise HTTPException(404, "멤버를 찾을 수 없습니다")
-    await manager.notify_channels_changed([target_user_id])
+    # 소유자가 나갔거나 내보내진 경우 남은 멤버 중 한 사람에게 소유권을 승계한다(관리 공백 방지)
+    promoted = await service.ensure_channel_owner(db, channel_id)
+    await manager.notify_channels_changed([target_user_id] + ([promoted] if promoted else []))
     return {"ok": True}
 
 
@@ -265,9 +271,10 @@ async def send_message(
     if not content.strip():
         raise HTTPException(400, {"code": "empty", "message": "보낼 내용이 없습니다"})
     try:
+        # message_type·file_meta 는 받지 않는다 — 시스템 안내·고정 표시 위조와 타 사용자 파일 메타 첨부 차단
         msg = await service.create_message(
             db, channel_id, user.id, content,
-            message_type=body.message_type, file_meta=body.file_meta,
+            message_type="text", file_meta=None,
             parent_id=body.parent_id, thread_broadcast=body.also_to_channel,
             reply_to_id=body.reply_to_id,
             flags=msg22.make_flags(silent=silent, reply_ping=bool(body.reply_to_id and body.reply_ping)),

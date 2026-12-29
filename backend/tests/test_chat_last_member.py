@@ -8,9 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.chat import router as chat_router
 from app.chat import service
-from app.db.models import Base, Channel, ChannelMember, User
+from app.db.models import Base, Channel, ChannelMember, Message, ThreadFollow, User
 
-TABLES = [t.__table__ for t in (User, Channel, ChannelMember)]
+TABLES = [t.__table__ for t in (User, Channel, ChannelMember, Message, ThreadFollow)]
 
 
 @pytest.fixture()

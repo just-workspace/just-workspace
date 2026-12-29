@@ -87,6 +87,23 @@ async def get_type_pref(db: AsyncSession, user_id: str, type: str) -> tuple[bool
     return bool(row.in_app), bool(row.push), bool(row.email)
 
 
+async def push_disabled_users(db: AsyncSession, user_ids: list[str], type: str) -> set[str]:
+    """이 타입의 푸시를 해제한 사용자 집합. 행이 없으면 활성으로 본다(get_type_pref 와 동일한 규칙).
+
+    create_notification 을 거치지 않고 직접 푸시하는 경로(채팅 스레드 답글 등)에 알림 설정을 적용한다.
+    """
+    if not user_ids:
+        return set()
+    rows = (await db.execute(
+        select(NotificationPref.user_id).where(
+            NotificationPref.user_id.in_(list(user_ids)),
+            NotificationPref.type == type,
+            NotificationPref.push == False,  # noqa: E712
+        )
+    )).scalars().all()
+    return set(rows)
+
+
 async def create_notification(
     db: AsyncSession,
     user_id: str,

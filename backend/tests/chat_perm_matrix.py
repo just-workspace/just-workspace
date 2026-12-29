@@ -302,6 +302,8 @@ EXPECTED: dict[str, dict[str, int]] = {
 OVERRIDES: dict[tuple[str, str], dict[str, int]] = {
     # DM 에는 탭 추가 불가(멤버 400, 비멤버는 멤버 검사에서 403)
     ("tabs.update", "dm"): {"owner": 400, "admin": 400, "member": 400, "none": 403},
+    # 1:1 DM 에는 멤버 추가 불가(멤버 400, 비멤버는 멤버 검사에서 403)
+    ("member.add", "dm"): {"owner": 400, "admin": 400, "member": 400, "none": 403},
 }
 # 음성 채널이 아닌 채널에서 음성 접속 — 멤버 400(비멤버는 403 이 우선)
 for _ch in ("pub", "prv", "arc", "dm"):

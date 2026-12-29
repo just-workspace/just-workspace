@@ -165,6 +165,28 @@ async def require_recent_mfa_for(request: Request, db, user, *, admin_scope: boo
         raise HTTPException(status_code=403, detail="이 작업은 재인증이 필요합니다", headers={STEPUP_HEADER: "1"})
 
 
+async def require_enroll_confirm(request: Request, db, user) -> None:
+    """OTP 앱 등록 앞의 본인 확인.
+
+    2단계 인증의 등록이 강제된 계정이 방금 로그인했으면 그 로그인을 본인 확인으로 인정한다. 이 계정은 등록을 완료할 때까지 다른 화면을
+    사용할 수 없으므로, 재인증할 수 없는 계정(인증 시각을 전달하지 않는 외부 IdP 의 계정)은 로그인해도 아무 작업도 할 수 없게 된다.
+    그 외에는 다른 보호 대상 작업과 같다.
+    """
+    pol = await get_policy(db)
+    if not pol["enabled"]:
+        return
+    if sid := current_sid(request):
+        try:
+            rec = await sess_mod.get_session(sid)
+        except Exception:  # noqa: BLE001 — 아래의 일반 판정이 거부한다
+            rec = None
+        at = int(rec.get("login_at") or 0) if isinstance(rec, dict) else 0
+        if at and time.time() - at <= pol["window_minutes"] * 60 and security_policy.mfa_setup_required(
+                await security_policy.get_policy_cached(db), user, sess_mod.session_amr(rec)):
+            return
+    await require_recent_mfa_for(request, db, user)
+
+
 async def record(request: Request, db, user, sid: str, method: str, amr_add: list[str], *, response=None,
                  details: dict | None = None) -> bool:
     """본인 확인의 성공을 세션에 기록한다 — 세션 레코드 갱신, 쿠키 재서명, 감사 기록. 세션이 폐기·만료되었으면 False.

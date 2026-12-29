@@ -84,13 +84,14 @@ async def _session_response(
     *,
     amr: list[str] | None = None,
     mfa_at: int | None = None,
+    login_at: int | None = None,
 ) -> Response:
     """세션을 발급하고 쿠키를 설정한 응답을 반환한다. response 를 지정하면(리다이렉트 등) 그 응답에 쿠키만 설정한다."""
     from app.auth import sessions as sess_mod
     ip = sess_mod.client_ip(request)
     hostname = await sess_mod.resolve_hostname(ip)
     ua = request.headers.get("user-agent", "")
-    sid = await sess_mod.create_session(user.id, ip, hostname, ua, max_age, amr=amr, mfa_at=mfa_at)
+    sid = await sess_mod.create_session(user.id, ip, hostname, ua, max_age, amr=amr, mfa_at=mfa_at, login_at=login_at)
     session_data = sign_value(session_cookie_payload(user, sid, amr, mfa_at))
     # 접속 로그(AccessLogMiddleware)는 요청 쿠키에서 사용자를 조회하는데, 로그인 요청에는 아직 쿠키가 없다.
     # 방금 세션이 발급된 사용자를 요청 상태에 기록하여 관리 대시보드 "최근 로그인"이 누락되지 않게 한다.
@@ -164,7 +165,7 @@ async def finalize_login(
     max_age = await (get_session_max_age_remember if remember_me else get_session_max_age_default)(db)
     resp = await _session_response(
         request, user, {"status": "ok", "notice": notice} if notice else None, max_age, response,
-        amr=amr, mfa_at=int(time.time()) if mfa.is_mfa(amr) else None,
+        amr=amr, mfa_at=int(time.time()) if mfa.is_mfa(amr) else None, login_at=int(time.time()),
     )
     if break_glass:
         await mfa.record_break_glass_session(user, request.state.login_sid, ip)
@@ -1382,8 +1383,8 @@ async def setup_2fa(
     if user.totp_secret:
         raise HTTPException(status_code=400, detail="2단계 인증이 이미 활성화되어 있습니다")
     # 등록에도 재인증을 적용한다. 적용하지 않으면 세션을 탈취한 사람이 자신의 OTP 앱을 등록하여 이후의 재인증을 통과한다
-    from app.auth.stepup import require_recent_mfa_for
-    await require_recent_mfa_for(request, db, user)
+    from app.auth.stepup import require_enroll_confirm
+    await require_enroll_confirm(request, db, user)
 
     secret = pyotp.random_base32()
     totp = pyotp.TOTP(secret)
@@ -1418,9 +1419,9 @@ async def enable_2fa(
     if user.totp_secret:
         raise HTTPException(status_code=400, detail="2단계 인증이 이미 활성화되어 있습니다")
     from app.auth import sessions as _sess
-    from app.auth.stepup import current_sid, require_recent_mfa_for
+    from app.auth.stepup import current_sid, require_enroll_confirm
     if request is not None:
-        await require_recent_mfa_for(request, db, user)
+        await require_enroll_confirm(request, db, user)
 
     # Validate the code against the secret provided during setup
     totp = pyotp.TOTP(body.secret)

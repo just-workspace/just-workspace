@@ -103,11 +103,12 @@ async def resolve_hostname(ip: str) -> str:
 
 
 async def create_session(user_id: str, ip: str, hostname: str, ua: str, ttl: int,
-                         amr: list[str] | None = None, mfa_at: int | None = None) -> str:
+                         amr: list[str] | None = None, mfa_at: int | None = None, login_at: int | None = None) -> str:
     """세션 레코드 생성 후 sid 반환. Redis 장애 시 sid만 반환(레지스트리 없이 동작).
 
     amr 은 인증 방식(RFC 8176), mfa_at 은 마지막 2단계 인증 시각(epoch 초)이다. 이 필드가 없는 이전 레코드는
-    ["pwd"] 와 "2단계 없음"으로 해석한다.
+    ["pwd"] 와 "2단계 없음"으로 해석한다. login_at 은 로그인 절차를 마치고 만든 세션의 로그인 시각이다. 링크 로그인처럼 인증 없이
+    이어서 만든 세션에는 없으며, 2단계 등록이 강제된 로그인에서만 사용한다(app/auth/stepup.py require_enroll_confirm).
     """
     sid = secrets.token_urlsafe(18)
     now = int(time.time())
@@ -117,6 +118,8 @@ async def create_session(user_id: str, ip: str, hostname: str, ua: str, ttl: int
     }
     if mfa_at:
         rec["mfa_at"] = int(mfa_at)
+    if login_at:
+        rec["login_at"] = int(login_at)
     try:
         r = await get_redis()
         await r.setex(_SESS + sid, ttl, json.dumps(rec))

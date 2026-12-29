@@ -602,8 +602,44 @@ async def test_forced_reauth_login_needs_a_fresh_idp_login(client, op):
     await _link(user, op)
     op.claims["auth_time"] = int(time.time()) - 3600
     assert "idp_error=not_reauthenticated" in (await _go(client, op, reauth="1")).headers["location"]
+    # 화면의 매개변수를 삭제해도 인가 요청으로 돌아가는 로그인이면 재로그인을 요구한다
+    back = "/oauth/authorize?client_id=x&_la=1"
+    assert "idp_error=not_reauthenticated" in (await _go(client, op, redirect=back)).headers["location"]
     del op.claims["auth_time"]
     assert (await _go(client, op, reauth="1")).headers["location"] == "/"
+    assert (await _go(client, op, redirect=back)).headers["location"] == back
+
+
+async def test_forced_enrollment_accepts_the_login_that_just_finished(client, op):
+    """인증 시각을 전달하지 않는 IdP 의 계정은 재인증할 수 없다. 2단계 등록이 강제되면 방금 완료한 로그인으로 등록할 수 있어야 한다."""
+    from app.auth import security_policy
+
+    await _register(client, jit=True)
+    op.claims, op.drop = {"preferred_username": "enroll"}, ("auth_time",)
+    await _go(client, op)
+    await _stepup_on()
+    setup = lambda: client.post("/api/auth/2fa/setup", headers=web())  # noqa: E731
+    assert (await setup()).headers["x-stepup-required"] == "1"           # 등록이 강제되지 않은 계정은 재인증한다
+    await set_settings({"auth.require_2fa": "all"})
+    security_policy.invalidate_cache()
+    try:
+        secret = (await setup()).json()["secret"]
+        r = await client.post("/api/auth/2fa/enable", json={"secret": secret, "code": pyotp.TOTP(secret).now()}, headers=web())
+        assert r.status_code == 200, r.text
+        # 로그인한 지 오래된 세션은 인정하지 않는다
+        from app.auth import sessions
+        user = await _user(username="enroll")
+        old = await sessions.create_session(user.id, "", "", "", 3600, amr=["fed"], login_at=int(time.time()) - 3600)
+        async with async_session() as s:
+            (await s.get(User, user.id)).totp_secret = None
+            await s.commit()
+        from app.auth.deps import sign_value
+        client.cookies.clear()
+        client.cookies.set("ws_session", sign_value({"user_id": user.id, "tv": user.token_version, "sid": old, "amr": ["fed"]}))
+        assert (await setup()).headers["x-stepup-required"] == "1"
+    finally:
+        await clear_settings(("auth.require_2fa",))
+        security_policy.invalidate_cache()
 
 
 # ── 비밀번호 로그인의 차단과 비상 계정 ──────────────────

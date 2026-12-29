@@ -23,7 +23,7 @@
 # from __future__ import annotations 를 사용하지 않는다 — FastAPI 가 본문 모델을 쿼리로 인식한다(internal_router.py 참고)
 import logging
 from datetime import datetime, timezone
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
@@ -100,13 +100,23 @@ async def start_login(request: Request, pid: str, redirect: str = "/", remember:
     if not p or not p["enabled"]:
         return _login_page("idp_error", "unknown", redirect)
     try:
-        url, state = await idp.start(p, {"purpose": "login", "redirect": redirect, "remember": remember}, reauth=reauth)
+        url, state = await idp.start(p, {"purpose": "login", "redirect": redirect, "remember": remember},
+                                     reauth=reauth or _reauth_requested(redirect))
     except idp.IdpError as e:
         logger.warning("[idp] 로그인을 시작하지 못함 provider=%s: %s", pid, e)
         return _login_page("idp_error", "unavailable", redirect)
     resp = _redirect(url)
     flow_binding.bind(request, resp, FLOW, state, path=FLOW_PATH, ttl=idp.STATE_TTL)
     return resp
+
+
+def _reauth_requested(redirect: str) -> bool:
+    """연동 앱이 재로그인(prompt=login·max_age)을 요구하여 표시한 로그인인지 여부. 인가 엔드포인트는 복귀 주소에 기준 시각(_la)을 추가한다.
+
+    화면이 전달하는 reauth 에만 의존하면 주소를 수정하여 IdP 의 기존 세션으로 요구를 충족할 수 있다.
+    """
+    u = urlsplit(redirect)
+    return u.path == "/oauth/authorize" and "_la" in parse_qs(u.query)
 
 
 async def _start_from_session(request: Request, response: Response, db, pid: str, user: User, purpose: str, back: str) -> dict:

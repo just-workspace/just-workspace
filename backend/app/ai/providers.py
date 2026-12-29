@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from app.ai import personal
+
 logger = logging.getLogger(__name__)
 
 # 제공자별 기본 base URL
@@ -46,6 +48,8 @@ class ProviderConfig:
     extra: dict = field(default_factory=dict)
     # 관리자 등록 연결의 모델 참조("<연결 id>:<모델 id>"). 개인 키·직접 구성한 설정은 빈 값. 비교 대상에서 제외한다.
     ref: str = field(default="", compare=False)
+    # 개인 AI 제공자(BYO 키)의 검증된 접속 대상. 설정되면 요청마다 이 주소로 고정한다(DNS 리바인딩 차단).
+    personal_target: personal.Target | None = field(default=None, repr=False)
 
     @property
     def base(self) -> str:
@@ -122,6 +126,19 @@ def _openai_headers(cfg: ProviderConfig) -> dict:
     return h
 
 
+def _client(cfg: ProviderConfig, timeout):
+    if cfg.personal_target is None:
+        return httpx.AsyncClient(timeout=timeout)
+
+    async def check_response(response: httpx.Response):
+        # 모델 목록·스트림 공통으로 오류 본문은 읽거나 전달하지 않는다.
+        if response.status_code != 200:
+            raise ValueError(personal.FAILED)
+
+    return httpx.AsyncClient(timeout=timeout, trust_env=False, follow_redirects=False,
+                             event_hooks={"request": [cfg.personal_target.pin], "response": [check_response]})
+
+
 async def _openai_stream(cfg: ProviderConfig, messages, tools):
     payload = {"model": cfg.model, "messages": messages, "stream": True}
     if tools:
@@ -132,7 +149,7 @@ async def _openai_stream(cfg: ProviderConfig, messages, tools):
     # → index 별로 누적한 뒤 스트림 종료 후 일괄 방출한다.
     # (ollama 는 tool_calls 를 단일 덩어리로 전달하므로 해당 문제가 드러나지 않았다)
     tool_acc: dict[int, dict] = {}
-    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+    async with _client(cfg, _TIMEOUT) as client:
         # llama.cpp 라우터 모드는 모델 자식 프로세스가 종료되면(콜드 로드 중 abort 등)
         # 5xx "upstream error" 를 반환하고, **다음 요청에서 모델을 재적재한다.**
         # 해당 1회 실패를 사용자에게 오류로 노출하지 않고 짧은 대기 후 재시도한다.
@@ -190,7 +207,7 @@ async def _ollama_stream(cfg: ProviderConfig, messages, tools):
     if "keep_alive" in cfg.extra:
         payload["keep_alive"] = cfg.extra["keep_alive"]
     url = f"{cfg.base}/api/chat"
-    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+    async with _client(cfg, _TIMEOUT) as client:
         async with client.stream("POST", url, json=payload) as resp:
             if resp.status_code != 200:
                 body = (await resp.aread()).decode("utf-8", "replace")
@@ -306,7 +323,7 @@ async def _anthropic_stream(cfg: ProviderConfig, messages, system, tools=None):
         payload["fallbacks"] = "default"
     url = f"{cfg.base}/v1/messages"
     cur_tool = None  # 진행 중 tool_use 블록: {"name", "args"(partial json 누적)}
-    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+    async with _client(cfg, _TIMEOUT) as client:
         async with client.stream("POST", url, headers=headers, json=payload) as resp:
             if resp.status_code != 200:
                 body = (await resp.aread()).decode("utf-8", "replace")
@@ -354,6 +371,19 @@ async def _anthropic_stream(cfg: ProviderConfig, messages, system, tools=None):
 async def chat_stream(cfg: ProviderConfig, messages: list[dict], system: str | None = None,
                       tools: list[dict] | None = None):
     """제공자별 스트리밍 채팅. 이벤트 dict를 async yield."""
+    try:
+        async for event in _provider_stream(cfg, messages, system, tools):
+            if cfg.personal_target and event["type"] == "error":
+                yield {"type": "error", "message": personal.FAILED}
+            else:
+                yield event
+    except Exception:
+        if not cfg.personal_target:
+            raise
+        yield {"type": "error", "message": personal.FAILED}
+
+
+async def _provider_stream(cfg, messages, system, tools):
     messages = _with_images(cfg.kind, messages)
     if cfg.kind in ("openai", "compatible", "gemini"):
         msgs = list(messages)
@@ -388,7 +418,7 @@ async def chat(cfg: ProviderConfig, messages: list[dict], system: str | None = N
 async def list_models(cfg: ProviderConfig) -> list[str]:
     """가능한 경우 모델 목록 반환(관리자 UI용). 실패 시 빈 목록."""
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with _client(cfg, 15.0) as client:
             if cfg.kind == "ollama":
                 r = await client.get(f"{cfg.base}/api/tags")
                 return [m["name"] for m in r.json().get("models", [])]

@@ -571,6 +571,7 @@ class GovernanceUpdate(BaseModel):
     allowed_tools: list[str] | None = None
     external_allow_data: bool | None = None
     allow_user_keys: bool | None = None
+    user_provider_allowlist: list[str] | None = None  # 개인 AI 제공자 내부 주소 예외(호스트:포트)
     daily_limit: int | None = None      # 사용자당 최근 24시간 질문 수, 0 = 제한 없음
     retention_days: int | None = None   # 대화 보관 일수, 0 = 무기한
     mask_pii: bool | None = None                 # 외부 AI 전송 전 개인정보 마스킹
@@ -932,6 +933,7 @@ async def put_governance(body: GovernanceUpdate, user: User = Depends(get_curren
         await ai_config.set_governance(
             db, allowed_tools=body.allowed_tools,
             external_allow_data=body.external_allow_data, allow_user_keys=body.allow_user_keys,
+            user_provider_allowlist=body.user_provider_allowlist,
             daily_limit=body.daily_limit, retention_days=body.retention_days,
             mask_pii=body.mask_pii, mcp_write_enabled=body.mcp_write_enabled,
             mcp_rate_limit_per_min=body.mcp_rate_limit_per_min,
@@ -1054,7 +1056,12 @@ async def test_my_provider(body: MyProviderTest, user: User = Depends(get_curren
             raise HTTPException(status_code=400, detail=f"unsupported provider: {kind}")
         stored = await ai_config.get_user_provider_config(db, user.id, reveal_key=True)
         key = body.api_key if body.api_key else (stored["api_key"] if stored["kind"] == kind else "")
-        cfg = ProviderConfig(kind=kind, model="", base_url=body.base_url or "", api_key=key or "")
+        try:
+            target = await ai_config.personal_target(db, kind, body.base_url or "")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        cfg = ProviderConfig(kind=kind, model="", base_url=body.base_url or "", api_key=key or "",
+                             personal_target=target)
         models = await list_models(cfg)
         return {"ok": bool(models), "models": models, "verified_at": None}
     cfg = await ai_config.resolve_user_provider(db, user.id)

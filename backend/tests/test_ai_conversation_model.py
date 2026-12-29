@@ -168,8 +168,8 @@ async def test_status_payload_shape(env):
 
 async def test_personal_key_option(env):
     db = env["db"]
-    await ai_config.set_governance(db, allow_user_keys=True)
-    await ai_config.set_user_provider(db, "alice", kind="compatible", base_url="http://127.0.0.1:9", model="my-m",
+    await ai_config.set_governance(db, allow_user_keys=True, user_provider_allowlist=["localhost:9000"])
+    await ai_config.set_user_provider(db, "alice", kind="compatible", base_url="http://localhost:9000", model="my-m",
                                       api_key="k-personal-123456")
     await ai_config.set_user_ai_prefs(db, "alice", default_model="workspace")
     await _chat(env)

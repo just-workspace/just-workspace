@@ -20,6 +20,8 @@ from sqlalchemy import select
 
 from app.ai import connections as _conn
 from app.ai import features as _feat
+from app.ai import personal
+from app.ai import providers as _providers
 from app.ai.providers import ProviderConfig, SUPPORTED
 from app.db.models import SystemSetting, User
 from app.mail.crypto import decrypt_password, encrypt_password
@@ -234,6 +236,8 @@ async def get_ai_config(db, *, reveal_key: bool = False, feature: str | None = N
             "allowed_tools": json.loads(allowed_raw) if allowed_raw else [],   # [] = 전체 허용
             "external_allow_data": (await _get(db, "ai.gov.external_allow_data", "false")) == "true",
             "allow_user_keys": (await _get(db, "ai.gov.allow_user_keys", "false")) == "true",
+            # 개인 AI 제공자 주소 예외(호스트:포트). 목록 밖 주소는 공인 주소로 해석될 때만 허용한다
+            "user_provider_allowlist": await _personal_allowlist(db),
             # 한도 — 0 = 제한 없음. daily_limit: 사용자당 최근 24시간 질문 수, retention_days: 대화 보존 일수
             "daily_limit": _int(await _get(db, "ai.gov.daily_limit", "0")),
             "retention_days": _int(await _get(db, "ai.gov.retention_days", "0")),
@@ -323,7 +327,10 @@ async def set_ai_config(db, *, kind=None, model=None, base_url=None, api_key=Non
 async def set_governance(db, *, allowed_tools=None, external_allow_data=None, allow_user_keys=None,
                          daily_limit=None, retention_days=None, mask_pii=None, mcp_write_enabled=None,
                          mcp_rate_limit_per_min=None, audit_retention_years=None, local_only=None,
-                         code_run_enabled=None, code_run_mcp=None) -> None:
+                         code_run_enabled=None, code_run_mcp=None, user_provider_allowlist=None) -> None:
+    if user_provider_allowlist is not None:
+        allowed = personal.normalize_allowlist(user_provider_allowlist)
+        await _set(db, "ai.gov.user_provider_allowlist", json.dumps(allowed))
     if audit_retention_years is not None:
         if int(audit_retention_years) not in AUDIT_RETENTION_CHOICES:
             raise ValueError("감사 로그 보관은 1·2·3년 중 하나입니다")
@@ -439,8 +446,27 @@ def mask_key(key: str) -> str:
     return f"{head}…{key[-4:]}"
 
 
+async def _personal_allowlist(db) -> list[str]:
+    try:
+        values = json.loads(await _get(db, "ai.gov.user_provider_allowlist", "[]"))
+        return values if isinstance(values, list) and all(isinstance(v, str) for v in values) else []
+    except ValueError:
+        return []
+
+
+async def personal_target(db, kind: str, base_url: str) -> personal.Target:
+    """개인 AI 제공자 접속 대상 검증 — 사설·루프백 등 내부 주소는 관리자 허용 목록에 있을 때만(SSRF 차단)."""
+    base = base_url or _providers.DEFAULT_BASE.get(kind, "")
+    return await personal.validate(base, await _personal_allowlist(db),
+                                   builtin=not base_url and kind in ("openai", "anthropic", "gemini"))
+
+
 async def set_user_provider(db, uid: str, *, kind=None, model=None, base_url=None, api_key=None, max_tokens=None) -> None:
     p = _user_prefix(uid)
+    effective_kind = kind if kind is not None else await _get(db, p + "kind")
+    effective_base = base_url if base_url is not None else await _get(db, p + "base_url")
+    if effective_kind or effective_base:
+        await personal_target(db, effective_kind, effective_base)
     # 연결 대상이 변경되면 "연결 확인됨" 표시를 제거한다(재시험 필요)
     if (kind is not None and kind != await _get(db, p + "kind")) or \
             (base_url is not None and base_url != await _get(db, p + "base_url")) or api_key is not None:
@@ -473,7 +499,12 @@ async def resolve_user_provider(db, uid: str) -> ProviderConfig | None:
     model = await _get(db, p + "model")
     if not kind or not model:
         return None
-    if _is_external(kind, await _get(db, p + "base_url")) and await local_only(db):
+    base = await _get(db, p + "base_url")
+    try:
+        target = await personal_target(db, kind, base)
+    except ValueError:
+        return None  # 기존 저장값도 사용 전에 다시 검사한다.
+    if _is_external(kind, base) and await local_only(db):
         return None   # 로컬 모델 전용 — 외부 개인 키도 사용하지 않는다
     enc = await _get(db, p + "api_key")
     key = ""
@@ -483,9 +514,9 @@ async def resolve_user_provider(db, uid: str) -> ProviderConfig | None:
         except Exception:
             key = ""
     return ProviderConfig(
-        kind=kind, model=model,
-        base_url=await _get(db, p + "base_url"), api_key=key,
+        kind=kind, model=model, base_url=base, api_key=key,
         max_tokens=int(await _get(db, p + "max_tokens", "0") or 0),
+        personal_target=target,
     )
 
 

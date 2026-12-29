@@ -134,3 +134,63 @@ async def test_stored_internal_account_cannot_connect():
     assert ok2 is False
     with pytest.raises(access_guard.MailHostRejected):
         await smtp_client.send_message(_ext(), "x", [{"email": "a@b.c", "name": ""}])
+
+
+# ── 보안 감사 1213 SEC-03 — 검사한 주소로만 접속(DNS 리바인딩 차단), 서버 응답 원문 비노출 ──
+
+
+async def test_mail_clients_use_only_checked_ip(monkeypatch):
+    from unittest.mock import Mock
+    from app.mail import imap_client, pop3_client
+
+    account = _ext(imap_host="imap.example.com", smtp_host="smtp.example.com")
+    seen = []
+
+    def resolve(name, port):
+        seen.append((name, port))
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(access_guard, "_resolve", resolve)
+    for module, lib, constructor in (
+        (imap_client, imap_client.aioimaplib, "IMAP4_SSL"),
+        (pop3_client, pop3_client.poplib, "POP3_SSL"),
+        (smtp_client, smtp_client.aiosmtplib, "SMTP"),
+    ):
+        seen.clear()
+        start = Mock(side_effect=RuntimeError("server response"))
+        monkeypatch.setattr(lib, constructor, start)
+        monkeypatch.setattr(module, "decrypt_password", lambda _: "")
+        assert await module.test_connection(account) == (False, access_guard.CONN_FAILED)
+        assert seen == [(account.imap_host, 993), (account.smtp_host, 587)]
+        args, kw = start.call_args
+        assert (args[0] if args else kw.get("host", kw.get("hostname"))) == "93.184.216.34"
+
+
+def test_tls_verifies_original_hostname():
+    import ssl
+    ctx = access_guard.external_tls_context("imap.example.com")
+    tls = ctx.wrap_bio(ssl.MemoryBIO(), ssl.MemoryBIO(), server_hostname="93.184.216.34")
+    assert ctx.check_hostname and ctx.verify_mode == ssl.CERT_REQUIRED
+    assert tls.server_hostname == "imap.example.com"
+
+
+def test_nonstandard_public_port_allowed_but_internal_rejected(monkeypatch):
+    # 포트는 제한하지 않는다(2525 등 비표준 포트 사업자). 내부 주소 차단과 IP 고정이 경계다.
+    monkeypatch.setattr(access_guard, "_resolve", lambda n, p: ["93.184.216.34"])
+    assert access_guard.check_external_host("smtp.example.com", 2525) == "93.184.216.34"
+    monkeypatch.setattr(access_guard, "_resolve", lambda n, p: ["93.184.216.34", "10.0.0.5"])
+    with pytest.raises(access_guard.MailHostRejected):
+        access_guard.check_external_host("smtp.example.com", 2525)
+
+
+def test_connection_error_hides_server_text():
+    import poplib
+    import ssl
+    import aiosmtplib
+    banner = RuntimeError("+OK redis_version:7.2 secret banner")
+    assert access_guard.connection_error(banner) == access_guard.CONN_FAILED
+    assert access_guard.connection_error(ssl.SSLError("x")) == access_guard.CONN_TLS_FAILED
+    assert access_guard.connection_error(TimeoutError()) == access_guard.CONN_TIMEOUT
+    assert access_guard.connection_error(poplib.error_proto(b"-ERR auth")) == access_guard.CONN_AUTH_FAILED
+    assert access_guard.connection_error(aiosmtplib.SMTPAuthenticationError(535, "no")) == access_guard.CONN_AUTH_FAILED
+    assert access_guard.connection_error(ConnectionError("IMAP auth failed: NO")) == access_guard.CONN_AUTH_FAILED

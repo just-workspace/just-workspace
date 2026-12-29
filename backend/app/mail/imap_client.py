@@ -310,7 +310,7 @@ async def _connect(account: MailAccount) -> aioimaplib.IMAP4_SSL | aioimaplib.IM
 
     auth_method = getattr(account, "auth_method", "password") or "password"
     # 마스터 인증은 사용자 본인의 내장 메일함 객체에서만(access_guard). 외부 계정은 내부망 접속 금지.
-    await access_guard.ensure_account_hosts(account)
+    imap_host, _ = await access_guard.ensure_account_hosts(account)
     is_builtin = access_guard.is_builtin(account)
     login_user = account.username
     login_password = ""
@@ -318,18 +318,18 @@ async def _connect(account: MailAccount) -> aioimaplib.IMAP4_SSL | aioimaplib.IM
         login_user, login_password, is_builtin = access_guard.login_credentials(account, decrypt_password)
 
     # 내부 mailserver만 인증서 검증 생략. 외부 계정은 정상 검증(자격증명 MITM 방지).
-    ssl_context = _ssl_context(is_builtin)
+    ssl_context = _ssl_context(True) if is_builtin else access_guard.external_tls_context(account.imap_host)
 
     if account.imap_security == "ssl":
         imap = aioimaplib.IMAP4_SSL(
-            host=account.imap_host,
+            host=imap_host,
             port=account.imap_port,
             timeout=30,
             ssl_context=ssl_context,
         )
     else:
         imap = aioimaplib.IMAP4(
-            host=account.imap_host,
+            host=imap_host,
             port=account.imap_port,
             timeout=30,
         )
@@ -1194,7 +1194,5 @@ async def test_connection(account: MailAccount) -> tuple[bool, str]:
         imap = await _connect(account)
         await imap.logout()
         return True, "연결 성공"
-    except access_guard.MailHostRejected:
-        return False, access_guard.REJECT_MESSAGE
     except Exception as e:
-        return False, str(e)
+        return False, access_guard.connection_error(e)

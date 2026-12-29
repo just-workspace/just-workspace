@@ -36,7 +36,7 @@ def _encode_address_list(addrs: list[dict]) -> str:
     )
 
 
-async def _xoauth2_send(account, msg, recipients: list[str], tls_context) -> None:
+async def _xoauth2_send(account, msg, recipients: list[str], tls_context, smtp_host: str) -> None:
     """OAuth2(XOAUTH2) SMTP 전송 — aiosmtplib 수동 흐름."""
     import base64
     from app.mail import oauth as mail_oauth
@@ -46,7 +46,7 @@ async def _xoauth2_send(account, msg, recipients: list[str], tls_context) -> Non
         f"user={account.username}\x01auth=Bearer {token}\x01\x01".encode()
     ).decode()
     smtp = aiosmtplib.SMTP(
-        hostname=account.smtp_host, port=account.smtp_port,
+        hostname=smtp_host, port=account.smtp_port,
         use_tls=(account.smtp_security == "ssl"), start_tls=False,
         tls_context=tls_context, timeout=30,
     )
@@ -86,7 +86,7 @@ async def send_message(
     settings = get_settings()
 
     # 마스터 인증은 사용자 본인의 내장 메일함 객체에서만(access_guard). 외부 계정은 내부망 접속 금지.
-    await access_guard.ensure_account_hosts(account)
+    _, smtp_host = await access_guard.ensure_account_hosts(account)
     is_builtin = access_guard.is_builtin(account)
     auth_method = getattr(account, "auth_method", "password") or "password"
     smtp_user = account.username
@@ -161,18 +161,18 @@ async def send_message(
 
     import ssl as _ssl
     # 내부 mailserver만 검증 생략. 외부 SMTP는 정상 검증(자격증명 MITM 방지).
-    tls_context = _ssl.create_default_context()
+    tls_context = _ssl.create_default_context() if is_builtin else access_guard.external_tls_context(account.smtp_host)
     if is_builtin:
         tls_context.check_hostname = False
         tls_context.verify_mode = _ssl.CERT_NONE
 
     try:
         if auth_method == "oauth":
-            await _xoauth2_send(account, msg, recipients, tls_context)
+            await _xoauth2_send(account, msg, recipients, tls_context, smtp_host)
         else:
             await aiosmtplib.send(
                 msg,
-                hostname=account.smtp_host,
+                hostname=smtp_host,
                 port=account.smtp_port,
                 username=smtp_user,
                 password=password,
@@ -204,7 +204,7 @@ async def send_mdn(
 
     # 마스터 인증은 사용자 본인의 내장 메일함 객체에서만(access_guard). 외부 계정은 내부망 접속 금지.
     try:
-        await access_guard.ensure_account_hosts(account)
+        _, smtp_host = await access_guard.ensure_account_hosts(account)
     except access_guard.MailHostRejected:
         logger.warning("MDN skipped: mail host rejected for account %s", getattr(account, 'id', ''))
         return False
@@ -243,7 +243,7 @@ async def send_mdn(
 
     import ssl as _ssl
     # 내부 mailserver만 검증 생략. 외부 SMTP는 정상 검증(자격증명 MITM 방지).
-    tls_context = _ssl.create_default_context()
+    tls_context = _ssl.create_default_context() if is_builtin else access_guard.external_tls_context(account.smtp_host)
     if is_builtin:
         tls_context.check_hostname = False
         tls_context.verify_mode = _ssl.CERT_NONE
@@ -253,11 +253,11 @@ async def send_mdn(
 
     try:
         if auth_method == "oauth":
-            await _xoauth2_send(account, msg, [to_email], tls_context)
+            await _xoauth2_send(account, msg, [to_email], tls_context, smtp_host)
         else:
             await aiosmtplib.send(
                 msg,
-                hostname=account.smtp_host,
+                hostname=smtp_host,
                 port=account.smtp_port,
                 username=smtp_user,
                 password=password,
@@ -282,7 +282,7 @@ async def test_connection(account: MailAccount) -> tuple[bool, str]:
 
     # 마스터 인증은 사용자 본인의 내장 메일함 객체에서만(access_guard). 외부 계정은 내부망 접속 금지.
     try:
-        await access_guard.ensure_account_hosts(account)
+        _, smtp_host = await access_guard.ensure_account_hosts(account)
     except access_guard.MailHostRejected:
         return False, access_guard.REJECT_MESSAGE
     is_builtin = access_guard.is_builtin(account)
@@ -294,14 +294,14 @@ async def test_connection(account: MailAccount) -> tuple[bool, str]:
 
     use_tls = account.smtp_security == "ssl"
     start_tls = account.smtp_security == "starttls"
-    tls_context = _ssl.create_default_context()
+    tls_context = _ssl.create_default_context() if is_builtin else access_guard.external_tls_context(account.smtp_host)
     if is_builtin:
         tls_context.check_hostname = False
         tls_context.verify_mode = _ssl.CERT_NONE
 
     try:
         smtp = aiosmtplib.SMTP(
-            hostname=account.smtp_host,
+            hostname=smtp_host,
             port=account.smtp_port,
             use_tls=use_tls,
             start_tls=start_tls,
@@ -312,8 +312,7 @@ async def test_connection(account: MailAccount) -> tuple[bool, str]:
         if auth_method == "oauth":
             import base64
             from app.mail import oauth as mail_oauth
-            if start_tls:
-                await smtp.starttls(tls_context=tls_context)
+            # start_tls=True 로 만든 연결은 connect() 에서 이미 STARTTLS 를 마쳤다(두 번 하면 실패한다)
             await smtp.ehlo()
             token = await mail_oauth.get_access_token(account)
             auth = base64.b64encode(
@@ -326,4 +325,4 @@ async def test_connection(account: MailAccount) -> tuple[bool, str]:
         await smtp.quit()
         return True, "연결 성공"
     except Exception as e:
-        return False, str(e)
+        return False, access_guard.connection_error(e)

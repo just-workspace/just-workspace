@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import logging
 import os
 import socket
+import ssl
 
 from app.chat.link_preview import ip_allowed
 
@@ -91,17 +93,20 @@ def _resolve(host: str, port: int) -> list[str]:
     return list(dict.fromkeys(i[4][0] for i in infos))
 
 
-def check_external_host(host: str | None, port: int | None) -> None:
+def check_external_host(host: str | None, port: int | None) -> str:
     """외부 메일 계정의 접속 허용 호스트 여부 검사. 불허 시 MailHostRejected.
 
     - 점 없는 단일 이름(도커 서비스명 등)·localhost·내부 접미사 거부
     - DNS 조회 결과 주소가 하나라도 공인 주소가 아니면 거부(허용 목록 예외)
     - 조회되지 않는 이름도 거부
+
+    통과하면 실제 접속에 쓸 숫자 주소를 반환한다 — 접속 시 이름을 다시 풀지 않아 DNS 리바인딩(검사와 접속
+    사이에 주소를 바꾸는 공격)을 막는다(SEC-03).
     """
     h = (host or "").strip().lower().rstrip(".")
     if h.startswith("[") and h.endswith("]"):
         h = h[1:-1]
-    if not h or len(h) > 253 or any(c in h for c in "/\\@ \t\r\n"):
+    if not h or "%" in h or len(h) > 253 or any(c in h for c in "/\\@ \t\r\n"):
         raise MailHostRejected("invalid")
     if h in _ALWAYS_DENIED:
         raise MailHostRejected("internal")
@@ -139,25 +144,70 @@ def check_external_host(host: str | None, port: int | None) -> None:
                 and not addr.is_unspecified:
             continue
         raise MailHostRejected("internal")
+    return str(ipaddress.ip_address(ips[0]))
 
 
-async def check_external_host_async(host: str | None, port: int | None) -> None:
-    await asyncio.to_thread(check_external_host, host, port)
+async def check_external_host_async(host: str | None, port: int | None) -> str:
+    return await asyncio.to_thread(check_external_host, host, port)
 
 
-async def ensure_account_hosts(account) -> None:
-    """실제 접속 직전 검사 — 내장 메일함은 통과, 외부 계정은 수신·발신 호스트 모두 확인."""
+async def ensure_account_hosts(account) -> tuple[str, str]:
+    """실제 접속 직전 검사 — (수신 주소, 발신 주소)를 반환하며 소켓에는 이 주소를 그대로 넘긴다.
+    내장 메일함은 원래 호스트 이름을, 외부 계정은 검사를 통과한 숫자 주소를 돌려준다."""
+    return await asyncio.to_thread(ensure_account_hosts_sync, account)
+
+
+def ensure_account_hosts_sync(account) -> tuple[str, str]:
     if is_builtin(account):
-        return
-    await check_external_host_async(account.imap_host, account.imap_port)
-    await check_external_host_async(account.smtp_host, account.smtp_port)
+        return account.imap_host, account.smtp_host
+    return (check_external_host(account.imap_host, account.imap_port),
+            check_external_host(account.smtp_host, account.smtp_port))
 
 
-def ensure_account_hosts_sync(account) -> None:
-    if is_builtin(account):
-        return
-    check_external_host(account.imap_host, account.imap_port)
-    check_external_host(account.smtp_host, account.smtp_port)
+def external_tls_context(host: str) -> ssl.SSLContext:
+    """숫자 주소로 접속하는 라이브러리에도 원래 인증서 이름을 전달한다. 연결별 컨텍스트만 사용한다."""
+    ctx = ssl.create_default_context()
+    hostname = host.strip().strip("[]").rstrip(".")
+    wrap_bio, wrap_socket = ctx.wrap_bio, ctx.wrap_socket
+
+    def tls_bio(incoming, outgoing, server_side=False, server_hostname=None, **kwargs):
+        return wrap_bio(incoming, outgoing, server_side=server_side, server_hostname=hostname, **kwargs)
+
+    def tls_socket(sock, server_side=False, do_handshake_on_connect=True, suppress_ragged_eofs=True,
+                   server_hostname=None, **kwargs):
+        return wrap_socket(sock, server_side=server_side, do_handshake_on_connect=do_handshake_on_connect,
+                           suppress_ragged_eofs=suppress_ragged_eofs, server_hostname=hostname, **kwargs)
+
+    ctx.wrap_bio = tls_bio       # asyncio (IMAP·SMTP, STARTTLS 포함)
+    ctx.wrap_socket = tls_socket  # poplib
+    return ctx
+
+
+# 연결 시험 결과 문구 — 상대 서버의 응답 원문(배너·오류 줄)은 사용자에게 돌려주지 않는다.
+CONN_AUTH_FAILED = "인증에 실패했습니다(아이디·비밀번호 또는 앱 비밀번호를 확인하십시오)"
+CONN_TLS_FAILED = "보안 연결(TLS)에 실패했습니다(인증서·보안 방식을 확인하십시오)"
+CONN_TIMEOUT = "서버 응답 시간이 초과되었습니다"
+CONN_FAILED = "서버에 연결할 수 없습니다(주소·포트·보안 방식을 확인하십시오)"
+
+
+def connection_error(exc: Exception) -> str:
+    """예외를 분류된 문구로 바꾼다. 원문 예외 문자열은 서버 로그에만 남긴다."""
+    import poplib
+
+    import aiosmtplib
+
+    if isinstance(exc, MailHostRejected):
+        return REJECT_MESSAGE
+    logging.getLogger(__name__).info("mail connection test failed: %s: %.300s", type(exc).__name__, exc)
+    if isinstance(exc, ssl.SSLError):
+        return CONN_TLS_FAILED
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError, aiosmtplib.SMTPTimeoutError)):
+        return CONN_TIMEOUT
+    if (isinstance(exc, aiosmtplib.SMTPAuthenticationError)
+            or (isinstance(exc, poplib.error_proto) and str(exc).startswith("b'-ERR"))
+            or str(exc).startswith("IMAP auth failed")):
+        return CONN_AUTH_FAILED
+    return CONN_FAILED
 
 
 REJECT_MESSAGE = "이 메일 서버 주소는 사용할 수 없습니다(내부망 주소는 외부 메일 계정으로 등록할 수 없습니다)"

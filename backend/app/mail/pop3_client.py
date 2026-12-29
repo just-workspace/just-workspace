@@ -14,7 +14,6 @@ import email
 import json
 import logging
 import poplib
-import ssl
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
@@ -34,16 +33,15 @@ _TIMEOUT = 30
 
 def _connect_sync(account: MailAccount):
     # 외부 계정은 내부망 접속 금지(등록 후 DNS 가 변경되어도 접속 직전마다 확인).
-    access_guard.ensure_account_hosts_sync(account)
-    host = account.imap_host
+    host, _ = access_guard.ensure_account_hosts_sync(account)
     sec = account.imap_security or "ssl"
     port = account.imap_port or (995 if sec == "ssl" else 110)
     if sec == "ssl":
-        pop = poplib.POP3_SSL(host, port, timeout=_TIMEOUT, context=ssl.create_default_context())
+        pop = poplib.POP3_SSL(host, port, timeout=_TIMEOUT, context=access_guard.external_tls_context(account.imap_host))
     else:
         pop = poplib.POP3(host, port, timeout=_TIMEOUT)
         if sec == "starttls":
-            pop.stls(context=ssl.create_default_context())
+            pop.stls(context=access_guard.external_tls_context(account.imap_host))
     pop.user(account.username)
     pop.pass_(decrypt_password(account.password_encrypted))
     return pop
@@ -211,7 +209,7 @@ async def test_connection(account: MailAccount) -> tuple[bool, str]:
         await asyncio.to_thread(_t)
         return True, "POP3 연결 성공"
     except Exception as e:  # noqa: BLE001
-        return False, f"POP3 연결 실패: {e}"
+        return False, access_guard.connection_error(e)
 
 
 async def list_mailboxes(account: MailAccount) -> list[dict]:

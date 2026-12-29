@@ -176,6 +176,7 @@ async def list_items(user: User = Depends(get_current_user)):
 |----|------|
 | `on_install(db)` | 최초 로드 시 1회(`system_settings` 의 `plugin.<id>.installed` 로 기록). 재설치하면 다시 호출된다 |
 | `on_enable(db)` | 관리자가 활성화할 때 |
+| `on_startup(db)` | 활성화된 상태로 서버가 시작될 때. 워커마다 호출되므로 하나만 실행해야 하는 작업은 잠금(`app.jobs.lock`)을 사용한다. 서버 실행 중에 활성화하면 호출되지 않으므로 `on_enable` 에서도 시작한다 |
 | `on_disable(db)` | 관리자가 비활성화할 때 |
 | `on_uninstall(db)` | 관리 화면에서 삭제할 때 — 테이블·파일 정리는 이 훅에서 수행한다 |
 

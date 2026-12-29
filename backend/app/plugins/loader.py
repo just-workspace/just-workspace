@@ -44,6 +44,15 @@ async def run_plugin_hook(plugin_id: str, hook_name: str) -> None:
         logger.error("[Plugins] %s: hook %s failed: %s", plugin_id, hook_name, e)
 
 
+async def run_startup_hooks() -> None:
+    """활성화된 플러그인의 on_startup(db) 를 호출한다. 모듈 상태를 읽은 후에 호출해야 한다."""
+    from app.modules.registry import is_module_enabled
+
+    for meta in list(_loaded_plugins):
+        if is_module_enabled(meta["id"]):
+            await run_plugin_hook(meta["id"], "on_startup")
+
+
 async def _installed_flag(plugin_id: str, set_to: bool | None = None) -> bool:
     """SystemSetting plugin.<id>.installed 조회/설정."""
     from sqlalchemy import select

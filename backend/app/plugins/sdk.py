@@ -8,6 +8,7 @@
     # 라이프사이클 훅(선택): db 인자, sync/async 모두 가능
     async def on_install(db): ...      # 최초 설치 1회(테이블 시드 등)
     async def on_enable(db): ...       # 활성화 시
+    async def on_startup(db): ...      # 활성화 상태로 서버가 시작될 때(워커마다) — 백그라운드 작업 시작
     async def on_disable(db): ...      # 비활성화 시
     async def on_uninstall(db): ...    # 삭제 시(정리)
 

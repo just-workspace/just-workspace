@@ -223,6 +223,10 @@ async def lifespan(app: FastAPI):
     async with async_session() as db:
         await load_module_states(db)
 
+    # 활성화된 플러그인의 on_startup 훅 — 백그라운드 작업이 첫 요청을 기다리지 않고 시작되게 한다
+    from app.plugins.loader import run_startup_hooks
+    await run_startup_hooks()
+
     # Load RBAC module grants (group → module access)
     from app.groups.service import load_grants
     async with async_session() as db:

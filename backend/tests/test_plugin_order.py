@@ -99,3 +99,17 @@ async def test_platform_modules_carry_order(monkeypatch):
     mods = await registry.get_enabled_modules()
     plug = [m for m in mods if m["type"] == "plugin"]
     assert [(m["id"], m["order"]) for m in plug] == [("xx", 1), ("yy", 2), ("zz", None)]
+
+
+async def test_startup_hook_runs_for_enabled_plugins_only(monkeypatch):
+    """on_startup 은 활성화된 플러그인에만 호출한다. 하나가 실패해도 나머지를 호출한다."""
+    called: list[str] = []
+
+    async def run(plugin_id, hook):
+        called.append(f"{plugin_id}:{hook}")
+
+    monkeypatch.setattr(loader, "_loaded_plugins", [{"id": "a"}, {"id": "b"}, {"id": "c"}])
+    monkeypatch.setattr(loader, "run_plugin_hook", run)
+    monkeypatch.setattr(registry, "is_module_enabled", lambda pid: pid != "b")
+    await loader.run_startup_hooks()
+    assert called == ["a:on_startup", "c:on_startup"]

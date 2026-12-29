@@ -308,3 +308,20 @@ async def test_summary_omits_restricted_modules(db_session):
     await db_session.commit()
     out = await dashboard_summary(day_start=None, day_end=None, user=user, db=db_session)
     assert "recent_messages_7d" not in out and "tasks" not in out and "recent_posts_7d" in out
+
+
+@pytest.mark.asyncio
+async def test_failed_module_check_hides_cards_and_keeps_the_session(db, monkeypatch):
+    """권한을 확인하지 못하면 제한된 것으로 처리하며, 이후의 조회가 실패하지 않도록 요청의 세션을 유지한다."""
+    from sqlalchemy import text
+
+    from app.dashboard.access import blocked_modules
+    from app.groups import service as gs
+
+    async def broken(session):
+        await session.execute(text("SELECT * FROM no_such_table"))
+
+    monkeypatch.setattr(gs, "restriction_flags", broken)
+    alice = await db.get(User, "alice")
+    assert "chat" in await blocked_modules(db, alice)
+    assert alice.id == "alice" and alice.is_active

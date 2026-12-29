@@ -23,15 +23,16 @@ async def blocked_modules(db: AsyncSession, user: User) -> frozenset[str]:
 
     ids = [m["id"] for m in _all_modules()]
     try:
-        grants, flags = await gs.all_grants(db), await gs.restriction_flags(db)
-        limited = [i for i in ids if gs.effective_restricted(flags.get(i), grants.get(i))]
-        if not limited:
-            return frozenset()
-        mine = await gs.user_group_ids(db, user.id)
+        # 저장점 안에서 조회한다. 실패해도 이 요청의 세션과 user 객체는 유효해야 나머지 카드를 표시할 수 있다
+        async with db.begin_nested():
+            grants, flags = await gs.all_grants(db), await gs.restriction_flags(db)
+            limited = [i for i in ids if gs.effective_restricted(flags.get(i), grants.get(i))]
+            if not limited:
+                return frozenset()
+            mine = await gs.user_group_ids(db, user.id)
         return frozenset(i for i in limited if not (mine & (grants.get(i) or set())))
     except Exception:  # noqa: BLE001
         logger.warning("[dashboard] 모듈 권한을 확인하지 못했습니다", exc_info=True)
-        await db.rollback()
         return frozenset(ids)
 
 

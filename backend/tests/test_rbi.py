@@ -743,3 +743,53 @@ async def test_session_stopped_during_preparation_is_not_started(file_db, fake_d
     async with file_db() as s:
         row = (await svc.recent_sessions(s))[0]
         assert row.status == "ended" and row.end_reason == "user" and fake_docker.created == []
+
+
+@pytest.mark.parametrize("stage", ["create_session_container", "wait_ready"])
+async def test_cancelled_start_removes_the_container(file_db, fake_docker, monkeypatch, stage):
+    """컨테이너를 생성하는 중에 요청이 취소되어도 자리와 컨테이너를 반환한다."""
+    import asyncio
+
+    real, entered = getattr(fake_docker, stage), asyncio.Event()
+
+    async def hang(*a, **k):
+        await real(*a, **k)
+        entered.set()
+        await asyncio.sleep(30)
+    monkeypatch.setattr(dk, stage, hang)
+    async with file_db() as s0:
+        tid = (await _target(s0)).id
+
+    async def one():
+        async with file_db() as s:
+            return await svc.start_session(s, ALICE, await s.get(RbiTarget, tid), None)
+    task = asyncio.create_task(one())
+    await asyncio.wait_for(entered.wait(), 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    async with file_db() as s:
+        assert [r.status for r in await svc.recent_sessions(s)] == ["error"] and len(fake_docker.removed) == 1
+        monkeypatch.setattr(dk, stage, real)
+        assert (await svc.start_session(s, ALICE, await s.get(RbiTarget, tid), None)).status == "running"
+
+
+async def test_session_stopped_while_the_container_starts_stays_ended(file_db, fake_docker, monkeypatch):
+    real = fake_docker.wait_ready
+    async with file_db() as s0:
+        tid = (await _target(s0)).id
+
+    async def stop_meanwhile(*a, **k):
+        out = await real(*a, **k)
+        async with file_db() as s:
+            for x in await svc.active_sessions(s):
+                await svc.stop_session(s, x, "user")
+        return out
+    monkeypatch.setattr(dk, "wait_ready", stop_meanwhile)
+    async with file_db() as s:
+        with pytest.raises(svc.SessionStartError) as e:
+            await svc.start_session(s, ALICE, await s.get(RbiTarget, tid), None)
+        assert e.value.status == 409
+    async with file_db() as s:
+        row = (await svc.recent_sessions(s))[0]
+        assert row.status == "ended" and row.end_reason == "user" and not fake_docker.running

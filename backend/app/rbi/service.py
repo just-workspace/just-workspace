@@ -338,10 +338,16 @@ async def _reserve(db: AsyncSession, user_id: str, t: RbiTarget, sess: RbiSessio
     return None
 
 
-async def _release_reserved(db: AsyncSession, sid: str, message: str) -> None:
-    """준비 단계에서 실패한 시작 요청의 자리를 반환한다(컨테이너는 아직 없다). 이미 종료된 행은 변경하지 않는다.
+async def _release_start(db: AsyncSession, sid: str, container: str | None, message: str) -> None:
+    """시작하지 못한 요청의 자리를 반환한다 — 컨테이너(id, 아직 모르면 이름)를 삭제하고 starting 행만 error 로 변경한다.
+    이미 종료된 행은 변경하지 않는다.
 
     요청이 취소되면 db 는 질의 도중에 중단된 상태일 수 있으므로 별도 세션을 사용한다."""
+    if container:
+        try:
+            await dk.remove_container(container)
+        except Exception as e:  # noqa: BLE001 — 남은 컨테이너는 정리 작업이 이름의 접두어로 삭제한다
+            logger.warning("[rbi] 시작하지 못한 컨테이너를 삭제하지 못했습니다(%s): %s", container, e)
     async with AsyncSession(db.bind, expire_on_commit=False) as own:
         await own.execute(
             update(RbiSession).where(RbiSession.id == sid, RbiSession.status == "starting")
@@ -374,6 +380,7 @@ async def start_session(db: AsyncSession, user, t: RbiTarget, client_ip: str | N
     if existing is not None:
         return existing
 
+    container: str | None = None      # 삭제할 컨테이너 — 생성을 시작하면 이름, 생성한 후에는 id
     try:
         # 네트워크(브리지)를 먼저 보장한다 — 사이드카는 브리지가 있어야 규칙을 적용하고 하트비트를 ok 로 전환한다
         try:
@@ -386,27 +393,21 @@ async def start_session(db: AsyncSession, user, t: RbiTarget, client_ip: str | N
         await db.refresh(sess)
         if sess.status != "starting":
             raise SessionStartError("시작하는 동안 세션이 종료되었습니다", 409)
-    except BaseException as e:
-        # 요청 취소(CancelledError)를 포함하여 자리를 반환한다 — 남으면 정리 작업이 실행될 때까지 다시 시작할 수 없다
-        await asyncio.shield(_release_reserved(db, sid, str(e) or type(e).__name__))
-        if isinstance(e, SessionStartError):
-            await db.refresh(sess)
-        raise
 
-    if want == "mirror":
-        args = pol.mirror_docker_create_args(
-            name=name, network=s_cfg.rbi_network, publish_ip=s_cfg.rbi_publish_ip, image=s_cfg.rbi_mirror_image,
-            env=pol.mirror_container_env(tp, sid=sid, auth_header=basic_auth_header(pw, "mirror")), cpu=tp.cpu, memory_mb=tp.memory_mb,
-            add_hosts=eg.add_host_args(eg.load_entries(t.egress)),
-        )
-    else:
-        args = pol.docker_create_args(
-            name=name, network=s_cfg.rbi_network, publish_ip=s_cfg.rbi_publish_ip, image=s_cfg.rbi_image,
-            env=pol.container_env(tp, pw), cpu=tp.cpu, memory_mb=tp.memory_mb,
-            add_hosts=eg.add_host_args(eg.load_entries(t.egress)),
-        )
-    try:
-        cid = await dk.create_session_container(args)
+        if want == "mirror":
+            args = pol.mirror_docker_create_args(
+                name=name, network=s_cfg.rbi_network, publish_ip=s_cfg.rbi_publish_ip, image=s_cfg.rbi_mirror_image,
+                env=pol.mirror_container_env(tp, sid=sid, auth_header=basic_auth_header(pw, "mirror")), cpu=tp.cpu, memory_mb=tp.memory_mb,
+                add_hosts=eg.add_host_args(eg.load_entries(t.egress)),
+            )
+        else:
+            args = pol.docker_create_args(
+                name=name, network=s_cfg.rbi_network, publish_ip=s_cfg.rbi_publish_ip, image=s_cfg.rbi_image,
+                env=pol.container_env(tp, pw), cpu=tp.cpu, memory_mb=tp.memory_mb,
+                add_hosts=eg.add_host_args(eg.load_entries(t.egress)),
+            )
+        container = name
+        container = cid = await dk.create_session_container(args)
         sess.container_id = cid
         await db.commit()
         upstream = await dk.published_upstream(cid)
@@ -417,27 +418,26 @@ async def start_session(db: AsyncSession, user, t: RbiTarget, client_ip: str | N
             what = "미러 에이전트" if want == "mirror" else "KasmVNC"
             raise dk.DockerError(f"{what} 가 45초 안에 듣기 시작하지 않았습니다" if running else f"세션 컨테이너가 바로 종료되었습니다(exit {code})")
         # 기동하는 동안 종료된 세션(사용자 종료·권한 회수)을 실행 중으로 되돌리지 않는다
-        await db.refresh(sess)
-        if sess.status != "starting":
-            await dk.remove_container(cid)
-            raise SessionStartError("시작하는 동안 세션이 종료되었습니다", 409)
-        sess.status = "running"
-        sess.last_seen_at = _now()
+        await db.execute(update(RbiSession).where(RbiSession.id == sid, RbiSession.status == "starting")
+                         .values(status="running", last_seen_at=_now()).execution_options(synchronize_session=False))
         await db.commit()
+        await db.refresh(sess)
+        if sess.status != "running":
+            raise SessionStartError("시작하는 동안 세션이 종료되었습니다", 409)
         logger.info("[rbi] session %s (%s) started for user %s → %s (%s)", sid[:8], want, user.id, t.key, upstream)
         return sess
-    except SessionStartError:
-        raise
-    except Exception as e:  # noqa: BLE001
-        logger.error("[rbi] session %s start failed: %s", sid[:8], e)
-        if sess.container_id:
-            await dk.remove_container(sess.container_id)
-        sess.status = "error"
-        sess.error = str(e)[:500]
-        sess.ended_at = _now()
-        sess.end_reason = "error"
-        await db.commit()
-        raise SessionStartError(f"격리 브라우저를 시작하지 못했습니다: {str(e)[:200]}", 503)
+    except BaseException as e:
+        # 요청 취소(CancelledError)를 포함하여 자리와 컨테이너를 반환한다 — 남으면 정리 작업이 실행될 때까지 다시 시작할 수 없다
+        message = str(e) or type(e).__name__
+        if not isinstance(e, SessionStartError):
+            logger.error("[rbi] session %s start failed: %s", sid[:8], message)
+        await asyncio.shield(_release_start(db, sid, container, message))
+        if not isinstance(e, Exception):
+            raise
+        await db.refresh(sess)
+        if isinstance(e, SessionStartError):
+            raise
+        raise SessionStartError(f"격리 브라우저를 시작하지 못했습니다: {message[:200]}", 503) from e
 
 
 async def switch_mode(db: AsyncSession, user, sess: RbiSession, t: RbiTarget, mode: str, client_ip: str | None) -> RbiSession:

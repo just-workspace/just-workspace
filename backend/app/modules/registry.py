@@ -365,6 +365,9 @@ async def set_module_enabled(db: AsyncSession, module_id: str, enabled: bool) ->
     await db.commit()
     _module_states[module_id] = enabled
     await _invalidate_modules_cache()
+    from app.modules import gate
+
+    gate.invalidate()
     logger.info("[Modules] %s → %s", module_id, "enabled" if enabled else "disabled")
 
     # 플러그인이면 라이프사이클 훅(on_enable/on_disable)

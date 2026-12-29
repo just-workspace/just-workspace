@@ -24,6 +24,10 @@ from tests.rbi_fakes import RBI_HOST, RBI_ORIGIN, WS_HOST, WS_ORIGIN, fake_redis
 def _module_on(monkeypatch):
     from app.modules import registry
     monkeypatch.setitem(registry._module_states, "rbi", True)
+    # 모듈 게이트(app/modules/gate.py)는 메모리 값이 아닌 DB 값(없으면 기본값)으로 판정한다
+    for m in registry.BUILTIN_MODULES:
+        if m["id"] == "rbi":
+            monkeypatch.setitem(m, "default_enabled", True)
 
 
 @pytest.fixture()

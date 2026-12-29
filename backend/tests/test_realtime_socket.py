@@ -46,9 +46,12 @@ class _FakeManager:
         self.connected: list[tuple[str, list[str]]] = []
         self.disconnected: list[str] = []
 
-    async def connect(self, user_id, ws, channel_ids):
+    async def connect(self, user_id, ws, channel_ids, chat_ok=True):
         self.connected.append((user_id, list(channel_ids)))
         return self.conn
+
+    async def recheck_chat(self, user_id):
+        return True
 
     def disconnect(self, user_id, ws):
         self.disconnected.append(user_id)

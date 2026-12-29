@@ -3,6 +3,7 @@
  *  목록 카드: "그룹 검색"(32) · 행 48(이름 600 + 설명 12 muted, 오른쪽 멤버 수, 선택 = primary/13 바탕).
  *  상세 ① 멤버 카드: 이름 15/600 + "설명 · 멤버 N", [이름 변경] [멤버 추가], 행 48 = 아바타 28 + 이름·이메일 + 역할 + 빼기.
  *  상세 ② "이 그룹이 사용할 수 있는 모듈" — 토글 칩. 선택 즉시 저장.
+ *  하단 "모듈 제한" — 제한된 모듈과 허용 그룹 수(없으면 관리자만), [모두에게 허용]으로 제한을 해제한다(감사 65).
  *  [새 그룹](헤더형 오른쪽 1차 버튼), 그룹 삭제 = 상세 머리 ⋮ 메뉴(danger, 확인형). 모바일은 목록 위·상세 아래로 배치.
  */
 import { useEffect, useRef, useState } from 'react'
@@ -30,6 +31,7 @@ import { UiMenu } from '~/components/ui/Menu'
 
 interface Grp { id: string; name: string; description: string; member_count: number; modules: string[] }
 interface Mod { id: string; name: string; enabled: boolean }
+interface Restriction { module_id: string; restricted: boolean; groups: string[] }
 interface Usr { id: string; username: string; display_name?: string | null; email?: string | null }
 interface Member { user_id: string; username: string; role: string; display_name?: string | null; email?: string | null }
 
@@ -44,6 +46,7 @@ export default function AdminGroupsPage() {
 
   const [groups, setGroups] = useState<Grp[]>([])
   const [modules, setModules] = useState<Mod[]>([])
+  const [restrictions, setRestrictions] = useState<Restriction[]>([])
   const [allUsers, setAllUsers] = useState<Usr[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
@@ -55,13 +58,16 @@ export default function AdminGroupsPage() {
   async function load() {
     setLoading(true); setLoadError(false)
     try {
-      const [g, m] = await Promise.all([
+      const [g, m, r] = await Promise.all([
         $fetch<{ groups: Grp[] }>('/api/admin/groups', { credentials: 'include' }),
         $fetch<{ modules: Mod[] }>('/api/platform/modules', { credentials: 'include' }),
+        // 제한 목록은 부가 정보 — 조회에 실패해도 그룹 화면은 표시한다
+        $fetch<{ modules: Restriction[] }>('/api/admin/groups/module-restrictions', { credentials: 'include' }).catch(() => ({ modules: [] as Restriction[] })),
       ])
       const list = g.groups || []
       setGroups(list)
       setModules(m.modules || [])
+      setRestrictions((r.modules || []).filter(x => x.restricted))
       const cur = selIdRef.current
       if (!cur || !list.some(x => x.id === cur)) setSelId(list[0]?.id ?? null)
     } catch { setLoadError(true) } finally { setLoading(false) }
@@ -135,9 +141,31 @@ export default function AdminGroupsPage() {
     const setMods = (mods: string[]) => setGroups(list => list.map(x => (x.id === g.id ? { ...x, modules: mods } : x)))
     setMods(next)
     try {
-      await $fetch(`/api/admin/groups/${g.id}/modules`, { method: 'PUT', credentials: 'include', body: { module_ids: next } })
+      const res = await $fetch<{ admin_only_modules?: string[] }>(`/api/admin/groups/${g.id}/modules`, { method: 'PUT', credentials: 'include', body: { module_ids: next } })
       setModsSaved(true); setTimeout(() => { setModsSaved(false) }, 2000)
+      noticeAdminOnly(res?.admin_only_modules)
+      void loadRestrictions()
     } catch (e: any) { setMods(prev); addToast('error', e?.data?.detail || t('admin.groups.saveModsFailed')) }
+  }
+
+  // ── 모듈 제한(허용 그룹이 없어도 제한 유지 — 관리자만) ──
+  const modName = (id: string) => modules.find(m => m.id === id)?.name || id
+  async function loadRestrictions() {
+    try {
+      const r = await $fetch<{ modules: Restriction[] }>('/api/admin/groups/module-restrictions', { credentials: 'include' })
+      setRestrictions((r.modules || []).filter(x => x.restricted))
+    } catch { /* 목록은 다음 새로고침에 다시 조회한다 */ }
+  }
+  function noticeAdminOnly(ids?: string[]) {
+    if (ids && ids.length) addToast('info', t('admin.groups.adminOnlyNotice', { list: ids.map(modName).join(', ') }))
+  }
+  async function openToAll(r: Restriction) {
+    const name = modName(r.module_id)
+    if (!await confirmBox(t('admin.groups.openToAllBody'), { title: t('admin.groups.openToAllTitle', { name }), confirmLabel: t('admin.groups.openToAll') })) return
+    try {
+      await $fetch(`/api/admin/groups/module-restrictions/${encodeURIComponent(r.module_id)}`, { method: 'PUT', credentials: 'include', body: { restricted: false } })
+      await load()
+    } catch (e: any) { addToast('error', e?.data?.detail || t('admin.groups.openFailed')) }
   }
 
   // ── 새 그룹 · 이름 바꾸기 · 삭제 ──
@@ -278,6 +306,24 @@ export default function AdminGroupsPage() {
           ) : groups.length ? (
             <UiEmptyState variant="panel" icon="users" title={t('admin.groups.pickOne')} />
           ) : null}
+
+          {restrictions.length > 0 && (
+            <section className="rounded-lg border border-border bg-card lg:col-span-2" aria-label={t('admin.groups.restrictionsTitle')}>
+              <div className="px-5 pb-2 pt-4">
+                <h3 className="text-[13px] font-semibold text-foreground">{t('admin.groups.restrictionsTitle')}</h3>
+                <p className="mt-1 text-xs text-muted-foreground">{t('admin.groups.restrictionsHint')}</p>
+              </div>
+              {restrictions.map(r => (
+                <div key={r.module_id} className="flex min-h-12 flex-wrap items-center gap-3 border-t border-border px-5 py-2 text-[13px]">
+                  <span className="min-w-0 flex-1 truncate text-foreground">{modName(r.module_id)}</span>
+                  <span className={cn('shrink-0 text-xs', r.groups.length ? 'text-muted-foreground' : 'font-semibold text-warning')}>
+                    {r.groups.length ? t('admin.groups.restrictedGroups', { n: r.groups.length }) : t('admin.groups.restrictedAdminOnly')}
+                  </span>
+                  <UiButton variant="outline" size="xs" onClick={() => { void openToAll(r) }}>{t('admin.groups.openToAll')}</UiButton>
+                </div>
+              ))}
+            </section>
+          )}
         </div>
       )}
 

@@ -32,6 +32,34 @@ PUBSUB_PRESENCE = "chat:presence"
 PUBSUB_TYPING = "chat:typing:{}"
 PUBSUB_NOTIFICATION = "chat:notification:{}"
 
+# 사용자 대상 이벤트 중 채팅 모듈에 속하는 종류(app/realtime/events.py 의 목록). 채팅 모듈이 비활성이거나
+# 그룹 제한 대상인 사용자에게는 전달하지 않는다. 알림(notification)·승인 배지·AI 작업 등은 그대로 전달한다.
+CHAT_USER_EVENTS = frozenset({
+    "channel_update", "channel_read", "channel_unread", "channel_prefs", "mention_count",
+    "thread_update", "thread_read", "thread_follow", "draft_update",
+})
+# 채팅 모듈 권한이 필요한 수신 동작(app/chat/ws_handlers.py HANDLERS)
+CHAT_ACTIONS = frozenset({"send_message", "toggle_reaction", "typing", "mark_read"})
+
+
+def is_chat_user_event(data: dict) -> bool:
+    t = str(data.get("type") or "")
+    return t in CHAT_USER_EVENTS or t.startswith("call_")
+
+
+async def chat_allowed(user_id: str) -> bool:
+    """사용자가 채팅 모듈을 사용할 수 있는지 판정한다(모듈 비활성화·그룹 제한, app/modules/gate.py 와 동일한 판정).
+
+    /ws/chat 은 모든 화면의 공용 실시간 소켓이므로 게이트에서 연결을 차단하지 않고, 여기서 채팅 이벤트와
+    채팅 동작만 제외한다. 상태를 조회하지 못하면 차단하지 않는다(게이트와 동일한 가용성 원칙)."""
+    try:
+        from app.modules import gate
+        async with async_session() as db:
+            return await gate.check_access(db, "chat", user_id, "/ws/chat") is None
+    except Exception as e:  # noqa: BLE001
+        logger.warning("채팅 모듈 판정 실패(허용): %s", type(e).__name__)
+        return True
+
 
 async def _user_channel_ids(db, user_id: str) -> list[str]:
     """해당 사용자가 구독할 채팅 채널 id. 채팅 구역이 없으면 구독 대상 채널도 없다."""
@@ -97,14 +125,20 @@ class ConnectionManager:
     def __init__(self):
         self.active: dict[str, dict[WebSocket, _Conn]] = {}  # user_id → {소켓: 연결}
         self.user_channels: dict[str, set[str]] = {}  # user_id → channel_ids
+        self.chat_denied: set[str] = set()  # 채팅 모듈 권한이 없는 사용자 — 채널 구독·채팅 이벤트 없음
         self._subscriber_task: asyncio.Task | None = None
         # 구독 대상(사용자·채널)이 변경된 경우에만 Redis 구독을 재계산
         self._subs_dirty = asyncio.Event()
 
-    async def connect(self, user_id: str, ws: WebSocket, channel_ids: list[str]) -> _Conn:
+    async def connect(self, user_id: str, ws: WebSocket, channel_ids: list[str],
+                      chat_ok: bool = True) -> _Conn:
         conn = _Conn(ws)
         self.active.setdefault(user_id, {})[ws] = conn
-        self.user_channels[user_id] = set(channel_ids)
+        if chat_ok:
+            self.chat_denied.discard(user_id)
+        else:
+            self.chat_denied.add(user_id)
+        self.user_channels[user_id] = set(channel_ids) if chat_ok else set()
         self._subs_dirty.set()
 
         if self._subscriber_task is None or self._subscriber_task.done():
@@ -121,6 +155,7 @@ class ConnectionManager:
         if not conns:
             self.active.pop(user_id, None)
             self.user_channels.pop(user_id, None)
+            self.chat_denied.discard(user_id)
             self._subs_dirty.set()
 
     def update_channels(self, user_id: str, channel_ids: set[str]):
@@ -134,8 +169,37 @@ class ConnectionManager:
         async with async_session() as db:
             channel_ids = await _user_channel_ids(db, user_id)
         if user_id in self.active:
-            self.user_channels[user_id] = set(channel_ids)
+            # 조회 중 권한이 회수되었을 수 있으므로 조회 후에 확인한다
+            self.user_channels[user_id] = set() if user_id in self.chat_denied else set(channel_ids)
             self._subs_dirty.set()
+
+    async def recheck_chat(self, user_id: str) -> bool:
+        """채팅 모듈 권한을 다시 판정하고, 변경되었으면 구독 채널을 맞춘다. 현재 허용 여부를 반환한다."""
+        ok = await chat_allowed(user_id)
+        if user_id not in self.active or ok == (user_id not in self.chat_denied):
+            return ok
+        if ok:
+            self.chat_denied.discard(user_id)
+            await self.refresh_channels(user_id)
+        else:
+            self.chat_denied.add(user_id)
+            self.user_channels[user_id] = set()
+            self._subs_dirty.set()
+        return ok
+
+    async def route_user_event(self, target_uid: str, data: dict) -> None:
+        """사용자 대상 이벤트 1건을 이 워커에 연결된 해당 사용자의 소켓으로 전달한다."""
+        if target_uid not in self.active:
+            return
+        if target_uid in self.chat_denied and is_chat_user_event(data):
+            return
+        if data.get("type") == "channel_update":
+            # 구독 채널을 먼저 갱신해야 이후 도착하는 신규 채널 메시지를 수신 가능
+            try:
+                await self.refresh_channels(target_uid)
+            except Exception as e:
+                logger.warning("refresh_channels(%s) 실패: %s", target_uid, e)
+        await self._send_all(target_uid, data)
 
     async def _send_all(self, user_id: str, data: dict) -> None:
         for conn in list(self.active.get(user_id, {}).values()):
@@ -228,15 +292,7 @@ class ConnectionManager:
                         if uid != sender_id and ch_id in self.user_channels.get(uid, set()):
                             await self._send_all(uid, data)
                 elif channel_name.startswith("chat:notification:"):
-                    target_uid = channel_name.split(":", 2)[2]
-                    if target_uid in self.active:
-                        if data.get("type") == "channel_update":
-                            # 구독 채널을 먼저 갱신해야 이후 도착하는 신규 채널 메시지를 수신 가능
-                            try:
-                                await self.refresh_channels(target_uid)
-                            except Exception as e:
-                                logger.warning("refresh_channels(%s) 실패: %s", target_uid, e)
-                        await self._send_all(target_uid, data)
+                    await self.route_user_event(channel_name.split(":", 2)[2], data)
 
         except asyncio.CancelledError:
             pass
@@ -313,10 +369,14 @@ async def chat_ws(ws: WebSocket):
         username = user.username
         display_name = user.display_name
 
-        channel_ids = await _user_channel_ids(db, user_id)
+    chat_ok = await chat_allowed(user_id)
+    channel_ids: list[str] = []
+    if chat_ok:
+        async with async_session() as db:
+            channel_ids = await _user_channel_ids(db, user_id)
 
     first = await connection_opened(user_id)
-    conn = await manager.connect(user_id, ws, channel_ids)
+    conn = await manager.connect(user_id, ws, channel_ids, chat_ok=chat_ok)
 
     # 정지·세션 폐기 후에도 소켓이 유지되지 않도록 한다 — 회수 알림을 받으면 즉시, 아니면 주기적으로 재검사한다
     from app.realtime import ws_guard
@@ -355,12 +415,17 @@ async def chat_ws(ws: WebSocket):
             if msg_type == "ping":
                 await refresh_heartbeat(user_id)
                 conn.offer({"type": "pong"})
+                # 모듈 비활성화·그룹 변경을 연결 중에도 반영한다(게이트 캐시를 사용하므로 통상 DB 조회가 없다)
+                await manager.recheck_chat(user_id)
                 continue
 
             handler = zones.active_socket_handlers().get(msg_type) if isinstance(msg_type, str) else None
             if handler is None:
                 # 알 수 없는 종류이거나, 해당 종류를 처리하는 구역이 미설치
                 conn.offer({"type": "error", "detail": f"Unknown type: {msg_type}"})
+                continue
+            if msg_type in CHAT_ACTIONS and not await manager.recheck_chat(user_id):
+                conn.offer({"type": "error", "detail": "이 기능에 대한 접근 권한이 없습니다", "code": "module_forbidden"})
                 continue
             # 소켓을 통한 활동도 유휴 로그아웃 기준(last_seen)에 반영한다(ping 은 부재 중에도 오가므로 위에서 제외)
             await ws_guard.note_activity(guard)

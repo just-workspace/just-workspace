@@ -570,6 +570,9 @@ def create_app() -> FastAPI:
         redoc_url=None,
     )
 
+    # 모듈 비활성화·그룹 제한을 경로 접두어 단위로 강제한다(감사 58) — 가장 안쪽이므로 거부 응답도 CORS·접속 로그를 거친다
+    from app.modules.gate import ModuleGateMiddleware
+    app.add_middleware(ModuleGateMiddleware)
     if zones.zone_installed("rbi"):
         # 격리 브라우저 전용 출처(Host = RBI_PUBLIC_ORIGIN)로 수신된 요청은 /api/rbi/* · nginx 내부 인증 외에는 404(ws-nginx 와 이중)
         from app.rbi.site import RbiHostGuard

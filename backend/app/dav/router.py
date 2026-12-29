@@ -266,6 +266,15 @@ class DavApp:
             if url_user and url_user != user.username:
                 return Response(status_code=403)
 
+            # 모듈 비활성화·그룹 제한(감사 58) — 캘린더는 calendar, 주소록은 contacts 모듈을 따른다
+            head = (path.strip("/").split("/") or [""])[0]
+            module_id = {"calendars": "calendar", "addressbooks": "contacts"}.get(head)
+            if module_id:
+                from app.modules.gate import check_access
+
+                if await check_access(db, module_id, user.id, path):
+                    return Response(status_code=403)
+
             if method == "OPTIONS":
                 return Response(status_code=200, headers=_DAV_HEADERS)
             if method == "PROPFIND":

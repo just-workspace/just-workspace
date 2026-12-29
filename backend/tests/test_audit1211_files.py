@@ -730,7 +730,7 @@ def test_nginx_public_link_download_has_no_temp_file_buffering():
     if not conf.is_file():
         pytest.skip("nginx.conf 가 없는 실행 환경(백엔드만 복사한 시험)")
     text = conf.read_text(encoding="utf-8")
-    start = text.index('location ~ "^/api/files/(download(-zip|-multi)?|shared/[^/]+|shared-with-me/[^/]+/download|versions/download)$"')
+    start = text.index('location ~ "^/api/files/(download(-zip|-multi)?|bundles/[0-9a-f-]+/download|shared/[^/]+|shared-with-me/[^/]+/download|versions/download)$"')
     block = text[start:text.index("}", start)]
     assert "proxy_max_temp_file_size 0;" in block
 

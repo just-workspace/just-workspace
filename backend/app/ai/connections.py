@@ -15,11 +15,12 @@ import json
 import logging
 import re
 import uuid
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 
 from app.ai.models import AIConnection
-from app.ai.providers import EFFORT_LEVELS, SUPPORTED, ProviderConfig, supports_vision
+from app.ai.providers import DEFAULT_BASE, EFFORT_LEVELS, SUPPORTED, ProviderConfig, supports_vision
 from app.mail.crypto import decrypt_password, encrypt_password
 
 logger = logging.getLogger(__name__)
@@ -458,10 +459,26 @@ def _clean_options(raw: dict | None, cur: dict) -> dict:
     return o
 
 
+def same_server(kind_a: str, base_a: str | None, kind_b: str, base_b: str | None) -> bool:
+    """두 설정의 전송 대상(제공자 종류와 주소의 출처)이 같은지 판정한다. 주소가 비어 있으면 제공자의 기본 주소로 비교한다."""
+    def origin(kind: str, base: str | None):
+        v = (base or "").strip() or DEFAULT_BASE.get(kind, "")
+        p = urlsplit(v if "://" in v else "http://" + v)
+        return p.scheme.lower(), (p.hostname or "").lower(), p.port or {"https": 443, "http": 80}.get(p.scheme.lower())
+    try:
+        return kind_a == kind_b and origin(kind_a, base_a) == origin(kind_b, base_b)
+    except ValueError:
+        return False
+
+
+KEY_REENTRY_MSG = "제공자 주소의 호스트를 변경하려면 API 키를 다시 입력하십시오(저장된 키는 새 주소로 전송하지 않습니다)"
+
+
 async def apply_connection(db, c: AIConnection, data: dict, *, creating: bool) -> AIConnection:
     """data 의 값만 변경한다(None·누락 키는 유지). api_key: None = 유지, "" = 삭제."""
     from app.ai.config import _get, _set
 
+    before = None if creating else (c.kind, c.base_url)
     kind = data.get("kind")
     if kind is not None or creating:
         kind = (kind or "").strip()
@@ -494,6 +511,11 @@ async def apply_connection(db, c: AIConnection, data: dict, *, creating: bool) -
         key = str(data["api_key"])
         c.api_key_enc = encrypt_password(key) if key else ""
     elif creating:
+        c.api_key_enc = ""
+    elif c.api_key_enc and not same_server(*before, c.kind, c.base_url):
+        # 저장된 키는 저장 당시의 서버로만 전송한다(감사 126 과 같은 유형). 제공자 종류를 변경하면 이전 키는 사용할 수 없으므로 삭제한다
+        if c.kind == before[0]:
+            raise ConnectionError_(KEY_REENTRY_MSG)
         c.api_key_enc = ""
     if data.get("options") is not None or creating:
         cur = conn_options(c) if not creating else {"max_tokens": 0, "effort": "", "refusal_fallback": True}

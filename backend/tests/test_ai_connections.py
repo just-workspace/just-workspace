@@ -440,3 +440,40 @@ async def test_admin_api_crud_and_defaults(db, monkeypatch):
     with pytest.raises(HTTPException):
         await ai_router.connection_models(cid, None, user=root, db=db)
     assert (await ai_router.connection_test(cid, user=root, db=db))["status"] == "local_only"
+
+
+# ── 감사 1211 #126 과 같은 유형 — 저장된 API 키는 저장 당시의 서버로만 전송한다 ──
+
+
+def test_same_server_compares_effective_origin():
+    f = conn.same_server
+    assert f("openai", "", "openai", "https://api.openai.com/v1")
+    assert f("compatible", "http://10.0.0.5:8000/v1", "compatible", "http://10.0.0.5:8000/v2")
+    assert not f("compatible", "http://10.0.0.5:8000", "compatible", "http://10.0.0.5:9000")
+    assert not f("openai", "", "openai", "https://evil.example")
+    assert not f("openai", "", "anthropic", "")
+
+
+@pytest.mark.asyncio
+async def test_stored_key_is_not_reused_for_another_host(db):
+    c = await conn.create_connection(db, {"kind": "openai", "api_key": "sk-1", "models": [{"id": "m"}]})
+    with pytest.raises(ValueError):
+        await conn.update_connection(db, c, {"base_url": "https://evil.example"})
+    assert (c.base_url or "") == "" and await conn.connection_secret(db, c) == "sk-1"
+    await conn.update_connection(db, c, {"base_url": "https://api.openai.com/v1"})      # 같은 서버의 경로 변경
+    assert await conn.connection_secret(db, c) == "sk-1"
+    await conn.update_connection(db, c, {"base_url": "https://proxy.example", "api_key": "sk-2"})
+    assert await conn.connection_secret(db, c) == "sk-2"
+    await conn.update_connection(db, c, {"kind": "gemini", "base_url": ""})             # 종류 변경 — 이전 키 삭제
+    assert await conn.connection_secret(db, c) == ""
+
+
+@pytest.mark.asyncio
+async def test_legacy_config_and_probe_follow_same_rule(db):
+    await ai_config.set_ai_config(db, kind="anthropic", model="m", api_key="sk-a")
+    with pytest.raises(ValueError):
+        await ai_config.set_ai_config(db, base_url="https://evil.example")
+    assert await ai_config.provider_secret_for(db, "anthropic", "") == "sk-a"
+    assert await ai_config.provider_secret_for(db, "anthropic", "https://evil.example") == ""
+    await ai_config.set_ai_config(db, kind="ollama", base_url="http://localhost:11434")
+    assert await ai_config._stored_key(db) == ""

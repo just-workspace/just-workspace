@@ -512,3 +512,53 @@ async def test_hooks_mark_relevant_changes_only(db, monkeypatch):
         assert len(marks) == 4
     finally:
         hooks.uninstall()
+
+
+# ── 감사 1211 #125·#126: 기본 주소 변경 ─────────────────────
+async def test_base_url_change_resets_maps_and_requires_token(db, fake, monkeypatch):
+    root = await db.get(User, "root")
+    t = await _target(db)
+    await engine.sync_target(db, t)
+    assert await _map(db, t, "u-alice") is not None
+
+    async def lookup(host, port):
+        return {"scim.example.test": ["93.184.216.34"], "new.example.test": ["93.184.216.35"]}[host]
+    monkeypatch.setattr(safe_fetch, "_lookup", lookup)
+
+    # 호스트를 변경하면서 토큰을 지정하지 않으면 거부한다 — 저장된 토큰을 새 주소로 전송하지 않는다
+    with pytest.raises(HTTPException) as e:
+        await scim_router.update_target(t.id, scim_router.TargetPatch(base_url="https://new.example.test/scim/v2"),
+                                        _req(), admin=root, db=db)
+    assert e.value.status_code == 400
+    await db.refresh(t)
+    assert t.base_url == BASE and await _map(db, t, "u-alice") is not None
+
+    # 같은 호스트의 경로 변경은 토큰 없이 가능하나 대응표는 비운다(전체 재대조)
+    out = await scim_router.update_target(t.id, scim_router.TargetPatch(base_url="https://scim.example.test/tenant2/v2"),
+                                          _req(), admin=root, db=db)
+    assert out["base_url"].endswith("/tenant2/v2") and out["has_token"] and out["maps_reset"]["users"] >= 1
+    assert await _map(db, t, "u-alice") is None
+    det = [a.details for a in (await db.execute(select(AuditLog).where(AuditLog.action == "scim.target_update"))).scalars().all()]
+    assert any("maps_reset" in (d if isinstance(d, dict) else json.loads(d or "{}")) for d in det)
+
+    # 새 호스트 + 새 토큰은 허용
+    out = await scim_router.update_target(
+        t.id, scim_router.TargetPatch(base_url="https://new.example.test/scim/v2", token="tok-new"), _req(), admin=root, db=db)
+    assert out["base_url"] == "https://new.example.test/scim/v2"
+    assert decrypt_password((await db.get(ScimTarget, t.id)).token_enc) == "tok-new"
+
+
+async def test_base_url_change_waits_for_running_sync(db, fake, monkeypatch):
+    """진행 중인 동기화가 이전 서버의 식별자를 다시 기록하지 않도록 완료 후 변경하게 한다."""
+    root = await db.get(User, "root")
+    t = await _target(db)
+
+    async def running():
+        return True
+    monkeypatch.setattr(engine, "is_running", running)
+    with pytest.raises(HTTPException) as e:
+        await scim_router.update_target(t.id, scim_router.TargetPatch(base_url="https://scim.example.test/t2/v2"),
+                                        _req(), admin=root, db=db)
+    assert e.value.status_code == 409
+    out = await scim_router.update_target(t.id, scim_router.TargetPatch(name="새 이름"), _req(), admin=root, db=db)
+    assert out["name"] == "새 이름"

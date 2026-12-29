@@ -162,6 +162,14 @@ async def provider_secret(db, kind: str) -> str:
     return await _stored_key(db)
 
 
+async def provider_secret_for(db, kind: str, base_url: str) -> str:
+    """저장 전 입력값의 모델 목록 조회용 자격 — 저장된 자격과 전송 대상이 같은 경우에만 반환한다(아니면 빈 값)."""
+    await _conn.ensure_migrated(db)
+    t = await _conn.ref_target(db, await _conn.default_ref(db))
+    saved = (t[0].base_url or "") if t is not None and t[0].kind == kind else await _get(db, "ai.provider.base_url", "")
+    return await provider_secret(db, kind) if _conn.same_server(kind, saved, kind, base_url) else ""
+
+
 async def _feature_target(db, feature: str | None):
     """기능에 지정된 모델의 (연결, 모델, ref) — 지정이 없거나 사용할 수 없으면(삭제·비활성·로컬 전용 차단) None."""
     fref = await _feat.feature_ref(db, feature)
@@ -308,6 +316,14 @@ async def set_ai_config(db, *, kind=None, model=None, base_url=None, api_key=Non
             await _set(db, _WK[k], v)
     if advanced_model is not None:
         await _set(db, "ai.provider.advanced_model", advanced_model.strip())
+    if api_key is None and (kind is not None or base_url is not None) and await _get(db, "ai.provider.api_key", ""):
+        # 저장된 키는 저장 당시의 서버로만 전송한다(app/ai/connections.py apply_connection 과 동일한 규칙)
+        old_kind, old_base = await _get(db, "ai.provider.kind", ""), await _get(db, "ai.provider.base_url", "")
+        new_kind = kind if kind is not None else old_kind
+        if not _conn.same_server(old_kind, old_base, new_kind, base_url if base_url is not None else old_base):
+            if new_kind == old_kind:
+                raise ValueError(_conn.KEY_REENTRY_MSG)
+            api_key = ""
     if kind is not None:
         if kind and kind not in SUPPORTED:
             raise ValueError(f"unsupported provider: {kind}")

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -201,14 +202,31 @@ async def update_target(target_id: str, body: TargetPatch, request: Request,
     from app.mail.crypto import encrypt_password
     t = await _get(db, target_id)
     changed: list[str] = []
+    extra: dict = {}
+    new_url = await _validate_url(body.base_url) if body.base_url is not None else t.base_url
+    if new_url != t.base_url:
+        # 저장된 토큰은 저장 당시의 서버(출처)로만 전송한다 — 호스트가 변경되면 같은 요청에 새 토큰을 요구한다(감사 126)
+        if t.token_enc and not body.token and not body.clear_token and not _same_origin(new_url, t.base_url):
+            raise HTTPException(status_code=400, detail=(
+                "기본 주소의 호스트를 변경하려면 해당 서버의 베어러 토큰을 함께 입력하십시오 "
+                "(저장된 토큰은 새 주소로 전송하지 않습니다)"))
+        if await engine.is_running():
+            # 진행 중인 동기화는 이전 서버의 식별자를 기록한다 — 대응표를 비운 뒤에 다시 기록되지 않도록 완료 후 변경하게 한다
+            raise HTTPException(status_code=409, detail="동기화가 진행 중입니다. 완료된 후 기본 주소를 변경하십시오")
     if body.name is not None and body.name.strip() != t.name:
         t.name = body.name.strip()
         changed.append("name")
-    if body.base_url is not None:
-        url = await _validate_url(body.base_url)
-        if url != t.base_url:
-            t.base_url = url
-            changed.append("base_url")
+    if new_url != t.base_url:
+        # 대응표(remote_id·해시)는 이전 서버의 값이다. 유지하면 새 서버에 사용자를 생성하지 않고 "변경 없음"으로 생략하며,
+        # 퇴사자의 비활성화도 이전 remote_id 로 전송한다. 비워서 다음 동기화가 전체를 다시 대조하게 한다(감사 125).
+        counts = {}
+        for name, model in (("users", ScimUserMap), ("groups", ScimGroupMap)):
+            counts[name] = int(await db.scalar(
+                select(func.count()).select_from(model).where(model.target_id == t.id)) or 0)
+        await engine.delete_target_maps(db, t.id)
+        extra["maps_reset"] = {"from": t.base_url, **counts}
+        t.base_url = new_url
+        changed.append("base_url")
     if body.clear_token and t.token_enc:
         t.token_enc = None
         changed.append("token_cleared")
@@ -231,10 +249,22 @@ async def update_target(target_id: str, body: TargetPatch, request: Request,
             changed.append(attr)
     if changed:
         await audit.log_action(db, admin.id, "scim.target_update", "scim_target", t.id,
-                               _audit_details(t, {"changed": changed}), _client_ip(request))
+                               _audit_details(t, {"changed": changed, **extra}), _client_ip(request))
     else:
         await db.commit()
-    return await _out(db, t)
+    out = await _out(db, t)
+    reset = extra.get("maps_reset")
+    if reset and (reset["users"] or reset["groups"]):
+        out["maps_reset"] = {"users": reset["users"], "groups": reset["groups"]}
+    return out
+
+
+def _same_origin(a: str, b: str) -> bool:
+    try:
+        ua, ub = urlsplit(a), urlsplit(b)
+        return (ua.scheme, ua.hostname, ua.port) == (ub.scheme, ub.hostname, ub.port)
+    except ValueError:
+        return False
 
 
 @router.delete("/targets/{target_id}")

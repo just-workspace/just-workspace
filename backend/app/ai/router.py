@@ -978,7 +978,8 @@ async def probe_models(body: ProbeModelsRequest, user: User = Depends(get_curren
         raise HTTPException(status_code=400, detail=f"unsupported provider: {body.kind}")
     key = body.api_key
     if not key and body.kind == "anthropic":
-        key = await ai_config.provider_secret(db, "anthropic")   # ID 페더레이션이면 단기 토큰
+        # ID 페더레이션이면 단기 토큰. 저장된 자격은 입력한 주소가 저장된 서버와 같을 때만 사용한다
+        key = await ai_config.provider_secret_for(db, "anthropic", body.base_url)
     cfg = ProviderConfig(kind=body.kind, model="", base_url=body.base_url, api_key=key)
     return {"models": await list_models(cfg)}
 

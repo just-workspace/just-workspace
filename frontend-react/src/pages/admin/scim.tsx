@@ -255,7 +255,9 @@ export default function AdminScimPage() {
       if (f.token) body.token = f.token
       if (editing.target) {
         if (f.clear_token && !f.token) body.clear_token = true
-        await $fetch(`/api/admin/scim/targets/${editing.target.id}`, { method: 'PUT', body })
+        const r = await $fetch<{ maps_reset?: { users: number; groups: number } }>(`/api/admin/scim/targets/${editing.target.id}`, { method: 'PUT', body })
+        // 기본 주소를 변경하면 서버가 대응표를 비운다 — 이전 서버의 계정은 직접 정리해야 하므로 안내한다
+        if (r?.maps_reset) addToast('warning', t(S + 'mapsReset', r.maps_reset), 12000)
       } else {
         await $fetch('/api/admin/scim/targets', { method: 'POST', body })
       }

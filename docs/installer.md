@@ -454,6 +454,7 @@ compose 는 저장소 볼륨(`ws-storage-data`)을 `external` 로 사용한다. 
 | `COMPOSE_PROJECT_NAME` | 고정 | `just-workspace` |
 | `STORAGE_MARKER_REQUIRED` / `JW_INSTALL_ID` | 고정 | `1` / 설치 id |
 | `JW_INSTALLER_URL` / `JW_INSTALLER_KEY` | 고정 / 생성 | `http://jw-installer:8444` / 내부 API 키 |
+| 위 표에 없는 변수 | 유지 | 관리자가 `.env` 에 추가한 변수([CONFIG.md](CONFIG.md) 의 "수동"). 재작성 직전에 보관하고 파일 끝에 다시 기록한다(`render.settle_extra_env`). `.env` 에서 줄을 삭제하면 보관값도 삭제한다 |
 
 값은 compose 의 dotenv 규칙에 따라 이스케이프한다: 안전한 문자만으로 구성된 값은 그대로, 그 외에는 작은따옴표(치환 없음), 작은따옴표가 포함된 값만 큰따옴표 + 역슬래시를 적용한다. 줄바꿈이 포함된 값은 허용하지 않는다.
 

@@ -15,7 +15,7 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 | 파생 | 입력값과 감지값으로부터 산출한다 |
 | 고정 | 설치 관리자가 지정한 값 |
 | 구역 | 구역 활성화 시 설치 관리자가 설정한다 |
-| 수동 | 설치 관리자가 기록하지 않는다. 필요한 경우 `.env` 에 직접 기재한다(비우면 기본값) |
+| 수동 | 설치 관리자가 정하지 않는다. 필요한 경우 `.env` 에 직접 기재한다(비우면 기본값). 설치 관리자가 `.env` 를 다시 작성할 때에도 기재한 줄은 유지되며, 줄을 삭제하면 기본값으로 돌아간다 |
 | 수동(유지) | `.env` 에 직접 기재한다. 설치 관리자는 재작성 직전에 현재 `.env` 의 값을 보관하고 그대로 다시 기록한다 |
 
 ## 1. `.env` 변수
@@ -39,6 +39,7 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 | `JW_INSTALLER_URL` / `JW_INSTALLER_KEY` | (비움) | backend 가 설치 관리자의 내부 API 를 호출하는 주소와 키. 비어 있으면 관리 › 구역·업데이트가 읽기 전용이다 | 고정 / 생성 |
 | `JW_MIGRATE_ON_START` | (비움 = 활성) | `0` 이면 backend 가 기동 시 DB 스키마를 변경하지 않고 버전만 확인한다 — [data-safety.md](data-safety.md) | 수동 |
 | `BACKEND_WORKERS` | (비움) | backend 워커 수. 비우면 `min(8, max(2, 코어 수))` | 파생(메모리 6 GB 미만이면 2) |
+| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | (자동) | backend 워커 하나가 사용하는 DB 연결 수(상시 / 추가). 비우면 모든 워커의 합이 80 을 넘지 않게 정한다(PostgreSQL 의 `max_connections` 기본값 100). 외부 DB 의 상한이 더 작으면 지정한다 | 수동 |
 | `EGRESS_CPUS` | `4` | 회의 녹화 컨테이너의 CPU 상한. 서버의 코어 수를 초과하면 컨테이너 생성이 거부된다 | 파생 |
 | `EGRESS_ROOM_CPU_COST` | `4` | 룸 합성 녹화 1건의 CPU 요구량(egress 의 `room_composite_cpu_cost`). 가용 CPU 가 이보다 적으면 녹화 요청이 거절된다 | 파생 |
 | `BACKEND_CPUS` | (비움) | backend 컨테이너의 CPU 상한(예 `4.0`). 비우면 제한 없음 | 수동 |

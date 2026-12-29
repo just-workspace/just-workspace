@@ -82,6 +82,12 @@ docker compose config --quiet && docker compose up -d
 
 **이 서버가 TLS 를 직접 종단하는 구성**(443 게시, 인증서 발급·갱신)은 설치 관리자가 `nginx/site.d/` 의 파일과 compose 조각을 생성해 구성한다. 수동 구성 절차는 별도로 문서화되어 있지 않다 — 필요한 경우 설치 관리자를 사용하거나, 설치 관리자가 생성하는 내용([installer.md](installer.md) 8절)을 참조해 직접 작성한다. `docker exec jw-installer jw render --answers <파일> --out <폴더>` 는 응답 파일로부터 생성되는 파일을 지정 폴더에 출력한다.
 
+`certbot` 프로파일로 발급한 인증서가 갱신되어도 nginx 와 회의 서버(ws-livekit)는 새 파일을 자동으로 읽지 않는다. 설치 관리자로 설치한 서버는 설치 관리자가 처리한다. 직접 구성한 서버는 다음을 주기적으로(예: 주 1회, 통화가 없는 시각) 실행한다. 메일 서버와 음성 릴레이는 변경을 감지하여 다시 읽는다.
+
+```bash
+docker exec ws-nginx nginx -s reload; docker restart ws-livekit
+```
+
 ## 구역 (`COMPOSE_PROFILES` 와 `JW_ZONES`)
 
 두 변수를 **함께** 지정한다. `COMPOSE_PROFILES` 는 기동할 컨테이너를, `JW_ZONES` 는 backend 가 제공할 구역의 API 와 메뉴를 결정한다. `JW_ZONES` 를 비우면 모든 구역이 설치된 것으로 간주한다.

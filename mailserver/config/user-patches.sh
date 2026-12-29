@@ -51,6 +51,32 @@ EOF
   fi
 fi
 
+# ── 제출(587/465) 발신자 사칭 방지 ──
+# 인증 사용자는 본인 로그인이 소유한 발신 주소(MAIL FROM)로만 발송한다. 소유 판정은 계정 파일 방식에 맞춘다:
+#   본인 주소(태그 주소 user+tag@ 포함), 별칭(setup alias, postfix-virtual.cf)의 대상 사서함, 시스템 발신 로그인.
+# DMS 의 SPOOF_PROTECTION=1 은 첫 번째로 일치한 표만 사용하여 별칭이 있는 사서함이 본인 주소로 발송하지 못하고,
+# 태그 주소도 거부하므로 표를 합산(unionmap)하여 직접 지정한다.
+# 시스템 발신 로그인(MAIL_SYSTEM_LOGINS, 기본 SMTP_USER)은 관리 화면에서 지정한 발신 주소로 발송해야 하므로 주소를 제한하지 않는다.
+# 머리글 From 은 rspamd 규칙이 봉투 발신자와 대조한다. 포트 25 는 SASL 이 비활성이므로 영향이 없다.
+if [ "${MAIL_SENDER_LOGIN_CHECK:-on}" != "off" ]; then
+  {
+    echo '/^([^+@]+)\+[^@]*(@.+)$/ ${1}${2}'
+    echo '/^(.+)$/ ${1}'
+  } > /etc/postfix/ws-sender-login.pcre
+  : > /etc/postfix/ws-sender-system.pcre
+  SYS_LOGINS=$(printf '%s' "${MAIL_SYSTEM_LOGINS:-}" | tr -cd 'A-Za-z0-9._%+@,-')
+  [ -n "$SYS_LOGINS" ] && echo "/./ $SYS_LOGINS" > /etc/postfix/ws-sender-system.pcre
+  postconf 'smtpd_sender_login_maps = unionmap:{ texthash:/etc/postfix/virtual, pcre:/etc/postfix/ws-sender-login.pcre, pcre:/etc/postfix/ws-sender-system.pcre }'
+  postconf 'mua_sender_restrictions = reject_authenticated_sender_login_mismatch, $dms_smtpd_sender_restrictions'
+  if [ -f /tmp/docker-mailserver/rspamd-lua/ws_sender_match.lua ] && [ -d /etc/rspamd/lua.local.d ]; then
+    cp /tmp/docker-mailserver/rspamd-lua/ws_sender_match.lua /etc/rspamd/lua.local.d/ws_sender_match.lua
+    chmod 644 /etc/rspamd/lua.local.d/ws_sender_match.lua
+  fi
+else
+  rm -f /etc/rspamd/lua.local.d/ws_sender_match.lua
+  postconf 'mua_sender_restrictions = $dms_smtpd_sender_restrictions'
+fi
+
 # ── rspamd local.d 추가 파일 ──
 # DMS 는 rspamd/override.d 만 복사한다. local.d(기본 설정과 병합)에 둘 파일이 있으면 여기서 배치한다.
 if [ -d /tmp/docker-mailserver/rspamd/local.d ]; then

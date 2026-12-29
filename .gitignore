@@ -24,12 +24,13 @@ nginx/standalone.conf
 nginx/private.d/
 nginx/state/
 
-# 메일 서버 — 계정·키·인증서는 추적하지 않는다. 아래 세 파일은 설정이 아니라 코드이므로 추적한다
+# 메일 서버 — 계정·키·인증서는 추적하지 않는다. 아래 파일은 설정이 아니라 코드이므로 추적한다
 # (비밀값은 환경변수로만 전달되며 파일에는 자리표시자만 있다).
 mailserver/config/*
 !mailserver/config/user-patches.sh
 !mailserver/config/auth-workspace.lua
 !mailserver/config/dovecot.cf
+!mailserver/config/rspamd-lua/
 
 # scripts/update.sh 가 기록하는 롤백 대상 이미지 목록
 .update-rollback

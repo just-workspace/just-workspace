@@ -89,8 +89,11 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` | `mailserver` / `587` / … | 시스템 메일(초대, 비밀번호 재설정)의 발송 서버. 내장인 경우 `noreply@<메일 도메인>` 과 생성된 비밀번호, 외부인 경우 입력값 | 파생·답변·생성 |
 | `MAIL_SSL_TYPE` | `letsencrypt` | 메일 서버의 인증서 탐색 방식 | 고정 |
 | `MAIL_MESSAGE_SIZE_LIMIT` | `104857600` | 메일 1통의 크기 상한(바이트) | 수동 |
+| `MAIL_SENDER_LOGIN_CHECK` | `on` | 내장 메일 서버의 제출(587/465) 발신자 검사. 인증 사용자는 본인 주소와 본인이 대상인 별칭으로만 발송한다. `off` 이면 검사하지 않는다. 변경 후 메일 서버 컨테이너를 재생성한다 | 수동 |
+| `MAIL_SYSTEM_LOGINS` | `SMTP_USER` 값 | 발신자 검사에서 발신 주소를 제한하지 않는 로그인(쉼표 구분). 관리 › 메일 발송에서 계정을 변경하고 보낸이 주소를 계정과 다르게 지정한 경우 해당 계정을 추가한다 | 수동 |
+| `MAIL_POLL_CONCURRENCY` | `5` | 새 메일을 동시에 확인하는 메일 계정 수 | 수동 |
 | `MAIL_HEALTH_HOST` | (비움) | 서비스 상태가 점검할 외부 메일 서버(`host` 또는 `host:port`) | 수동 |
-| `MAIL_POLL_INTERVAL` | `120` | 외부 메일 계정의 새 메일 확인 주기(초) | 수동 |
+| `MAIL_POLL_INTERVAL` | `120` | 새 메일 확인 주기(초). 외부 메일 계정과 내장 사서함에 적용된다 | 수동 |
 | `MAIL_PRIVATE_HOST_ALLOWLIST` | (비움) | 사용자가 외부 메일 계정으로 연결할 수 있는 사설 주소(호스트 이름·CIDR, 쉼표 구분). 기본적으로 사설 주소로의 연결은 차단된다 | 수동 |
 
 ### 구역별 설정

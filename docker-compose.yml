@@ -315,6 +315,10 @@ services:
       # dovecot 이 로그인마다 백엔드에 비밀번호 검증을 요청하는 데 사용한다(user-patches.sh 의 lua passdb).
       # 비어 있으면 해당 passdb 전체를 건너뛰고 passwd-file 로만 인증한다.
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
+      # 제출 발신자-로그인 일치 검사(user-patches.sh). off 이면 인증 사용자가 다른 사용자의 주소로 발송할 수 있다
+      MAIL_SENDER_LOGIN_CHECK: ${MAIL_SENDER_LOGIN_CHECK:-on}
+      # 위 검사에서 발신 주소를 제한하지 않는 로그인(쉼표 구분). 기본값은 시스템 메일의 발신 계정이다
+      MAIL_SYSTEM_LOGINS: ${MAIL_SYSTEM_LOGINS:-${SMTP_USER:-}}
       ENABLE_RSPAMD: 1
       ENABLE_OPENDKIM: 0
       ENABLE_OPENDMARC: 0

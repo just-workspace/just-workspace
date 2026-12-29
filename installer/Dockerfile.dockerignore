@@ -14,6 +14,7 @@
 !scripts/certbot-entrypoint.sh
 !mailserver/config/user-patches.sh
 !mailserver/config/auth-workspace.lua
+!mailserver/config/rspamd-lua/ws_sender_match.lua
 !mailserver/config/dovecot.cf
 !installer/requirements.txt
 !installer/app/**

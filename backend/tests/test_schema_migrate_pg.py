@@ -349,3 +349,35 @@ async def test_step9_adds_gitea_login_without_filling_it(eng):
     with pytest.raises(IntegrityError):
         async with eng.begin() as conn:
             await conn.execute(text("UPDATE users SET gitea_login = 'kim' WHERE id = 'u2'"))
+
+
+async def test_step10_widens_filter_account_and_resets_email_pref_once(eng):
+    """단계 10 — 계정 ID 확장·컬럼·색인 추가. 이메일 항목은 최초 실행에서만 비활성으로 초기화한다."""
+    await mg.migrate(eng, log=quiet)
+    fresh = await indexes(eng)
+    assert "ix_notifications_email_pending" in fresh
+    width = ("SELECT character_maximum_length FROM information_schema.columns "
+             "WHERE table_name = 'mail_filter_rules' AND column_name = 'account_id'")
+    async with eng.begin() as conn:
+        for sql in (
+            "DROP INDEX ix_notifications_email_pending",
+            "ALTER TABLE notifications DROP COLUMN email_state",
+            "ALTER TABLE mail_scheduled_sends DROP COLUMN claimed_at",
+            "ALTER TABLE mail_filter_rules ALTER COLUMN account_id TYPE VARCHAR(36)",
+            "DELETE FROM schema_migrations WHERE version >= 10",
+            "INSERT INTO users (id, username, email_verified, is_admin, is_active, created_at, updated_at) "
+            "VALUES ('u1', 'kim', true, false, true, now(), now())",
+            "INSERT INTO notification_prefs (id, user_id, type, in_app, push, email, updated_at) "
+            "VALUES ('p1', 'u1', 'mention', true, true, true, now())",
+        ):
+            await conn.execute(text(sql))
+    result = await mg.migrate(eng, log=quiet)
+    assert [v for v, _ in result.applied] == [v for v, _ in mg.all_steps() if v >= 10]
+    assert await scalar(eng, width) == 64 and await indexes(eng) == fresh
+    assert await scalar(eng, "SELECT email FROM notification_prefs WHERE id = 'p1'") is False
+    # 사용자가 활성화한 뒤 단계를 다시 실행해도 값을 유지한다
+    async with eng.begin() as conn:
+        await conn.execute(text("UPDATE notification_prefs SET email = true WHERE id = 'p1'"))
+        await conn.execute(text("DELETE FROM schema_migrations WHERE version >= 10"))
+    await mg.migrate(eng, log=quiet)
+    assert await scalar(eng, "SELECT email FROM notification_prefs WHERE id = 'p1'") is True

@@ -9,13 +9,13 @@
 단계는 **반복 실행해도 결과가 동일해야 한다.** 신규 설치는 현재 모델로 테이블을 생성한 뒤(기준선) 모든 단계를
 순서대로 거치므로, 단계가 추가하려는 컬럼이 이미 존재할 수 있다. 아래 헬퍼는 전부 이 조건을 충족한다.
 
-    async def _0010_user_title(conn):
+    async def _0011_user_title(conn):
         await add_column(conn, "users", "title")            # 모델에 선언된 컬럼을 그대로 더한다
         await run_sql(conn, "CREATE INDEX IF NOT EXISTS ix_users_title ON users(title)")
 
     STEPS = (
         ...,
-        Step(10, "users.title 추가", _0010_user_title),
+        Step(11, "users.title 추가", _0011_user_title),
     )
 
 - 단계 하나는 한 트랜잭션이다(PostgreSQL 은 DDL 도 롤백한다). 실패하면 해당 단계는 전부 롤백되고
@@ -222,6 +222,29 @@ async def _0009_users_gitea_login(conn: AsyncConnection) -> None:
     await run_sql(conn, "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_gitea_login ON users (lower(gitea_login))")
 
 
+async def _0010_mail_filters_schedule_digest(conn: AsyncConnection) -> None:
+    """메일 — 필터 규칙의 계정 ID 확장(내장 사서함 'builtin-<UUID>', 44자), 예약 발송 선점 시각, 알림 메일 대기 상태.
+
+    알림 설정의 '이메일' 항목은 발송 기능이 없던 시기에 기본 활성으로 저장되었다. 그대로 두면 사용자가 선택하지 않은
+    메일이 업데이트 직후부터 발송되므로 비활성으로 초기화한다. 컬럼을 새로 추가한 실행에서만 수행하여, 반복 실행이
+    이후 사용자가 활성화한 값을 변경하지 않는다.
+    """
+    await run_sql(conn, (
+        "DO $$ BEGIN "
+        "IF (SELECT character_maximum_length FROM information_schema.columns "
+        "WHERE table_schema = current_schema() AND table_name = 'mail_filter_rules' AND column_name = 'account_id') < 64 THEN "
+        "ALTER TABLE mail_filter_rules ALTER COLUMN account_id TYPE VARCHAR(64); "
+        "END IF; END $$"
+    ))
+    await add_column(conn, "mail_scheduled_sends", "claimed_at")
+    if await add_column(conn, "notifications", "email_state"):
+        await conn.execute(text("UPDATE notification_prefs SET email = false WHERE email"))
+    await run_sql(conn, (
+        "CREATE INDEX IF NOT EXISTS ix_notifications_email_pending ON notifications (user_id, created_at) "
+        "WHERE email_state IN ('pending', 'pending_any')"
+    ))
+
+
 STEPS: tuple[Step, ...] = (
     Step(2, "개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 DB 로", _0002_state_out_of_redis),
     Step(3, "SCIM 내보내기 대상·대응표", _0003_scim_push),
@@ -231,4 +254,5 @@ STEPS: tuple[Step, ...] = (
     Step(7, "mail_drafts.account_id VARCHAR(64)", _0007_mail_drafts_account_id),
     Step(8, "감사·접속 기록의 users 외래 키 제거(행위자 보존)", _0008_log_actor_without_fk),
     Step(9, "users.gitea_login(Gitea 계정 명시 연결)", _0009_users_gitea_login),
+    Step(10, "메일 필터 계정 ID 확장·예약 발송 선점 시각·알림 메일 대기 상태", _0010_mail_filters_schedule_digest),
 )

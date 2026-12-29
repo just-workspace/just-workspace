@@ -1174,6 +1174,11 @@ class SmtpTestRequest(BaseModel):
     to_email: str
 
 
+class NotifyEmailUpdate(BaseModel):
+    enabled: bool | None = None
+    delay_minutes: int | None = None
+
+
 # ── Branding ─────────────────────────────────────────────
 
 
@@ -1652,6 +1657,51 @@ async def test_smtp(
         logger.error("SMTP test failed: %s", e)
         await _record(False)
         raise HTTPException(status_code=500, detail=f"SMTP 테스트 실패: {e}")
+
+
+# ── 알림 메일 채널(app/notifications/email_digest.py) ─────────
+
+
+@router.get("/settings/notify-email")
+async def get_notify_email(
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """알림 메일 채널의 전체 활성 여부와 대기 시간(분). 사용자별 '이메일' 항목의 기본값은 비활성이다."""
+    from app.notifications import email_digest as ed
+
+    enabled, delay = await ed.config(db)
+    return {
+        "enabled": enabled,
+        "delay_minutes": int(delay.total_seconds() // 60),
+        "delay_min": ed.DELAY_MIN_MINUTES,
+        "delay_max": ed.DELAY_MAX_MINUTES,
+    }
+
+
+@router.patch("/settings/notify-email")
+async def update_notify_email(
+    request: Request,
+    body: NotifyEmailUpdate,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.notifications import email_digest as ed
+
+    if body.delay_minutes is not None and not (ed.DELAY_MIN_MINUTES <= body.delay_minutes <= ed.DELAY_MAX_MINUTES):
+        raise HTTPException(
+            status_code=400,
+            detail=f"대기 시간은 {ed.DELAY_MIN_MINUTES}~{ed.DELAY_MAX_MINUTES}분 범위여야 합니다",
+        )
+    if body.enabled is not None:
+        await set_setting(db, ed.KEY_ENABLED, "true" if body.enabled else "false")
+    if body.delay_minutes is not None:
+        await set_setting(db, ed.KEY_DELAY, str(body.delay_minutes))
+    await audit.log_action(
+        db, admin.id, "settings.notify_email.update", "settings", "notify_email",
+        body.model_dump(exclude_none=True), _client_ip(request),
+    )
+    return {"message": "알림 메일 설정이 저장되었습니다"}
 
 
 # ── SSL ──────────────────────────────────────────────────

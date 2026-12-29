@@ -381,46 +381,55 @@ async def set_module_enabled(db: AsyncSession, module_id: str, enabled: bool) ->
 
 
 def require_module(module_id: str):
-    """Decorator for FastAPI endpoints — returns 403 if module is disabled."""
+    """Decorator for FastAPI endpoints — returns 403 if module is disabled.
+
+    모듈 활성 여부와 그룹 권한(grant)을 검사한다. 엔드포인트에 db 의존성이 없으면 검사용 세션을 별도로 열어
+    동일하게 검사한다 — db 가 없다는 이유로 생략하면 그룹 제한이 적용된 모듈의 일부 엔드포인트가 그룹 외 사용자에게 열린다.
+    """
     def decorator(func):
         @wraps(func)
         async def wrapper(*args, **kwargs):
-            db = kwargs.get("db")
             # 구역이 미설치된 모듈 — DB 값과 무관하게 차단한다(라우터가 없으므로 통상 이 지점에 도달하지 않는다)
             if not module_installed(module_id):
-                raise HTTPException(
-                    status_code=403,
-                    detail="이 기능은 비활성화되어 있습니다",
-                )
-            # 모듈 활성 여부의 권위 출처는 DB(워커 8개의 in-memory 불일치로 토글 후 403 이 발생하는 문제 방지)
-            enabled = is_module_enabled(module_id)
-            if db is not None:
-                try:
-                    v = await db.scalar(select(SystemSetting.value).where(SystemSetting.key == _module_key(module_id)))
-                    if v is not None:
-                        enabled = json.loads(v)
-                        _module_states[module_id] = enabled
-                except Exception:
-                    pass
-            if not enabled:
-                raise HTTPException(
-                    status_code=403,
-                    detail="이 기능은 비활성화되어 있습니다",
-                )
-            # 그룹 권한(grant) 검사 — 엔드포인트에 user/db 의존성이 있는 경우에만 수행.
-            # grant 없는 모듈은 전체 허용(하위 호환). 권한 시스템 오류 시 차단하지 않음(가용성).
-            user = kwargs.get("user")
+                raise HTTPException(status_code=403, detail="이 기능은 비활성화되어 있습니다")
             db = kwargs.get("db")
-            if user is not None and db is not None and not getattr(user, "is_admin", False):
-                try:
-                    from app.groups import service as _gs
-                    allowed = await _gs.user_can_access(db, user.id, module_id, False)
-                except HTTPException:
-                    raise
-                except Exception:
-                    allowed = True
-                if not allowed:
-                    raise HTTPException(status_code=403, detail="이 기능에 대한 접근 권한이 없습니다")
+            user = kwargs.get("user")
+            if db is not None:
+                await check_module_access(db, module_id, user)
+            else:
+                from app.db.session import async_session
+
+                async with async_session() as own_db:
+                    await check_module_access(own_db, module_id, user)
             return await func(*args, **kwargs)
         return wrapper
     return decorator
+
+
+async def check_module_access(db: AsyncSession, module_id: str, user) -> None:
+    """모듈 활성 여부와 사용자의 그룹 권한을 검사한다. 허용하지 않으면 403."""
+    if not module_installed(module_id):
+        raise HTTPException(status_code=403, detail="이 기능은 비활성화되어 있습니다")
+    # 모듈 활성 여부의 권위 출처는 DB(워커 8개의 in-memory 불일치로 토글 후 403 이 발생하는 문제 방지)
+    enabled = is_module_enabled(module_id)
+    try:
+        v = await db.scalar(select(SystemSetting.value).where(SystemSetting.key == _module_key(module_id)))
+        if v is not None:
+            enabled = json.loads(v)
+            _module_states[module_id] = enabled
+    except Exception:
+        pass
+    if not enabled:
+        raise HTTPException(status_code=403, detail="이 기능은 비활성화되어 있습니다")
+    # 그룹 권한(grant) 검사 — 엔드포인트에 user 의존성이 있는 경우에만 수행.
+    # grant 없는 모듈은 전체 허용(하위 호환). 권한 시스템 오류 시 차단하지 않음(가용성).
+    if user is not None and not getattr(user, "is_admin", False):
+        try:
+            from app.groups import service as _gs
+            allowed = await _gs.user_can_access(db, user.id, module_id, False)
+        except HTTPException:
+            raise
+        except Exception:
+            allowed = True
+        if not allowed:
+            raise HTTPException(status_code=403, detail="이 기능에 대한 접근 권한이 없습니다")

@@ -1332,7 +1332,14 @@
       "testFail": "failed",
       "sendTest": "Send test mail",
       "testUnsaved": "Unsaved changes aren't used for the test. Save first.",
-      "testTo": "Send to"
+      "testTo": "Send to",
+      "notifyTitle": "Notification email",
+      "notifyDesc": "Unread notifications received while away are bundled and sent through the system SMTP. Only notification types with the user's 'Email' option on are sent.",
+      "notifyEnabled": "Send notification email",
+      "notifyEnabledDesc": "When off, no notification email is sent regardless of user settings",
+      "notifyDelay": "Wait after notification (minutes)",
+      "notifyDelayHint": "Only notifications still unread after this time are sent ({min}–{max} min)",
+      "notifyLoadError": "Couldn't load notification email settings"
     },
     "security": {
       "title": "Security & SSL",
@@ -2659,7 +2666,7 @@
       "toggleFailed": "Couldn't change the setting",
       "applyFailed": "Couldn't apply filters",
       "cardTitle": "Incoming mail filters",
-      "cardDesc": "Moves new mail that matches a rule into a folder. Rules apply from top to bottom.",
+      "cardDesc": "Within a few minutes of new mail arriving in the inbox, mail that matches a rule is moved into a folder. Rules apply from top to bottom; use Apply now for mail you already have.",
       "enableRule": "Enable {name}"
     },
     "view": {
@@ -8639,7 +8646,7 @@
       "dndDesc": "No push notifications during set hours (in-app notifications still arrive).",
       "loadError": "Couldn't load notification settings",
       "typeColumn": "Notification type",
-      "footnote": "Per-channel, board, repository and calendar exceptions are under More › Notification settings (All / Mentions only / Off) on each screen.",
+      "footnote": "Notifications with Email checked are bundled into an email when you stay offline and leave them unread past the wait time (10 minutes by default; new-mail notifications excluded). Per-channel, board, repository and calendar exceptions are under More › Notification settings (All / Mentions only / Off) on each screen.",
       "dndDescOn": "no push notifications during these hours",
       "dndEdit": "Change",
       "dndEditTitle": "Do Not Disturb schedule",

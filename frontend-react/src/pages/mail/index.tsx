@@ -175,12 +175,21 @@ export default function MailPage() {
   // 셸이 동일 페이지 내에서 폴더만 변경하는 경우도 있다.
   const qAccount = queryString(route.query.account)
   const qMailbox = queryString(route.query.mailbox)
+  // 새 메일 알림을 선택하면 메일 화면이 표시된 상태에서 ?open= 이 전달된다 — 폴더를 적용한 뒤 연다
+  const qOpen = queryString(route.query.open)
   const firstScope = useRef(true)
+  const lastScope = useRef(`${qAccount}|${qMailbox}`)
   useEffect(() => {
     if (firstScope.current) { firstScope.current = false; return }
-    if (routeRef.current.query.mailbox) void applyShellScope()
+    const scope = `${qAccount}|${qMailbox}`
+    const scopeChanged = scope !== lastScope.current
+    lastScope.current = scope
+    void (async () => {
+      if (scopeChanged && routeRef.current.query.mailbox) await applyShellScope()
+      if (qOpen) await consumeQuery()
+    })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [qAccount, qMailbox])
+  }, [qAccount, qMailbox, qOpen])
   const qCompose = route.query.compose
   const firstCompose = useRef(true)
   useEffect(() => {

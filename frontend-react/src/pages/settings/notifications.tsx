@@ -26,7 +26,8 @@ const TYPE_KEY: Record<typeof notifTypes[number], string> = {
   mention: 'mention', thread_reply: 'threadReply', task_assigned: 'taskAssigned', meeting_invite: 'meetingInvite', calendar_invite: 'calendarInvite',
   file_shared: 'fileShared', new_mail: 'newMail', board_must_read: 'boardMustRead', system: 'system',
 }
-const DEFAULT_PREF: NotifyPref = { in_app: true, push: true, email: true }
+// 이메일 항목의 기본값은 비활성(백엔드 service.EMAIL_DEFAULT 와 동일)
+const DEFAULT_PREF: NotifyPref = { in_app: true, push: true, email: false }
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 
 interface DndSchedule { enabled: boolean; days: number[]; start: string; end: string; timezone: string | null }

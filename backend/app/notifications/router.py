@@ -174,7 +174,7 @@ class NotificationPrefItem(BaseModel):
     type: str
     in_app: bool = True
     push: bool = True
-    email: bool = True
+    email: bool = service.EMAIL_DEFAULT
 
 
 class NotificationPrefUpdate(BaseModel):
@@ -186,7 +186,7 @@ async def get_prefs(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """타입별 알림 채널 선호. 저장된 행이 없는 타입은 전체 on(하위호환)."""
+    """타입별 알림 채널 선호. 저장된 행이 없는 타입은 in_app·push 활성, email 은 기본값(비활성)."""
     rows = (await db.execute(
         select(NotificationPref).where(NotificationPref.user_id == user.id)
     )).scalars().all()
@@ -198,7 +198,7 @@ async def get_prefs(
             "type": t,
             "in_app": r.in_app if r else True,
             "push": r.push if r else True,
-            "email": r.email if r else True,
+            "email": r.email if r else service.EMAIL_DEFAULT,
         })
     return {"prefs": prefs}
 

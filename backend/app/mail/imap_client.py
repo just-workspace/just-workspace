@@ -882,6 +882,8 @@ async def fetch_message(account: MailAccount, mailbox: str, uid: str) -> dict | 
                 }
                 for att in attachments
             ],
+            # 원본 Message-ID — 수신확인(MDN)의 Original-Message-ID 에 사용한다
+            "message_id": (msg.get("Message-ID") or "").strip() or None,
             "in_reply_to": msg.get("In-Reply-To"),
             "references": msg.get("References"),
             "disposition_notification_to": dnt or None,

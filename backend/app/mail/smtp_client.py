@@ -182,17 +182,26 @@ async def send_message(
                 recipients=recipients,
                 timeout=30,
             )
-        return msg.as_bytes()
     except Exception as e:
         logger.error("SMTP send failed for %s: %s", account.email, e)
         raise
+    return sent_copy_bytes(msg, bcc)
+
+
+def sent_copy_bytes(msg, bcc: list[dict] | None) -> bytes:
+    """보낸편지함 사본 바이트. 전송본은 숨은 참조 수신자를 봉투에만 포함하고, 사본에는 발신자가 확인할 수 있도록
+    Bcc 헤더를 추가한다. 전송본에 Bcc 가 포함되지 않도록 전송을 마친 뒤 호출한다."""
+    if bcc:
+        del msg["Bcc"]
+        msg["Bcc"] = _encode_address_list(bcc)
+    return msg.as_bytes()
 
 
 async def send_mdn(
     account: MailAccount,
     from_email: str,
     to_email: str,
-    original_message_id: str,
+    original_message_id: str | None,
     original_subject: str,
 ) -> bool:
     """Send an MDN (read receipt) per RFC 8098."""
@@ -222,6 +231,12 @@ async def send_mdn(
     msg["Subject"] = f"수신확인: {original_subject}"
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = f"<mdn-{uuid.uuid4()}@{settings.domain}>"
+    # 줄바꿈으로 접힌 헤더 값이 아래 보고 본문의 필드로 분리되지 않도록 공백을 정리한다
+    original_message_id = " ".join((original_message_id or "").split())
+    if original_message_id:
+        # 발신 측 메일 앱이 수신확인을 원본 메일과 연결할 수 있도록 스레드 헤더도 추가한다
+        msg["In-Reply-To"] = original_message_id
+        msg["References"] = original_message_id
 
     # Human-readable part
     text_part = MIMEText(
@@ -234,8 +249,8 @@ async def send_mdn(
     # Machine-readable part (RFC 8098)
     disposition = (
         f"Reporting-UA: {settings.domain}; workspace\r\n"
-        f"Original-Message-ID: {original_message_id}\r\n"
-        f"Final-Recipient: rfc822;{from_email}\r\n"
+        + (f"Original-Message-ID: {original_message_id}\r\n" if original_message_id else "")
+        + f"Final-Recipient: rfc822;{from_email}\r\n"
         f"Disposition: manual-action/MDN-sent-manually; displayed\r\n"
     )
     report_part = MIMEText(disposition, "disposition-notification", "utf-8")

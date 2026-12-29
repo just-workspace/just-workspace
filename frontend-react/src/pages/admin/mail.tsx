@@ -2,7 +2,8 @@
  * 관리 › 설정 › 메일 발송. 폼 720.
  *  ① 메일 모듈 방식 — "방식" 선택(내장 메일 서버 / 외부 IMAP·SMTP) + 카드 푸터 저장.
  *  ② SMTP 발송 — 호스트·포트·보낸이·보안 + 계정·비밀번호, 푸터 = "마지막 시험 …" + [시험 메일 보내기] [되돌리기] [저장].
- *  ③ 메일 OAuth2 앱 자격 증명 = AdminMailOAuth.
+ *  ③ 알림 메일 — 전체 켬/끔 + 알림 후 대기 시간(분), /api/admin/settings/notify-email.
+ *  ④ 메일 OAuth2 앱 자격 증명 = AdminMailOAuth.
  */
 import { useEffect, useState } from 'react'
 import { useI18n } from '~/i18n'
@@ -24,11 +25,14 @@ import { UiPasswordInput } from '~/components/ui/PasswordInput'
 import { UiButton } from '~/components/ui/Button'
 import { UiModal } from '~/components/ui/Modal'
 import { UiIcon } from '~/components/ui/Icon'
+import { UiSwitch } from '~/components/ui/Switch'
 
 type Mode = 'builtin' | 'external'
 interface Smtp { host: string; port: number | string; security: string; user: string; password: string; from_addr: string; last_test_at?: string | null; last_test_ok?: boolean }
 const KEYS = ['host', 'port', 'security', 'user', 'password', 'from_addr'] as const
 const SMTP_DEFAULT: Smtp = { host: '', port: 587, security: 'starttls', user: '', password: '', from_addr: '' }
+interface NotifyEmail { enabled: boolean; delay_minutes: number | string }
+interface NotifyEmailRes { enabled: boolean; delay_minutes: number; delay_min: number; delay_max: number }
 
 export default function AdminMailPage() {
   const { t, locale } = useI18n()
@@ -135,7 +139,37 @@ export default function AdminMailPage() {
     }
   }
 
-  useEffect(() => { void loadMode(); void loadSmtp() }, [])
+  // ── ③ 알림 메일 ──
+  const [notify, setNotify] = useState<NotifyEmail | null>(null)
+  const [notifyOrig, setNotifyOrig] = useState<NotifyEmail | null>(null)
+  const [notifyRange, setNotifyRange] = useState<{ min: number; max: number }>({ min: 1, max: 1440 })
+  const [notifyError, setNotifyError] = useState(false)
+  const [notifySaving, setNotifySaving] = useState(false)
+  const [notifySaved, setNotifySaved] = useState(false)
+  async function loadNotify() {
+    setNotifyError(false)
+    try {
+      const r = await $fetch<NotifyEmailRes>('/api/admin/settings/notify-email')
+      const next: NotifyEmail = { enabled: !!r.enabled, delay_minutes: r.delay_minutes }
+      setNotify(next); setNotifyOrig({ ...next })
+      setNotifyRange({ min: r.delay_min, max: r.delay_max })
+    } catch { setNotifyError(true) }
+  }
+  const notifyChanges = notify && notifyOrig
+    ? Number(notify.enabled !== notifyOrig.enabled) + Number(String(notify.delay_minutes) !== String(notifyOrig.delay_minutes))
+    : 0
+  async function saveNotify() {
+    if (!notify) return
+    setNotifySaving(true)
+    try {
+      await $fetch('/api/admin/settings/notify-email', { method: 'PATCH', body: { enabled: notify.enabled, delay_minutes: Number(notify.delay_minutes) } })
+      setNotifyOrig({ ...notify })
+      flash(setNotifySaved)
+    } catch (e: any) { addToast('error', e?.data?.detail || t('error.genericError')) }
+    finally { setNotifySaving(false) }
+  }
+
+  useEffect(() => { void loadMode(); void loadSmtp(); void loadNotify() }, [])
 
   if (!user?.is_admin) return null
   return (
@@ -178,6 +212,20 @@ export default function AdminMailPage() {
               <UiButton size="sm" disabled={!smtpChanges || smtpSaving} className={smtpChanges ? '' : 'opacity-50'} onClick={saveSmtp}>{smtpSaving ? t('settingsCard.saving') : t('settingsCard.save')}</UiButton>
             </div>
           </>
+        )}
+      </SettingsCard>
+
+      {/* ③ 알림 메일 */}
+      <SettingsCard title={t('admin.mail.notifyTitle')} description={t('admin.mail.notifyDesc')} changes={notifyChanges} saving={notifySaving} saved={notifySaved} onSave={saveNotify} onReset={() => { if (notifyOrig) setNotify({ ...notifyOrig }) }}>
+        {notifyError ? (
+          <UiErrorTile placement="card" title={t('admin.mail.notifyLoadError')} onRetry={loadNotify} />
+        ) : notify === null ? (
+          <UiSkeleton preset="text" rows={2} />
+        ) : (
+          <div className="grid gap-x-4 gap-y-3.5 sm:grid-cols-2">
+            <UiSwitch modelValue={notify.enabled} onUpdateModelValue={v => setNotify(n => (n ? { ...n, enabled: v } : n))} label={t('admin.mail.notifyEnabled')} description={t('admin.mail.notifyEnabledDesc')} className="sm:col-span-2" />
+            <UiInput modelValue={notify.delay_minutes} onUpdateModelValue={v => setNotify(n => (n ? { ...n, delay_minutes: v } : n))} type="number" label={t('admin.mail.notifyDelay')} hint={t('admin.mail.notifyDelayHint', { min: notifyRange.min, max: notifyRange.max })} disabled={!notify.enabled} mono />
+          </div>
         )}
       </SettingsCard>
 

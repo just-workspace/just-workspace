@@ -17,8 +17,8 @@ logger = logging.getLogger(__name__)
 # 알림 타입(컬럼 길이 20자). 순서는 프로필 '알림' 탭 매트릭스 순서.
 # 생성 지점: mention(채팅 멘션) · system(캘린더 알림·시험 푸시) · task_assigned(작업 담당 배정) ·
 #           meeting_invite(회의 초대 — 수락/거절 행동 버튼).
-# 타입만 있음(생성 지점은 각 모듈 담당 브랜치에서 연결): thread_reply · new_mail · board_must_read ·
-#           file_shared · calendar_invite
+#           new_mail(메일 폴러의 새 메일 감지).
+# 타입만 있음(생성 지점은 각 모듈 담당 브랜치에서 연결): thread_reply · board_must_read · file_shared · calendar_invite
 NOTIFICATION_TYPES = [
     "mention", "thread_reply", "task_assigned", "meeting_invite", "calendar_invite",
     "file_shared", "new_mail", "board_must_read", "system",
@@ -71,13 +71,19 @@ def _notif_to_dict(n: Notification) -> dict:
     }
 
 
+# 메일 채널 기본값(설정 행이 없을 때). 사용자가 활성화한 경우에만 발송한다.
+EMAIL_DEFAULT = False
+# 메일 채널로 발송하지 않는 타입 — 새 메일 알림을 메일로 발송하면 그 메일이 다시 알림을 생성한다.
+EMAIL_EXCLUDED_TYPES = frozenset({"new_mail"})
+
+
 async def get_type_pref(db: AsyncSession, user_id: str, type: str) -> tuple[bool, bool, bool]:
-    """(in_app, push, email). 저장된 행이 없으면 전체 활성(하위 호환)."""
+    """(in_app, push, email). 저장된 행이 없으면 in_app·push 는 활성(하위 호환), email 은 EMAIL_DEFAULT."""
     row = (await db.execute(
         select(NotificationPref).where(NotificationPref.user_id == user_id, NotificationPref.type == type)
     )).scalars().first()
     if row is None:
-        return True, True, True
+        return True, True, EMAIL_DEFAULT
     return bool(row.in_app), bool(row.push), bool(row.email)
 
 
@@ -100,12 +106,17 @@ async def create_notification(
     타입별 알림 설정(NotificationPref)을 따른다:
       - push 비활성 → 웹푸시 미전송
       - in_app 비활성 → 기록은 남기되 읽음 상태로 저장하고 실시간·배지는 전송하지 않는다(활동 수신함에는 표시된다)
+      - email 활성 → 메일 대기로 표시한다(email_state). 발송은 app/notifications/email_digest.py 가 수행한다
     """
     ntype = type if type in VALID_TYPES else "system"
     try:
-        in_app, push_on, _email = await get_type_pref(db, user_id, ntype)
+        in_app, push_on, email_on = await get_type_pref(db, user_id, ntype)
     except Exception:
-        in_app, push_on = True, True
+        in_app, push_on, email_on = True, True, False
+    email_state = None
+    if email_on and ntype not in EMAIL_EXCLUDED_TYPES:
+        # 인앱이 비활성인 타입은 읽음 상태로 저장되므로 읽음 여부와 무관하게 발송한다
+        email_state = "pending" if in_app else "pending_any"
     clean = _clean_actions(actions)
     notif = Notification(
         id=str(uuid.uuid4()),
@@ -119,6 +130,7 @@ async def create_notification(
         actor_name=(actor_name or None) and actor_name[:255],
         action_url=action_url,
         actions_json=json.dumps(clean, ensure_ascii=False) if clean else None,
+        email_state=email_state,
     )
     db.add(notif)
     await db.commit()

@@ -211,6 +211,7 @@ LOOPS: list[tuple[str, str]] = [
     ("core", "app.files.retention:run_retention"),           # 버전·휴지통·업로드 세션 만료 정리
     ("core", "app.db.redis_handoff:run_handoff"),            # 과거 Redis 에만 존재하던 값을 DB 로 이전(기동 후 1회)
     ("mail", "app.mail.scheduled:run_scheduled_sender"),     # 예약 메일 발송
+    ("core", "app.notifications.email_digest:run_email_digest"),  # 알림 메일 — 부재 중 읽지 않은 알림 묶음 발송(한 워커)
     ("calendar", "app.main:_calendar_subscription_loop"),    # 외부 캘린더 구독(.ics) 갱신
     ("rbi", "app.rbi.service:run_reaper"),                   # 격리 브라우저 세션 정리
     ("ai", "app.ai.ops_retention:run_ai_retention"),         # AI 감사 기록·피드백 스냅샷 정리

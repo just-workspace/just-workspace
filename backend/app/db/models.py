@@ -733,6 +733,13 @@ class Notification(Base):
         Index("ix_notifications_is_read", "is_read"),
         Index("ix_notifications_created_at", "created_at"),
         Index("ix_notifications_user_read_created", "user_id", "is_read", "created_at"),
+        # 알림 메일 대기 행 조회(app/notifications/email_digest.py)용 부분 색인
+        Index(
+            "ix_notifications_email_pending",
+            "user_id",
+            "created_at",
+            postgresql_where=text("email_state IN ('pending', 'pending_any')"),
+        ),
     )
 
     id: Mapped[str] = mapped_column(
@@ -757,11 +764,14 @@ class Notification(Base):
     # 동작 — 선택 시 이동할 위치(action_url)와 버튼 목록(actions_json: [{id,label,method,url,body}] JSON)
     action_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     actions_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 알림 메일 상태(app/notifications/email_digest.py). NULL = 대상 아님, pending = 지연 시간 후에도 읽지 않았으면 발송,
+    # pending_any = 읽음 여부와 무관하게 발송(인앱 비활성), sent / skipped / expired = 처리 종료.
+    email_state: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class NotificationPref(Base):
     """알림 채널 선호 — user×type별 in_app/push/email on/off.
-    행이 없으면 전체 on(하위호환). 프로필 '알림' 탭에서 편집."""
+    행이 없으면 in_app·push 는 활성, email 은 비활성(메일은 사용자가 활성화한 경우에만 발송). 프로필 '알림' 탭에서 편집."""
     __tablename__ = "notification_prefs"
     # NOTE: 컬럼에 index=True 를 중복 지정하지 말 것 — 동일 이름 인덱스 2회 생성 시
     # create_all 이 DuplicateTable 로 트랜잭션 롤백됨(mcp_personal_tokens 사례).
@@ -778,7 +788,7 @@ class NotificationPref(Base):
     type: Mapped[str] = mapped_column(String(20))  # mention/task_assigned/file_shared/calendar_invite/system
     in_app: Mapped[bool] = mapped_column(Boolean, default=True)
     push: Mapped[bool] = mapped_column(Boolean, default=True)
-    email: Mapped[bool] = mapped_column(Boolean, default=True)
+    email: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -1296,7 +1306,8 @@ class MailFilterRule(Base):
         String(36), primary_key=True, default=lambda: str(uuid.uuid4())
     )
     user_id: Mapped[str] = mapped_column(String(36))
-    account_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # 비어 있으면 모든 계정, 값이 있으면 해당 계정에만 적용. 내장 사서함은 'builtin-<사용자 UUID>'(44자)이다.
+    account_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     name: Mapped[str] = mapped_column(String(255))
     field: Mapped[str] = mapped_column(String(20))  # from, to, subject, any
     match_type: Mapped[str] = mapped_column(String(20), default="contains")  # contains, equals, starts_with
@@ -2030,6 +2041,8 @@ class MailScheduledSend(Base):
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # 발송 워커가 sending 으로 선점한 시각(중단된 행의 판정 기준). NULL 인 이전 행만 send_at 으로 판정한다.
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class FileStar(Base):

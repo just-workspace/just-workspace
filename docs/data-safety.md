@@ -79,6 +79,7 @@ DB 의 버전은 `schema_migrations` 의 최대 `version` 값이다.
 | 7 | `mail_drafts.account_id` 를 VARCHAR(64)로 확장 — 내장 사서함 계정의 초안 저장 실패 수정 |
 | 8 | `audit_logs.actor_id`·`access_logs.user_id` 의 `users` 외래 키 제거 — 사용자를 삭제해도 행위자 id 를 보존한다(행은 변경하지 않는다) |
 | 9 | `users.gitea_login`(Gitea 계정 명시 연결) 컬럼과 유일 색인 추가. 기존 행은 비워 둔다 |
+| 10 | `mail_filter_rules.account_id` 를 VARCHAR(64)로 확장, `mail_scheduled_sends.claimed_at`(예약 발송 선점 시각)·`notifications.email_state`(알림 메일 대기 상태)와 부분 색인 추가. 알림 설정의 '이메일' 항목을 비활성으로 초기화한다(이전 버전에는 발송 기능이 없었다) |
 
 ### 명령
 

@@ -291,7 +291,11 @@ def inbox(monkeypatch):
         archived.append(uid)
 
     monkeypatch.setattr(imap_client, "fetch_messages", fetch_messages)
+    async def no_deliver(*_a, **_kw):
+        """새 메일 알림의 실시간·푸시 전달은 이 시험의 대상이 아니다."""
+
     monkeypatch.setattr(archive, "archive_message", archive_message)
+    monkeypatch.setattr("app.notifications.service._deliver", no_deliver)
     box["archived"] = archived
     return box
 
@@ -336,7 +340,7 @@ async def test_poller_skips_pop3_and_tolerates_broken_redis_on_import(redis, inb
 
     acc = SimpleNamespace(id="x", email="x@example.net", last_seen_uid=None)
     redis.broken = True
-    assert await poller._load_last_seen(redis, acc) == 0
+    assert await poller._load_last_seen(redis, acc) is None
 
 
 # ─── 기동 시 1회 일괄 처리 ───

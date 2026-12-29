@@ -400,6 +400,7 @@ async def fetch_message(account: MailAccount, mailbox: str, uid: str) -> dict | 
              "type": att["type"], "size": att["size"]}
             for att in attachments
         ],
+        "message_id": (m.get("Message-ID") or "").strip() or None,
         "in_reply_to": m.get("In-Reply-To"), "references": m.get("References"),
         "disposition_notification_to": None, "mdn_sent": False,
     }

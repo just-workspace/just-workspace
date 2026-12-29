@@ -14,6 +14,7 @@ from app.config import get_settings
 from app.db.models import MailAccount, MailDraft, MailFilterRule, MailScheduledSend, MailSignature, User
 from app.db.session import get_db
 from app.mail import access_guard, imap_client, pop3_client, smtp_client, providers, threads
+from app.mail import filters as _mail_filters
 from app.mail.crypto import encrypt_password
 
 from app.mail.schemas import (
@@ -835,7 +836,8 @@ async def send_read_receipt(
         raise HTTPException(status_code=400, detail="이미 수신확인을 보냈습니다")
 
     # Send MDN
-    original_message_id = msg.get("in_reply_to") or f"<uid-{message_uid}@{_settings.domain}>"
+    # RFC 8098: Original-Message-ID 는 수신확인 대상 메일 자신의 Message-ID 이다. 원본에 없으면 필드를 생략한다.
+    original_message_id = msg.get("message_id") or None
     ok = await smtp_client.send_mdn(
         account=account,
         from_email=account.email,
@@ -1869,10 +1871,16 @@ async def create_filter_rule(
         raise HTTPException(status_code=400, detail="유효하지 않은 매칭 유형")
     if not body.value.strip():
         raise HTTPException(status_code=400, detail="필터 값을 입력하십시오")
+    account_id = (body.account_id or "").strip() or None
+    if account_id and account_id != f"builtin-{user.id}":
+        # 본인 계정(외부 계정 또는 내장 사서함)만 지정할 수 있다
+        acc = await db.get(MailAccount, account_id)
+        if acc is None or acc.user_id != user.id:
+            raise HTTPException(status_code=400, detail="지정한 메일 계정을 찾을 수 없습니다")
 
     rule = MailFilterRule(
         user_id=user.id,
-        account_id=body.account_id,
+        account_id=account_id,
         name=body.name,
         field=body.field,
         match_type=body.match_type,
@@ -1892,6 +1900,7 @@ async def create_filter_rule(
         "value": rule.value,
         "action": rule.action,
         "target_folder": rule.target_folder,
+        "account_id": rule.account_id,
         "priority": rule.priority,
         "is_active": rule.is_active,
     }
@@ -1947,37 +1956,8 @@ async def delete_filter_rule(
     return {"ok": True}
 
 
-def _match_rule(rule: MailFilterRule, msg: dict) -> bool:
-    """Check if a message matches a filter rule."""
-    val = rule.value.lower()
-    targets = []
-    from_addrs = msg.get("from_") or msg.get("from") or []
-    to_addrs = msg.get("to") or []
-    if rule.field == "from":
-        targets = [a.get("email", "").lower() + " " + (a.get("name") or "").lower()
-                    for a in from_addrs]
-    elif rule.field == "to":
-        targets = [a.get("email", "").lower() + " " + (a.get("name") or "").lower()
-                    for a in to_addrs]
-    elif rule.field == "subject":
-        targets = [(msg.get("subject") or "").lower()]
-    elif rule.field == "any":
-        targets = [
-            *[a.get("email", "").lower() + " " + (a.get("name") or "").lower()
-              for a in from_addrs],
-            *[a.get("email", "").lower() + " " + (a.get("name") or "").lower()
-              for a in to_addrs],
-            (msg.get("subject") or "").lower(),
-        ]
-
-    for t in targets:
-        if rule.match_type == "contains" and val in t:
-            return True
-        if rule.match_type == "equals" and val == t.strip():
-            return True
-        if rule.match_type == "starts_with" and t.strip().startswith(val):
-            return True
-    return False
+# 조건 판정은 app/mail/filters.py 에서 일괄 처리한다(폴러의 자동 적용과 동일한 기준).
+_match_rule = _mail_filters.match_rule
 
 
 @router.post("/filters/apply")
@@ -1993,13 +1973,8 @@ async def apply_filter_rules(
     # 필터 규칙의 동작은 "폴더로 이동"뿐이다. POP3 에서는 이전에 0건 이동으로 오류 없이 종료되었다
     _reject_pop3_folder_op(account)
 
-    # Fetch active rules
-    result = await db.execute(
-        select(MailFilterRule)
-        .where(MailFilterRule.user_id == user.id, MailFilterRule.is_active == True)
-        .order_by(MailFilterRule.priority)
-    )
-    rules = result.scalars().all()
+    # 이 계정에 적용할 활성 규칙(계정을 지정한 규칙은 그 계정에만)
+    rules = await _mail_filters.active_rules(db, user.id, account.id)
     if not rules:
         return {"ok": True, "moved": 0}
 
@@ -2008,13 +1983,13 @@ async def apply_filter_rules(
 
     moved = 0
     for msg in messages:
-        for rule in rules:
-            if _match_rule(rule, msg):
-                uid = msg.get("uid") or msg.get("id", "").split(":")[0]
-                if uid:
-                    ok = await _incoming(account).move_message(account, mailbox_id, uid, rule.target_folder)
-                    if ok:
-                        moved += 1
-                break  # First matching rule wins
+        rule = _mail_filters.first_match(rules, msg)  # 처음 맞는 규칙만 적용
+        if rule is None or rule.target_folder == mailbox_id:
+            continue
+        uid = msg.get("uid") or str(msg.get("id", "")).split(":")[0]
+        if uid:
+            ok = await _incoming(account).move_message(account, mailbox_id, uid, rule.target_folder)
+            if ok:
+                moved += 1
 
     return {"ok": True, "moved": moved}

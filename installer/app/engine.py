@@ -161,6 +161,7 @@ class Context:
         self.detect_host_addresses()
         render.settle_source_url(self.store, self.facts, self.paths.stack)
         render.settle_manual_env(self.store, self.paths.stack)
+        render.settle_extra_env(self.store, self.answers, self.facts, self.catalog, self.paths.stack)
         env_secrets = dict(self.store.env_secrets())
         self.plan = render.derive(self.answers, self.facts, self.catalog)
         if self.plan.mail_builtin:

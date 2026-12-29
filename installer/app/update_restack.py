@@ -30,6 +30,7 @@ def restack(paths: paths_mod.Paths, registry: str, image_tag: str | None) -> dic
     render.settle_source_url(store, facts, paths.stack)
     # 관리자가 `.env` 에서 직접 지정한 변수(render.MANUAL_ENV)를 보관값에 반영한다
     render.settle_manual_env(store, paths.stack)
+    render.settle_extra_env(store, answers, facts, catalog, paths.stack)
     secrets = dict(store.env_secrets())
     plan = render.derive(answers, facts, catalog)
     if plan.mail_builtin:

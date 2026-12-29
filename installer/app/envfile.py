@@ -57,8 +57,8 @@ def unquote(raw: str) -> str:
 def render(sections: list[tuple[str, list[tuple[str, str]]]]) -> str:
     """[(제목, [(키, 값), …]), …] → 파일 내용. 키 이름도 검증한다."""
     lines = [
-        "# 설치 관리자가 만든 파일입니다. 손으로 고친 값은 다음 적용 때 덮어씁니다.",
-        "# 값을 바꾸려면 설치 관리자(관리 화면)를 쓰세요.",
+        "# 설치 관리자가 만든 파일입니다. 아래 값을 손으로 고치면 다음 적용 때 덮어씁니다 — 관리 화면에서 바꾸세요.",
+        "# 여기에 없는 변수(docs/CONFIG.md 의 '수동')를 추가하면 그대로 유지합니다.",
     ]
     seen: set[str] = set()
     for title, pairs in sections:

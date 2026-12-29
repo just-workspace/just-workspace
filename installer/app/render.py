@@ -43,6 +43,10 @@ CARRIED_ENV = ("APP_NAME", "DOMAIN", "ADMIN_EMAILS")
 # 재작성 직전에 현재 `.env` 의 값을 반영한다(settle_manual_env). `MANUAL_WRITTEN_KEY` 는 직전에 기록한 값이다.
 MANUAL_ENV = ("SAML_SPS_JSON",)
 MANUAL_WRITTEN_KEY = "_manual_env_written"
+# 설치 관리자가 관리하지 않는 변수 가운데 직전에 `.env` 에 기록한 것(settle_extra_env). 값 자체는 `EXTRA_ENV_KEY` 에 보관한다.
+EXTRA_WRITTEN_KEY = "_extra_env_written"
+# 구성에 따라 기록하지 않는 경우가 있는 관리 대상 변수 — `.env` 에 남아 있어도 관리자가 추가한 변수로 보지 않는다
+CONDITIONAL_ENV = frozenset({"JW_SOURCE_URL", "RBI_PUBLIC_ORIGIN", "RBI_PROTECTED"})
 CERT_ROOT = "/etc/letsencrypt/live"
 SITE_CA_FILE = "site-ca/ca.pem"                         # 스택 폴더 기준 — 업로드한 인증서의 발급 CA(동반된 체인 + 별도 업로드한 CA, 적용 엔진이 기록)
 SITE_CA_MOUNT = "/etc/ssl/certs/jw-site-ca.pem"         # 컨테이너 내 — 코드 저장소는 시스템 CA 폴더의 파일로 읽고, backend 는 기동 시 CA 번들에 추가
@@ -440,8 +444,32 @@ def settle_manual_env(store, stack_dir) -> None:
         store.update_env_secrets({**changes, MANUAL_WRITTEN_KEY: final})
 
 
+def settle_extra_env(store, answers: Answers, facts: Facts, catalog: Catalog, stack_dir) -> None:
+    """관리자가 `.env` 에 추가한 변수(설치 관리자가 관리하지 않는 것)를 보관한다 — 스택 파일 기록 직전에 호출한다.
+
+    구역 변경·업데이트·인증서 재발급은 `.env` 를 다시 작성한다. 보관하지 않으면 docs/CONFIG.md 의 "수동" 변수(백업 위치, 메일
+    발신 로그인, 토큰 유효 시간 등)가 그때마다 기본값으로 돌아간다. 관리 대상 변수는 종전과 같이 설치 관리자의 값으로 기록한다.
+    `.env` 에서 줄을 삭제하면 보관값도 삭제한다. 직전에 기록한 적이 없는 보관값(복원 직후)은 줄이 없어도 유지한다.
+    """
+    try:
+        current = envfile.parse((stack_dir / ".env").read_text(encoding="utf-8"))
+    except OSError:
+        return
+    plan = derive(answers, facts, catalog)
+    managed = CONDITIONAL_ENV | {key for _, pairs in env_sections(answers, {}, facts, plan, version="", registry="",
+                                                                  gitea_image="") for key, _ in pairs}
+    stored = store.env_secrets()
+    before = stored.get(EXTRA_ENV_KEY) if isinstance(stored.get(EXTRA_ENV_KEY), dict) else {}
+    written = stored.get(EXTRA_WRITTEN_KEY) if isinstance(stored.get(EXTRA_WRITTEN_KEY), dict) else {}
+    extra = {k: val for k, val in before.items() if k in managed or k in current or k not in written}
+    extra.update({k: val for k, val in current.items() if k not in managed and val != written.get(k)})
+    final = {k: val for k, val in extra.items() if k not in managed}
+    if extra != before or final != written:
+        store.update_env_secrets({EXTRA_ENV_KEY: extra, EXTRA_WRITTEN_KEY: final})
+
+
 def carry_extra_env(sections: list[tuple[str, list[tuple[str, str]]]], extra) -> list[tuple[str, list[tuple[str, str]]]]:
-    """백업에서 이전한 값을 적용한다 — 승계 변수는 제자리에서 교체하고, 설치 관리자의 관리 대상이 아닌 변수는 끝에 추가한다."""
+    """백업에서 이전한 값과 관리자가 추가한 변수(settle_extra_env)를 적용한다 — 승계 변수는 제자리에서 교체하고, 설치 관리자의 관리 대상이 아닌 변수는 끝에 추가한다."""
     if not isinstance(extra, dict) or not extra:
         return sections
     managed = {key for _, pairs in sections for key, _ in pairs}
@@ -449,7 +477,7 @@ def carry_extra_env(sections: list[tuple[str, list[tuple[str, str]]]], extra) ->
            for title, pairs in sections]
     rest = sorted((k, str(val)) for k, val in extra.items() if k not in managed)
     if rest:
-        out.append(("백업에서 옮겨 온 설정", rest))
+        out.append(("직접 지정한 설정 · 백업에서 옮겨 온 설정", rest))
     return out
 
 

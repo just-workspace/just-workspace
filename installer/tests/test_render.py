@@ -330,6 +330,41 @@ def test_settle_manual_env_adopts_hand_edit_and_survives_rerender(tmp_path):
     assert store.data["SAML_SPS_JSON"] == ""
 
 
+def test_variables_added_by_hand_survive_a_rewrite(tmp_path, bundle, secrets, facts):
+    """설치 관리자가 관리하지 않는 변수는 `.env` 를 다시 작성해도 유지한다. 관리 대상 변수는 설치 관리자의 값으로 되돌린다."""
+    from app.catalog import Catalog
+
+    answers, catalog = make_answers(), Catalog(bundle.zones)
+    store = _EnvStore(dict(secrets))
+
+    def rewrite(edit=lambda text: text) -> dict:
+        path = tmp_path / ".env"
+        if path.exists():
+            path.write_text(edit(path.read_text(encoding="utf-8")), encoding="utf-8")
+        render.settle_extra_env(store, answers, facts, catalog, tmp_path)
+        files = render.render(answers, store.env_secrets(), facts, bundle)
+        path.write_text(files[".env"], encoding="utf-8")
+        return env_of(files)
+
+    first = rewrite()
+    got = rewrite(lambda t: t.replace("GIT_SSH_PORT=2222", "GIT_SSH_PORT=9") + "MAIL_SYSTEM_LOGINS=noreply@example.com,it@example.com\n"
+                  "BACKUP_VOLUME=/mnt/backup\nJW_SOURCE_URL=http://x\nRBI_PUBLIC_ORIGIN=https://rbi.x\n")
+    assert got == {**first, "MAIL_SYSTEM_LOGINS": "noreply@example.com,it@example.com", "BACKUP_VOLUME": "/mnt/backup"}
+    assert rewrite() == got
+    assert rewrite(lambda t: t.replace("BACKUP_VOLUME=/mnt/backup\n", "")) == {k: v for k, v in got.items() if k != "BACKUP_VOLUME"}
+
+
+def test_restored_extra_variables_are_kept_until_first_written(tmp_path, bundle, secrets, facts):
+    """복원 직후 — 백업에서 가져온 변수가 아직 `.env` 에 없다. 삭제한 것으로 보지 않는다."""
+    from app.catalog import Catalog
+
+    store = _EnvStore({**secrets, render.EXTRA_ENV_KEY: {"APP_NAME": "옛 이름", "OAUTH_DYNAMIC_CLIENTS_MAX": "9"}})
+    (tmp_path / ".env").write_text("APP_NAME=Workspace\n", encoding="utf-8")
+    render.settle_extra_env(store, make_answers(), facts, Catalog(bundle.zones), tmp_path)
+    env = env_of(render.render(make_answers(), store.env_secrets(), facts, bundle))
+    assert env["OAUTH_DYNAMIC_CLIENTS_MAX"] == "9" and env["APP_NAME"] == "옛 이름"
+
+
 def test_settle_manual_env_keeps_restored_value(tmp_path):
     # 복원 직후: 보관값은 백업의 값, .env 는 직전에 기록한 빈 값 → 보관값 유지
     sps = '{"https://sp.example.com/m":{"acs_url":"https://sp.example.com/acs"}}'

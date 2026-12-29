@@ -14,7 +14,7 @@ import { useHead } from '~/lib/head'
 import { useRoute, navigateTo, queryString } from '~/lib/router'
 import { useSiteConfig } from '~/composables/useSiteConfig'
 import { useStore } from 'zustand'
-import { useMail, mailStore, mailIsPop3 } from '~/composables/useMail'
+import { useMail, mailStore, mailIsPop3, openScheduled } from '~/composables/useMail'
 import { useViewport, useElementWidth } from '~/composables/useViewport'
 import { listColumnWidth, mailSideOpen } from '~/lib/fluid'
 import { MailSenderPanel } from '~/components/mail/MailSenderPanel'
@@ -108,6 +108,8 @@ export default function MailPage() {
     let changed = false
     if (typeof q.compose === 'string') { openComposeFromQuery(q.compose); delete q.compose; changed = true }
     if (typeof q.open === 'string') { await openMessage(q.open); delete q.open; changed = true }
+    // 예약 메일 실패 알림에서 이동한 경우 예약함을 연다
+    if (q.scheduled) { openScheduled(); delete q.scheduled; changed = true }
     if (changed) void navigateTo({ query: q }, { replace: true })
   }
 
@@ -175,8 +177,9 @@ export default function MailPage() {
   // 셸이 동일 페이지 내에서 폴더만 변경하는 경우도 있다.
   const qAccount = queryString(route.query.account)
   const qMailbox = queryString(route.query.mailbox)
-  // 새 메일 알림을 선택하면 메일 화면이 표시된 상태에서 ?open= 이 전달된다 — 폴더를 적용한 뒤 연다
+  // 알림(새 메일·예약 실패)을 선택하면 메일 화면이 표시된 상태에서 ?open= · ?scheduled= 가 전달된다 — 폴더를 적용한 뒤 연다
   const qOpen = queryString(route.query.open)
+  const qScheduled = queryString(route.query.scheduled)
   const firstScope = useRef(true)
   const lastScope = useRef(`${qAccount}|${qMailbox}`)
   useEffect(() => {
@@ -186,10 +189,23 @@ export default function MailPage() {
     lastScope.current = scope
     void (async () => {
       if (scopeChanged && routeRef.current.query.mailbox) await applyShellScope()
-      if (qOpen) await consumeQuery()
+      if (qOpen || qScheduled) await consumeQuery()
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [qAccount, qMailbox, qOpen])
+  }, [qAccount, qMailbox, qOpen, qScheduled])
+
+  // 새 메일 알림(실시간)을 받으면 받은편지함을 표시 중일 때 목록과 안 읽은 수를 다시 조회한다
+  useEffect(() => {
+    const h = () => {
+      const s = mailStore.getState()
+      if (s.scheduledView || !s.accounts.length) return
+      void fetchMailboxes()
+      if ((s.selectedMailboxId || 'INBOX').toUpperCase() === 'INBOX') void fetchMessages()
+    }
+    window.addEventListener('jw:new-mail', h)
+    return () => window.removeEventListener('jw:new-mail', h)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const qCompose = route.query.compose
   const firstCompose = useRef(true)
   useEffect(() => {

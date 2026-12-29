@@ -1687,6 +1687,9 @@ def _draft_to_response(draft: MailDraft, sig_texts: list[str] | None = None) -> 
         body_html_without_signature=threads.strip_signature_html(draft.body_html),
         body_text_without_signature=threads.strip_signature_text(draft.body_text, sig_texts or []),
         file_attachments=_file_attach.loads(getattr(draft, "file_attachments", None)),
+        reply_message_id=getattr(draft, "reply_message_id", None),
+        reply_mailbox_id=getattr(draft, "reply_mailbox_id", None),
+        reply_mode=getattr(draft, "reply_mode", None),
     )
 
 
@@ -1765,6 +1768,10 @@ async def save_draft(
                 draft.signature_id = body.signature_id or None
             if body.file_attachments is not None:
                 draft.file_attachments = files_json
+            # 답장 원문 — 전송된 항목만 변경한다(구버전 화면이 이 항목 없이 저장해도 원문 연결을 유지한다)
+            for k in ("reply_message_id", "reply_mailbox_id", "reply_mode"):
+                if k in body.model_fields_set:
+                    setattr(draft, k, getattr(body, k) or None)
             draft.updated_at = datetime.now(timezone.utc)
             await db.commit()
             await db.refresh(draft)
@@ -1782,6 +1789,9 @@ async def save_draft(
         body_text=body.body_text,
         signature_id=body.signature_id or None,
         file_attachments=files_json,
+        reply_message_id=body.reply_message_id or None,
+        reply_mailbox_id=body.reply_mailbox_id or None,
+        reply_mode=body.reply_mode or None,
     )
     db.add(draft)
     await db.commit()

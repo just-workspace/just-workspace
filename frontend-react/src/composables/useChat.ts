@@ -1705,6 +1705,8 @@ export function handleWSMessage(data: any) {
 
     case 'notification': {
       handleNotificationEvent(data.notification, { quiet: !!data.quiet })
+      // 새 메일 — 메일 화면이 표시 중이면 목록을 다시 조회한다(pages/mail)
+      if (data.notification?.type === 'new_mail') window.dispatchEvent(new CustomEvent('jw:new-mail'))
       break
     }
 

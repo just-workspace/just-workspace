@@ -1314,6 +1314,11 @@ class MailDraft(Base):
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
     )
+    # 답장·전달 중이던 초안의 원문(메시지 id 또는 UID)·원문 메일함·작성 모드(reply|replyAll|forward).
+    # 편집을 계속하여 발송해도 대화(In-Reply-To·References)가 이어진다. 새 메일의 초안은 NULL
+    reply_message_id: Mapped[str | None] = mapped_column(String(998), nullable=True)
+    reply_mailbox_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    reply_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class MailFilterRule(Base):

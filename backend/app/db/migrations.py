@@ -330,6 +330,13 @@ async def _0019_file_bundles(conn: AsyncConnection) -> None:
     await create_tables(conn, "file_bundle_jobs")
 
 
+async def _0020_mail_draft_reply(conn: AsyncConnection) -> None:
+    """초안의 답장 원문(메시지 id·메일함·작성 모드). 기존 초안은 NULL 이며 새 메일의 초안과 같게 처리된다."""
+    await add_column(conn, "mail_drafts", "reply_message_id")
+    await add_column(conn, "mail_drafts", "reply_mailbox_id")
+    await add_column(conn, "mail_drafts", "reply_mode")
+
+
 STEPS: tuple[Step, ...] = (
     Step(2, "개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 DB 로", _0002_state_out_of_redis),
     Step(3, "SCIM 내보내기 대상·대응표", _0003_scim_push),
@@ -349,4 +356,5 @@ STEPS: tuple[Step, ...] = (
     Step(17, "외부 IdP 계정 연결·SSO 앱 등록부", _0017_sso_registry),
     Step(18, "users.mail_address, 메일 디렉터리(서비스 사서함·별칭·예약 주소)", _0018_mail_directory),
     Step(19, "묶음 파일 작업(file_bundle_jobs)", _0019_file_bundles),
+    Step(20, "mail_drafts 답장 원문", _0020_mail_draft_reply),
 )

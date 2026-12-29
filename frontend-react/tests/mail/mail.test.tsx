@@ -142,6 +142,17 @@ describe('MailComposer', () => {
     })
   })
 
+  it('답장 초안을 다시 열어 발송하면 저장된 원문으로 대화가 이어진다', async () => {
+    const base = api.handler
+    api.handler = (url, opts) => url === '/api/mail/drafts/d1'
+      ? { subject: 'Re: 견적', to: [{ email: 'kim@ex.com' }], body_html: '<p>네</p>', reply_message_id: '<abc@ex.com>', reply_mailbox_id: 'Archive', reply_mode: 'reply' }
+      : base(url, opts)
+    renderInRouter(<MailComposer variant="page" mode="draft" draftId="d1" />)
+    await screen.findByDisplayValue('Re: 견적')
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '보내기' })[0]) })
+    expect(api.calls.find(c => c.url === '/api/mail/send')!.opts.body).toMatchObject({ in_reply_to: '<abc@ex.com>' })
+  })
+
   it('다시 보내기는 편집하지 않은 원문 HTML 서식과 텍스트를 보존한다', async () => {
     const html = '<p style="text-align:center">원문</p>'
     renderInRouter(<MailComposer variant="window" mode="resend" original={detail({ html_body: html })} />)

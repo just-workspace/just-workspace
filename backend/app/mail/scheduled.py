@@ -149,7 +149,7 @@ async def _notify_failed(db: AsyncSession, row_id: str) -> None:
             return
         await create_notification(
             db, row.user_id, "system", f"예약 메일을 발송하지 못했습니다: {(row.subject or '(제목 없음)')[:200]}",
-            body=(row.error or "")[:500] or None, link="/mail",
+            body=(row.error or "")[:500] or None, link="/mail?scheduled=1",
         )
     except Exception:  # noqa: BLE001
         logger.warning("예약 메일 %s 실패 알림을 남기지 못했습니다", row_id, exc_info=True)

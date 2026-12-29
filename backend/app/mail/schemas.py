@@ -1,5 +1,7 @@
 """Mail API schemas."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -231,6 +233,10 @@ class DraftSave(BaseModel):
     signature_id: str | None = None  # 이 초안에 사용할 서명(본문에는 포함하지 않는 것을 권장)
     # 워크스페이스 파일 경로(AI 도구). None = 유지, [] = 비움
     file_attachments: list[str] | None = None
+    # 답장·전달 초안의 원문. 전송하지 않으면 유지한다
+    reply_message_id: str | None = Field(default=None, max_length=998)
+    reply_mailbox_id: str | None = Field(default=None, max_length=255)
+    reply_mode: Literal["reply", "replyAll", "forward"] | None = None
 
 
 class DraftResponse(BaseModel):
@@ -253,6 +259,9 @@ class DraftResponse(BaseModel):
     file_attachments: list[dict] = []
     attachments: list[dict] = []
     attachment_error: str | None = None
+    reply_message_id: str | None = None
+    reply_mailbox_id: str | None = None
+    reply_mode: str | None = None
 
 
 class ScheduledMailResponse(BaseModel):

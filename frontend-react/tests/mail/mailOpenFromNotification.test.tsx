@@ -37,4 +37,18 @@ describe('메일 화면 · 알림 링크', () => {
     await act(async () => { await router.navigate('/mail?account=acc&mailbox=INBOX&open=77') })
     await waitFor(() => expect(calls.some(u => /\/api\/mail\/messages\/77/.test(u))).toBe(true))
   })
+
+  it('새 메일 알림을 받으면 받은편지함 목록을 다시 조회하고, ?scheduled= 는 예약함을 연다', async () => {
+    isMobileStore.setState({ isMobile: false })
+    setUser({ id: 'u1', username: 'qa', display_name: 'QA', email: null } as any)
+    const router = createMemoryRouter([{ path: '/mail', element: <MailPage /> }], { initialEntries: ['/mail'] })
+    render(<RouterProvider router={router} />)
+    await waitFor(() => expect(calls.some(u => u === '/api/mail/messages')).toBe(true))
+    calls.length = 0
+    act(() => { window.dispatchEvent(new CustomEvent('jw:new-mail')) })
+    await waitFor(() => expect(calls.some(u => u === '/api/mail/messages')).toBe(true))
+    calls.length = 0
+    await act(async () => { await router.navigate('/mail?scheduled=1') })
+    await waitFor(() => expect(calls.some(u => /scheduled/.test(u))).toBe(true))
+  })
 })

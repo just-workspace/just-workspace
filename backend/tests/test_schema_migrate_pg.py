@@ -648,3 +648,25 @@ async def test_step19_adds_bundle_jobs_twice_and_claims_are_exclusive(eng, monke
     claimed = await asyncio.gather(*(bundles.claim_next() for _ in range(6)))
     assert [c for c in claimed if c] == ["j1"]
     assert await scalar(eng, "SELECT attempts FROM file_bundle_jobs") == 1
+
+
+async def test_step20_adds_draft_reply_columns_twice(eng):
+    """단계 20 — 초안의 답장 원문 열. 기존 초안은 NULL 이며, 다시 적용해도 저장된 값을 유지한다."""
+    cols = ("reply_message_id", "reply_mailbox_id", "reply_mode")
+    await mg.migrate(eng, log=quiet)
+    async with eng.begin() as conn:
+        for c in cols:
+            await conn.execute(text(f"ALTER TABLE mail_drafts DROP COLUMN {c}"))
+        await conn.execute(text("INSERT INTO users (id, username, email_verified, is_admin, is_active, created_at, updated_at) "
+                                "VALUES ('u1', 'u1', true, false, true, now(), now())"))
+        await conn.execute(text("INSERT INTO mail_drafts (id, user_id, subject, created_at, updated_at) VALUES ('d1', 'u1', '이전 초안', now(), now())"))
+    for round_no in range(2):
+        async with eng.begin() as conn:
+            await conn.execute(text("DELETE FROM schema_migrations WHERE version >= 20"))
+        await mg.migrate(eng, log=quiet)
+        if round_no == 0:
+            assert await scalar(eng, "SELECT count(*) FROM mail_drafts WHERE reply_message_id IS NULL AND reply_mode IS NULL") == 1
+            async with eng.begin() as conn:
+                await conn.execute(text("UPDATE mail_drafts SET reply_message_id = '<a@x>', reply_mode = 'reply' WHERE id = 'd1'"))
+    assert await scalar(eng, "SELECT reply_message_id FROM mail_drafts WHERE id = 'd1'") == "<a@x>"
+    assert await scalar(eng, "SELECT subject FROM mail_drafts WHERE id = 'd1'") == "이전 초안"

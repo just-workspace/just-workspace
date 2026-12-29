@@ -130,6 +130,14 @@ export function MailComposer({
   const [scheduleOpen, setScheduleOpen] = useState(false)
   /** 답장 원문이 위치한 메일함(창을 연 후 폴더를 이동해도 유지) */
   const replyMailboxId = useRef<string | null>(null)
+  /** 편집 중인 초안이 답장·전달이었으면 그 원문 id·모드(서버 초안에 저장하여 발송 시 대화가 이어지게 한다) */
+  const draftReply = useRef<{ id: string | null; mode: string | null }>({ id: null, mode: null })
+  /** 작성 중인 메일의 답장 원문 id·모드 — 답장·전달 창이면 그 원문, 초안이면 초안에 저장된 값 */
+  function replySource(mode: string): { id: string | null; mode: string | null } {
+    if (mode === 'reply' || mode === 'replyAll' || mode === 'forward') return { id: msgId || original.current?.id || null, mode }
+    if (mode === 'draft') return draftReply.current
+    return { id: null, mode: null }
+  }
   /** 인라인 답장 Aa — 서식 툴바 표시 */
   const [showFormat, setShowFormat] = useState(false)
 
@@ -227,11 +235,17 @@ export function MailComposer({
     const snap = snapshot(c)
     if (!explicit && snap === lastSaved.current) return true
     if (!c.toField.trim() && !c.subject.trim() && !c.bodyHtml && !c.bodyText.trim()) return true
+    const src = replySource(c.mode)
     try {
       const result = await $fetch<{ id: string }>('/api/mail/drafts', {
         method: 'POST',
         body: {
           id: c.draftId,
+          // 발신 계정·답장 원문을 함께 저장한다 — 초안을 다시 열어 발송할 때 같은 계정과 같은 대화를 사용한다
+          account_id: c.accountId || null,
+          reply_message_id: src.id,
+          reply_mailbox_id: src.id ? replyMailboxId.current : null,
+          reply_mode: src.id ? src.mode : null,
           subject: c.subject || null,
           to: parseAddresses(c.toField),
           cc: parseAddresses(c.ccField),
@@ -299,6 +313,12 @@ export function MailComposer({
           const text = d.body_text_without_signature ?? d.body_text
           setInitialContent(html || textToHtml(text || ''))
           draftSignature = d.signature_id || null
+          // 발신 계정·답장 원문(있으면) — 편집을 계속하여 발송해도 같은 계정과 같은 대화를 사용한다
+          if (d.account_id && mailStore.getState().accounts.some(a => a.id === d.account_id)) setAccountId(d.account_id)
+          if (d.reply_message_id) {
+            draftReply.current = { id: d.reply_message_id, mode: d.reply_mode || 'reply' }
+            replyMailboxId.current = d.reply_mailbox_id || null
+          }
           // AI 가 초안에 첨부한 워크스페이스 파일(서버가 열람 시 임시 첨부로 변환)
           if (Array.isArray(d.attachments) && d.attachments.length) setAttachments(d.attachments)
           if (d.attachment_error) addToast('warning', d.attachment_error)
@@ -470,7 +490,7 @@ export function MailComposer({
         subject: c.subject,
         text_body: text,
         html_body: html || null,
-        in_reply_to: c.mode === 'reply' || c.mode === 'replyAll' || c.mode === 'forward' ? (msgId || original.current?.id || null) : null,
+        in_reply_to: replySource(c.mode).id,
         references: [],
         attachments: c.attachments.length ? c.attachments : undefined,
         request_read_receipt: c.requestReadReceipt,

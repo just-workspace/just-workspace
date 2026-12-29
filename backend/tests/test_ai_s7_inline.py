@@ -144,7 +144,9 @@ async def test_mail_summary_masks_pii_and_audits_names_only(env, monkeypatch):
     row = (await env["db"].execute(select(AuditLog).where(AuditLog.action == "ai_tool.call"))).scalars().one()
     d = json.loads(row.details)
     assert row.resource_id == "inline_mail_summary" and d["source"] == "inline" and d["ok"]
-    assert "42" not in row.details and "INBOX" not in row.details and d["args"] == ["mailbox_id", "message_id", "tone", "tz"]
+    # 소요 시간(ms)은 값이 매번 다르므로 제외한다 — 우연히 메일 번호와 같은 숫자가 될 수 있다
+    kept = json.dumps({k: v for k, v in d.items() if k != "ms"}, ensure_ascii=False)
+    assert "42" not in kept and "INBOX" not in kept and d["args"] == ["mailbox_id", "message_id", "tone", "tz"]
 
 
 async def test_internal_model_not_masked(env, monkeypatch):

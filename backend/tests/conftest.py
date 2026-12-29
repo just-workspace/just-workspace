@@ -40,6 +40,26 @@ def anyio_backend():
     return "asyncio"
 
 
+@pytest.fixture(autouse=True)
+def _reset_process_caches():
+    """DB 에서 조회한 값을 보관하는 프로세스 전역 캐시를 테스트마다 초기화한다.
+
+    테스트는 파일마다 다른 DB(메모리 SQLite·임시 파일)를 사용한다. 캐시가 남으면 다음 테스트가 이전 DB 의 값을
+    사용한다 — 예: test_ai_wif 가 보관한 OIDC 서명 키로 서명하면 앱 DB 에는 그 키가 없어 검증이 401 로 실패한다.
+    실행 순서에 따라 달라지므로 병렬 실행에서만 간헐적으로 나타났다(캐시 수명 60초).
+    """
+    import sys
+
+    jwks = sys.modules.get("app.auth.jwks")
+    if jwks is not None:
+        jwks._cache.update(active=None, all=None, at=0.0, gen=None)
+    gate = sys.modules.get("app.modules.gate")
+    if gate is not None:
+        gate.invalidate()
+        gate._last_recheck = 0.0
+    yield
+
+
 @pytest.fixture()
 async def db_engine():
     """Create a fresh in-memory SQLite engine per test."""

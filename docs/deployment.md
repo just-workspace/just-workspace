@@ -77,7 +77,7 @@ docker compose config --quiet && docker compose up -d
 
 1. `.env` 에 `MAIL_DIRECTORY_MODE=on` 과 시스템 메일의 발신 계정(`SMTP_USER=noreply@<DOMAIN>`, `SMTP_PASSWORD`)을 지정한다.
 2. 메일 서버는 계정 파일에 계정이 하나 이상 있어야 기동한다. 발신 계정을 등록한다: `docker compose run --rm --no-deps mailserver setup email add noreply@<DOMAIN> <SMTP_PASSWORD 의 값>`
-3. 기동하고 최초 관리자를 생성한 후 `docker compose exec backend python -m app.cli mail-directory init` 을 실행한다. 실행하기 전에는 메일 서버가 모든 수신을 일시 거부한다.
+3. 기동하여 메일 서버가 실행 중인지 확인하고(`live/mail.<DOMAIN>/` 의 인증서가 없으면 기동하지 않는다), 최초 관리자를 생성한 후 `docker compose exec backend python -m app.cli mail-directory init` 을 실행한다. 실행하기 전에는 메일 서버가 모든 수신을 일시 거부한다.
 
 ## 프런트 프록시 구성
 

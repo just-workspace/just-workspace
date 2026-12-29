@@ -28,7 +28,7 @@ async def _status(db, args) -> int:
     server = await a.server_mode()
     print(f"방식(backend):     {d.mode()}")
     print(f"방식(메일서버):    {server or '확인할 수 없음'}")
-    print(f"계정 파일 가져오기: {'완료' if await d.ready(db) else '하지 않음'}")
+    print(f"계정 등록:         {'완료' if await d.ready(db) else '하지 않음'}")
     print(f"수신 도메인:       {', '.join(sorted(await d.mail_domains(db)))}")
     print(f"등록된 주소:       {len(await a.listing(db))}건")
     if server and server != d.mode():

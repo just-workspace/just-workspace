@@ -267,7 +267,7 @@ async def admin_put(body: DuoConfigBody, request: Request, admin: User = Depends
         mfa.notify_admins(
             "Duo 장애 시 정책이 '통과'로 저장되었습니다",
             f"관리자 {admin.username} 이(가) Duo 연결 실패 시의 정책을 '통과'로 저장했습니다. Duo 에 연결할 수 없는 동안 OTP 앱이 없는 "
-            "적용 대상 사용자는 비밀번호만으로 로그인합니다. 의도한 변경이 아니면 관리 › 보안·SSL › 2단계 인증에서 '차단'으로 변경하십시오.",
+            "적용 대상 사용자는 비밀번호만으로 로그인합니다. 의도한 변경이 아니면 관리 › 로그인·보안 › 2단계 인증에서 '차단'으로 변경하십시오.",
             admin.id,
         )
     return await _config_out(db, after)

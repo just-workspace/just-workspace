@@ -277,7 +277,7 @@ async def _await_target_allowed(t: RbiTarget, wait: float | None = None) -> None
     빈 출구(이전 행·검증 실패)도 시작하지 않는다 — 차단된 화면 대신 사유를 통지한다."""
     want = {e.line() for e in eg.load_entries(t.egress)}
     if not want:
-        raise SessionStartError("이 대상의 출구(허용 목적지)가 정해지지 않았습니다 — 관리 › 격리 브라우저에서 대상을 다시 저장하십시오", 503)
+        raise SessionStartError("이 대상의 출구(허용 목적지)가 정해지지 않았습니다 — 관리 › 인프라 › 격리 브라우저에서 대상을 다시 저장하십시오", 503)
     if not get_settings().rbi_require_guard:
         return
     deadline = asyncio.get_running_loop().time() + (GUARD_WAIT_SECONDS if wait is None else wait)

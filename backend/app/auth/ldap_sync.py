@@ -8,7 +8,7 @@
   - OpenLDAP ppolicy: 관리자 영구 잠금(pwdAccountLockedTime=000001010000Z). 연속 실패에 의한 일시 잠금은 정지 사유가
     아니다 — 타인의 계정으로 비밀번호를 반복해서 틀려 정지시키는 경로가 되기 때문이다.
 
-설정(관리 › 설정 › 로그인 방식 › LDAP): auth.ldap.deprovision true|false(기본 false — 아무 작업도 하지 않는다)
+설정(관리 › 로그인·보안 › 로그인 방식 › LDAP): auth.ldap.deprovision true|false(기본 false — 아무 작업도 하지 않는다)
 
 안전장치
 - 디렉터리 연결·검색이 하나라도 실패하면 해당 주기는 중단한다(장애를 "없음"으로 판정하지 않는다).

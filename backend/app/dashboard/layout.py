@@ -2,7 +2,7 @@
 
 동일한 형식을 두 곳에서 사용한다.
 - 개인 배치: /api/me/prefs 의 `dash.layout` (사용자가 편집 모드에서 변경하면 즉시 저장, 기기 간 동기화)
-- 관리자 기본 배치: 관리 › 설정 › 대시보드 → appcfg `dash.layout` (/api/health config 로 전체 공개 — 비밀 정보 아님)
+- 관리자 기본 배치: 관리 › 워크스페이스 › 대시보드 구성 → appcfg `dash.layout` (/api/health config 로 전체 공개 — 비밀 정보 아님)
 
 형식:
     {"v": 1, "order": [카드 키…], "hidden": [카드 키…], "size": {카드 키: 1|2}, "locked": [카드 키…]}

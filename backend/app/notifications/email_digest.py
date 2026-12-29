@@ -8,7 +8,7 @@
   expired 로 종료한다(누적된 알림이 한꺼번에 발송되지 않도록 한다).
 - 새 메일 알림(new_mail)은 메일로 발송하지 않는다(service.EMAIL_EXCLUDED_TYPES).
 
-관리자 설정(관리 › 메일 발송 › 알림 메일 = /api/admin/settings/notify-email)
+관리자 설정(관리 › 인프라 › 메일 발송 › 알림 메일 = /api/admin/settings/notify-email)
 - notifications.email_digest          : 메일 채널 전체 활성 여부(기본 활성. 사용자별 항목의 기본값은 비활성)
 - notifications.email_delay_minutes   : 알림 후 발송까지의 대기 시간(분, 기본 10)
 

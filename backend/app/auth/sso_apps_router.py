@@ -1,4 +1,4 @@
-"""관리 › 보안·SSL › SSO 앱 — 등록부(app/auth/sso_apps.py)와 서명 키.
+"""관리 › 로그인·보안 › SSO 앱 — 등록부(app/auth/sso_apps.py)와 서명 키.
 
   GET    /api/admin/sso/apps                       등록부, .env, 내장, 동적 등록 클라이언트의 목록
   GET    /api/admin/sso/templates                  템플릿, 상대 서비스에 입력할 주소, SAML 서명 인증서

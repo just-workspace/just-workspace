@@ -31,7 +31,7 @@ router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
 # "나를 부른 것" — 사용자에게 직접 전달된 요청(멘션·스레드 답글·작업 배정·회의/일정 초대). 대시보드 "나에게 온 것" 우선 범위와 동일.
 PRIORITY_TYPES = ("mention", "thread_reply", "task_assigned", "meeting_invite", "calendar_invite")
-# 서비스 지연 기준 기본값(관리 › 일반 system.latency_warn_ms 미설정 시 — 관리 개요 타일과 동일한 800ms)
+# 서비스 지연 기준 기본값(관리 › 워크스페이스 › 일반 system.latency_warn_ms 미설정 시 — 관리 개요 타일과 동일한 800ms)
 LATENCY_WARN_MS = 800
 
 

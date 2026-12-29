@@ -999,7 +999,7 @@ async def authorize(
         back = f"/oauth/authorize?{urlencode(qs)}"
         return RedirectResponse(url=f"/login?force=1&redirect={quote(back)}", status_code=302)
 
-    # 접근 허용 그룹(관리 › SSO 앱) — 동의 화면을 표시하기 전에 거부한다
+    # 접근 허용 그룹(관리 › 로그인·보안 › SSO 앱) — 동의 화면을 표시하기 전에 거부한다
     if not await sso_apps.user_allowed(db, user, client_cfg.get("allowed_groups")):
         logger.info("[oauth] 접근 허용 그룹에 속하지 않아 거부: client=%s user=%s", client_id, user.username)
         return _redirect_error("access_denied", "user is not permitted to use this application")

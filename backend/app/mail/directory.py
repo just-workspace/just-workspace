@@ -247,7 +247,7 @@ def is_builtin_host(host: str | None) -> bool:
 async def system_logins(db: AsyncSession) -> list[str]:
     """시스템 메일(초대·비밀번호 재설정·알림)을 발송하는 로그인. 여러 발신 주소를 사용할 수 있다.
 
-    관리 › 메일 발송의 계정(내장 메일서버를 사용하는 경우)과 MAIL_SYSTEM_LOGINS 이다.
+    관리 › 인프라 › 메일 발송의 계정(내장 메일서버를 사용하는 경우)과 MAIL_SYSTEM_LOGINS 이다.
     """
     from app.admin.settings import get_smtp_config
 

@@ -20,7 +20,7 @@ PKCE_COOKIE = "ws_pkce"
 SESSION_MAX_AGE_DEFAULT = 3600 * 8    # 8 hours
 SESSION_MAX_AGE_REMEMBER = 86400 * 30  # 30 days
 # 서명 검증 상한. 실제 수명은 쿠키 max-age 와 Redis 세션 TTL(관리자 설정)로 결정된다. 이전에는 30일
-# 고정이어서, 관리 › 보안에서 "로그인 기억 기간"을 60·90일로 연장해도 31일째에 서명 만료로 로그아웃되었다.
+# 고정이어서, 관리 › 로그인·보안 › 로그인 정책에서 "로그인 기억 기간"을 60·90일로 연장해도 31일째에 서명 만료로 로그아웃되었다.
 # 설정의 허용 최댓값(365일)에 맞춘다.
 SESSION_MAX_AGE = 86400 * 365
 
@@ -212,7 +212,7 @@ async def verify_session_data(db: AsyncSession, data: dict):
     if rec is None:
         raise SessionInvalid()
 
-    # 로그인 보호 정책(관리 › 보안·SSL) — 유휴 로그아웃
+    # 로그인 보호 정책(관리 › 로그인·보안 › 로그인 정책) — 유휴 로그아웃
     from app.auth import security_policy
     pol = await security_policy.get_policy_cached()
     if rec != "__failopen__" and security_policy.idle_expired(pol, rec):

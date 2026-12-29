@@ -3,7 +3,7 @@
 설치된 서버의 업데이트는 **설치 관리자**가 수행한다(설치 완료 후에도 컨테이너로 상주하며 내부 API 8444 를 제공한다 — [installer.md](installer.md) 5·6절).
 본 문서는 해당 업데이트 엔진이 제공하는 내부 API(`/internal/update/*`)와, backend·nginx·화면이 이와 연동되는 접점을 규정한다.
 
-> **구현 상태.** 엔진(`installer/app/update_*.py`, 경로는 `installer/app/api_update.py`), backend 의 중계 API(`backend/app/system/update_router.py`), 관리 › 업데이트 화면, nginx 설정(7절)이 모두 본 계약에 따라 구현되어 있다. 엔진의 구조(자기 교체, 번들, 복원 지점 보관)는 [installer.md](installer.md) 16절, 실서버 검증 범위는 동 문서 13절에 기술한다.
+> **구현 상태.** 엔진(`installer/app/update_*.py`, 경로는 `installer/app/api_update.py`), backend 의 중계 API(`backend/app/system/update_router.py`), 관리 › 시스템 › 업데이트 화면, nginx 설정(7절)이 모두 본 계약에 따라 구현되어 있다. 엔진의 구조(자기 교체, 번들, 복원 지점 보관)는 [installer.md](installer.md) 16절, 실서버 검증 범위는 동 문서 13절에 기술한다.
 
 관련 문서: 채널·릴리스 목록의 형식과 검증([releases.md](releases.md)), 스키마 버전·백업·복원([data-safety.md](data-safety.md)).
 
@@ -547,7 +547,7 @@ if ($jw_maintenance = "on:guarded") { rewrite ^ /__jw_maintenance last; }      #
 
 | 대상 | 위치 |
 |---|---|
-| 관리 › 업데이트(`/admin/update` 와 탭) | `frontend-react/src/pages/admin/update.tsx`, `src/components/admin/update/` |
+| 관리 › 시스템 › 업데이트(`/admin/update` 와 탭) | `frontend-react/src/pages/admin/update.tsx`, `src/components/admin/update/` |
 | 호출 및 타입 정의 | `src/composables/useSystemUpdate.ts` |
 | 사전 공지 배너 · 점검 화면 | `src/components/layout/UpdateCountdownBanner.tsx` · `MaintenanceScreen.tsx`, 상태는 `src/composables/useUpdateNotice.ts` |
 | 정적 점검 페이지 | `frontend-react/public/maintenance.html` |

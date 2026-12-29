@@ -125,7 +125,7 @@ ROUTERS: list[tuple[str, str]] = [
     ("core", "app.auth.duo_router:router"),          # 2단계 수단 선택·Duo(기본 꺼짐)·관리 설정
     ("core", "app.auth.stepup:router"),              # 재인증
     ("core", "app.auth.idp_router:router"),          # 외부 IdP 로그인·연결 계정·비밀번호 로그인 차단
-    ("core", "app.auth.sso_apps_router:router"),     # 관리 › SSO 앱 등록부·서명 키
+    ("core", "app.auth.sso_apps_router:router"),     # 관리 › 로그인·보안 › SSO 앱 등록부·서명 키
     ("core", "app.auth.recovery_email:router"),      # 복구 이메일 변경
     ("core", "app.auth.internal_router:router"),     # 내부 서비스 전용(도커 네트워크 한정, 키 필수)
     ("core", "app.middleware.csp_report:router"),    # CSP Report-Only 위반 수집
@@ -150,16 +150,16 @@ ROUTERS: list[tuple[str, str]] = [
     ("core", "app.admin.users_ext:router"),          # 관리 사용자 일괄·삭제·초대·운영 요약
     ("core", "app.admin.identity_mail:router"),      # 가입 승인 전의 신원 확인 메일
     ("core", "app.admin.settings_ext:router"),       # 관리 로그인 보호 정책·저장소 요약·사용자 할당
-    ("core", "app.scim_push.router:router"),         # 관리 › SCIM 프로비저닝(외부 서비스로 사용자·그룹 내보내기)
-    ("core", "app.system.router:router"),            # 관리 › 구역 활성화·비활성화·설정(설치 관리자 대리 호출) · 저장소 상태
+    ("core", "app.scim_push.router:router"),         # 관리 › 사람·권한 › SCIM 프로비저닝(외부 서비스로 사용자·그룹 내보내기)
+    ("core", "app.system.router:router"),            # 관리 › 시스템 › 구역 활성화·비활성화·설정(설치 관리자 대리 호출) · 저장소 상태
     ("core", "app.system.router:public_router"),     # 파일 탭·알림 띠 — 저장소 접근 가능 여부
-    ("core", "app.system.update_router:router"),           # 관리 › 업데이트(설치 관리자 대리 호출)
+    ("core", "app.system.update_router:router"),           # 관리 › 시스템 › 업데이트(설치 관리자 대리 호출)
     ("core", "app.system.update_router:public_router"),    # 업데이트 사전 공지·점검 모드 상태(로그인한 모든 사용자)
     ("core", "app.system.update_router:internal_router"),  # 설치 관리자가 사전 공지·점검 모드를 통지하는 경로(키 필수)
     ("core", "app.setup.router:router"),
     ("core", "app.git.gate:router"),                 # /git/ 공개 범위 관문(nginx auth_request — 구역 미설치 시에도 응답 필요)
     ("git", "app.git.router:router"),
-    ("git", "app.git.admin_router:router"),          # 관리 › 사용자 › Git 계정 연결
+    ("git", "app.git.admin_router:router"),          # 관리 › 사람·권한 › 사용자 › Git 계정 연결
     ("core", "app.dashboard.router:router"),
     ("core", "app.dashboard.checklist:router"),      # 시작 체크리스트
     ("mail", "app.mail.sender:router"),              # 메일 발신자 카드

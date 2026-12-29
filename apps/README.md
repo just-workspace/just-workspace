@@ -15,14 +15,14 @@
 주소가 앱에 내장되므로 사용자는 서버 주소를 입력하지 않는다.
 
 - **데스크톱**: 워크스페이스 주소를 지정해 빌드한 설치 파일을 서버 저장소에 업로드하면 `/api/apps/desktop` 으로 제공된다 → [desktop/README.md](desktop/README.md)
-- **모바일(Android)**: 관리 › 앱 빌드의 "브랜드 APK 빌드"로 서버에서 빌드한다 → `/api/apps/android`.
+- **모바일(Android)**: 관리 › 인프라 › 앱 빌드의 "브랜드 APK 빌드"로 서버에서 빌드한다 → `/api/apps/android`.
   - 사전 준비(1회): 서버에서 빌더 이미지를 생성한다 — `docker build -f apps/mobile/builder.Dockerfile -t jw-android-builder apps/mobile`.
     또한 `.env` 의 `JW_HOST_REPO` 에 서버의 리포 경로를 지정한다(미지정 시 빌드 버튼이 동작하지 않는다).
-  - 앱의 접속 주소와 앱 이름은 관리 › 앱 빌드 화면에서 지정한다(기본값: `APP_URL`, "Just Workspace").
+  - 앱의 접속 주소와 앱 이름은 관리 › 인프라 › 앱 빌드 화면에서 지정한다(기본값: `APP_URL`, "Just Workspace").
   - 앱 ID 는 주소의 호스트를 역순으로 배열하고 `.workspace` 를 덧붙인 값이다(`ws.example.com` → `com.example.ws.workspace`). 변경은 `.env` 의 `ANDROID_APP_ID` 로 한다.
     **배포 이후에는 변경하지 않는다** — 변경하면 별개의 앱으로 취급된다.
   - 서명 키는 최초 빌드 시 도커 볼륨 `jw-android-signing` 에 생성되어 이후 계속 사용된다. **이 키를 분실하면 기설치된 앱을 업데이트할 수 없다.**
-    워크스페이스의 내장 백업(관리 › 저장소·백업)은 이 볼륨을 포함한다.
+    워크스페이스의 내장 백업(관리 › 인프라 › 저장소·백업)은 이 볼륨을 포함한다.
 - **다운로드 안내 페이지**: `/api/apps`(Android QR + 데스크톱 설치 파일 링크). 대시보드의 "데스크톱·모바일 앱 설치" 항목이 이 페이지로 연결된다.
 
 ### 앱의 표시 화면
@@ -53,7 +53,7 @@ npx cap sync           # www + 네이티브 플러그인 동기화
 ```
 
 ### Android APK
-서버 빌드: 관리 › 앱 빌드의 "브랜드 APK 빌드"(빌더 이미지 `apps/mobile/builder.Dockerfile` — JDK 21 + Node 24 + Android SDK 36. 호스트에는 docker 만 필요하다. 사전 준비는 위 "연결 모델" 참조).
+서버 빌드: 관리 › 인프라 › 앱 빌드의 "브랜드 APK 빌드"(빌더 이미지 `apps/mobile/builder.Dockerfile` — JDK 21 + Node 24 + Android SDK 36. 호스트에는 docker 만 필요하다. 사전 준비는 위 "연결 모델" 참조).
 
 수동 빌드: JDK 21 + Android SDK(`platforms;android-36`, `build-tools;36.0.0`).
 ```bash

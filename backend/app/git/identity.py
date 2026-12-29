@@ -2,7 +2,7 @@
 
 Gitea 권한 주체(Sudo 대상)는 사용자명 문자열이 아니라 다음 두 가지 연결로만 정한다.
 
-  1. 명시 연결 — users.gitea_login. 관리자가 관리 › 사용자 › Git 계정 연결에서 정한다.
+  1. 명시 연결 — users.gitea_login. 관리자가 관리 › 사람·권한 › 사용자 › Git 계정 연결에서 정한다.
      기존 계정을 OIDC 로 나중에 이은 경우(Gitea external_login_user 만 있고 login_name 이 비어 있는 계정)는
      API 로 알아낼 방법이 없으므로 이 방식으로 연결한다.
   2. OIDC 자동 가입 — Gitea 계정의 login_name 이 워크스페이스 사용자 id(OIDC sub)이고 외부 인증 원본

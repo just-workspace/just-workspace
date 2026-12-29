@@ -23,9 +23,9 @@ Security vulnerabilities are not to be reported here — see SECURITY.md. Report
 
 ## 환경
 
-- **버전**: <!-- 관리 › 업데이트 또는 https://<접속 주소>/api/health 의 version. 소스에서 빌드한 경우 커밋 -->
+- **버전**: <!-- 관리 › 시스템 › 업데이트 또는 https://<접속 주소>/api/health 의 version. 소스에서 빌드한 경우 커밋 -->
 - **설치 방식**: <!-- 설치 마법사 / 응답 파일(무인 설치) / 수동 설치(docker compose) -->
-- **활성화된 구역 및 애드온**: <!-- 관리 › 구역. 예: 메일, 채팅, 문서 편집 -->
+- **활성화된 구역 및 애드온**: <!-- 관리 › 시스템 › 구역. 예: 메일, 채팅, 문서 편집 -->
 - **네트워크 구성 및 인증서**: <!-- 직접 연결 / 공유기(NAT) 하단 / 프록시 하단 · 자동 발급 / 업로드한 인증서 / 임시 인증서 -->
 - **파일 저장 위치**: <!-- 이 서버의 디스크 / NFS -->
 - **서버**: <!-- 배포판 및 버전, Docker Engine 버전(docker version), 메모리 -->
@@ -42,7 +42,7 @@ Security vulnerabilities are not to be reported here — see SECURITY.md. Report
 
 - 오류 화면에 "요청 번호"가 표시된 경우 해당 값을 함께 기재한다.
 - 설치 단계가 실패한 경우 화면의 "로그 다운로드" 또는 <설치 폴더>/state/logs/<단계>.log
-- 업데이트 문제는 관리 › 업데이트 › 기록에서 다운로드한 로그
+- 업데이트 문제는 관리 › 시스템 › 업데이트 › 기록에서 다운로드한 로그
 
 상세 내용: docs/operate.md 의 "로그"
 -->

@@ -147,7 +147,7 @@ DB 구조에는 버전 번호가 부여된다(`schema_migrations` 표, 코드가
 ### Git
 
 - Gitea 는 `/git/` 경로에서 제공되며 SSH 는 호스트의 2222 를 사용한다. DB 는 워크스페이스 PostgreSQL 내의 별도 데이터베이스(`gitea`)다.
-- nginx 는 `/git/` 요청마다 backend 의 `/api/internal/git/gate` 에 조회하여 관리 › 설정의 "Git 공개 설정"을 적용한다. 비공개이면 로그인한 사용자, 유효한 토큰, 로그인 절차에 필요한 경로만 통과한다. 공개 저장소의 익명 `git clone` 은 별도 설정으로 허용 여부를 정한다. 정적 자원과 Actions 러너 경로는 조회하지 않는다. backend 가 응답하지 않는 동안 브라우저와 API 는 503 을 받고, git 클라이언트의 요청은 Gitea 로 직접 전달된다.
+- nginx 는 `/git/` 요청마다 backend 의 `/api/internal/git/gate` 에 조회하여 관리 › 워크스페이스 › 일반의 "Git 공개 설정"을 적용한다. 비공개이면 로그인한 사용자, 유효한 토큰, 로그인 절차에 필요한 경로만 통과한다. 공개 저장소의 익명 `git clone` 은 별도 설정으로 허용 여부를 정한다. 정적 자원과 Actions 러너 경로는 조회하지 않는다. backend 가 응답하지 않는 동안 브라우저와 API 는 503 을 받고, git 클라이언트의 요청은 Gitea 로 직접 전달된다.
 - 로그인은 워크스페이스의 OpenID Connect 로 수행한다. backend 는 관리 토큰으로 Gitea API 를 호출한다.
 
 ### AI 도우미
@@ -162,7 +162,7 @@ backend 가 세션마다 일회용 브라우저 컨테이너를 기동하며, `r
 
 ## 플러그인
 
-`plugins/<이름>/` 의 `manifest.json`, backend 라우터, 프런트 번들로 구성되는 확장 모듈이다. backend 가 기동 시 탐색해 라우터를 등록하며, 프런트는 번들을 런타임에 로드한다. 관리 › 모듈·플러그인에서 패키지 파일을 업로드해 설치할 수도 있다. **플러그인은 backend 프로세스 내에서 서버 권한으로 실행된다.**
+`plugins/<이름>/` 의 `manifest.json`, backend 라우터, 프런트 번들로 구성되는 확장 모듈이다. backend 가 기동 시 탐색해 라우터를 등록하며, 프런트는 번들을 런타임에 로드한다. 관리 › 워크스페이스 › 모듈·플러그인에서 패키지 파일을 업로드해 설치할 수도 있다. **플러그인은 backend 프로세스 내에서 서버 권한으로 실행된다.**
 
 프런트 번들의 계약은 두 가지다: v2(React — 신규 플러그인의 기본, 견본은 `plugins/remote-desktop`)와 v1(Vue — 견본 `plugins/sample-notes`). manifest 의 `zones` 에 명시한 구역이 설치되어 있지 않으면 해당 플러그인은 등록되지 않는다.
 

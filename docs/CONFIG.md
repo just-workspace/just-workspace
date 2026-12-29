@@ -28,7 +28,7 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 | `JW_ZONES` | (비움 = 전체) | 설치된 구역(쉼표 구분): `mail` `chat` `calendar` `docs` `meetings` `git` `ai`, 애드온 `sso` `rbi`. 명시하지 않은 구역은 API 가 404 를 반환하며 메뉴에 표시되지 않는다. 선언은 `backend/app/zones.json` | 파생(`core,<구역들>`) |
 | `APP_URL` | `http://localhost` | 접속 주소(`https://<접속 주소>`). OAuth 발급자 주소로도 사용된다 | 파생 |
 | `DOMAIN` | `localhost` | 계정의 메일 주소에 사용되는 도메인(`<아이디>@DOMAIN`). 내장 메일인 경우 메일 도메인, 그 외에는 접속 주소 | 파생 |
-| `APP_NAME` | `Workspace` | 표시 이름(관리 › 브랜딩에서 변경한다) | 고정 |
+| `APP_NAME` | `Workspace` | 표시 이름(관리 › 워크스페이스 › 브랜딩에서 변경한다) | 고정 |
 | `DEBUG` | `false` | 디버그 | 고정 |
 | `STORAGE_VOLUME` | `ws-storage-data` | 파일 저장소 볼륨 이름. compose 는 이 볼륨을 기존 볼륨(`external`)으로 사용한다 | 고정 |
 | `STORAGE_MARKER_REQUIRED` | (비움) | `1` 이면 저장소 마커(`.jw-storage`)가 확인되지 않을 때 파일 쓰기를 503 으로 거부한다 | 고정(`1`) |
@@ -36,7 +36,7 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 | `JW_NET_PREFIX` | `172.28.0` | 내부 대역(/24)의 상위 세 옥텟 | 답변 |
 | `JW_REGISTRY` / `JW_VERSION` | `localhost` / `latest` | 자체 빌드 이미지의 저장소와 태그(`<JW_REGISTRY>/just-workspace-<이름>:<JW_VERSION>`) | 고정 |
 | `JW_APP_VERSION` | (비움) | 화면에 표시되는 제품 버전. 이미지에 내장된 값보다 우선한다 | 고정 |
-| `JW_INSTALLER_URL` / `JW_INSTALLER_KEY` | (비움) | backend 가 설치 관리자의 내부 API 를 호출하는 주소와 키. 비어 있으면 관리 › 구역·업데이트가 읽기 전용이다 | 고정 / 생성 |
+| `JW_INSTALLER_URL` / `JW_INSTALLER_KEY` | (비움) | backend 가 설치 관리자의 내부 API 를 호출하는 주소와 키. 비어 있으면 관리 › 시스템의 구역·업데이트가 읽기 전용이다 | 고정 / 생성 |
 | `JW_MIGRATE_ON_START` | (비움 = 활성) | `0` 이면 backend 가 기동 시 DB 스키마를 변경하지 않고 버전만 확인한다 — [data-safety.md](data-safety.md) | 수동 |
 | `BACKEND_WORKERS` | (비움) | backend 워커 수. 비우면 `min(8, max(2, 코어 수))` | 파생(메모리 6 GB 미만이면 2) |
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | (자동) | backend 워커 하나가 사용하는 DB 연결 수(상시 / 추가). 비우면 모든 워커의 합이 80 을 넘지 않게 정한다(PostgreSQL 의 `max_connections` 기본값 100). 외부 DB 의 상한이 더 작으면 지정한다 | 수동 |
@@ -72,7 +72,7 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 | `DATABASE_URL` | (비움) | 비우면 compose 가 위 세 값으로 구성한다. 외부 DB 를 사용하는 경우에만 기재한다 | 고정(비움) |
 | `REDIS_URL` | `redis://redis:6379/0` | compose 가 설정한다 | — |
 
-파일 저장 위치(이 서버의 디스크·NFS)는 변수가 아니라 저장소 볼륨의 생성 방식으로 결정된다([installer.md](installer.md) 8절). S3 호환 저장소는 관리 › 저장소·백업에서 설정한다.
+파일 저장 위치(이 서버의 디스크·NFS)는 변수가 아니라 저장소 볼륨의 생성 방식으로 결정된다([installer.md](installer.md) 8절). S3 호환 저장소는 관리 › 인프라 › 저장소·백업에서 설정한다.
 
 ### 관리자
 
@@ -92,7 +92,7 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 | `MAIL_MESSAGE_SIZE_LIMIT` | `104857600` | 메일 1통의 크기 상한(바이트) | 수동 |
 | `MAIL_DIRECTORY_MODE` | `off` | 내장 메일 서버가 사용자와 주소를 조회하는 위치. `off`: 메일 서버의 계정 파일, `on`: 워크스페이스 DB. **값만 변경하지 않는다** — 계정을 먼저 가져와야 한다([operate.md](operate.md#메일-디렉터리)) | 수동 |
 | `MAIL_SENDER_LOGIN_CHECK` | `on` | 내장 메일 서버의 제출(587/465) 발신자 검사. 인증 사용자는 본인 주소와 본인이 대상인 별칭으로만 발송한다. `off` 이면 검사하지 않는다. 변경 후 메일 서버 컨테이너를 재생성한다 | 수동 |
-| `MAIL_SYSTEM_LOGINS` | `SMTP_USER` 값 | 발신자 검사에서 발신 주소를 제한하지 않는 로그인(쉼표 구분). 관리 › 메일 발송에서 계정을 변경하고 보낸이 주소를 계정과 다르게 지정한 경우 해당 계정을 추가한다. `MAIL_DIRECTORY_MODE=on` 이면 관리 › 메일 발송의 계정이 자동으로 포함된다 | 수동 |
+| `MAIL_SYSTEM_LOGINS` | `SMTP_USER` 값 | 발신자 검사에서 발신 주소를 제한하지 않는 로그인(쉼표 구분). 관리 › 인프라 › 메일 발송에서 계정을 변경하고 보낸이 주소를 계정과 다르게 지정한 경우 해당 계정을 추가한다. `MAIL_DIRECTORY_MODE=on` 이면 관리 › 인프라 › 메일 발송의 계정이 자동으로 포함된다 | 수동 |
 | `MAIL_POLL_CONCURRENCY` | `5` | 새 메일을 동시에 확인하는 메일 계정 수 | 수동 |
 | `MAIL_HEALTH_HOST` | (비움) | 서비스 상태가 점검할 외부 메일 서버(`host` 또는 `host:port`) | 수동 |
 | `MAIL_POLL_INTERVAL` | `120` | 새 메일 확인 주기(초). 외부 메일 계정과 내장 사서함에 적용된다 | 수동 |
@@ -160,12 +160,12 @@ echo '{"settings":{"push.extra_hosts":"push.example.org"}}' | docker compose exe
 
 | 변수 | 기본 | 설명 | 출처 |
 |---|---|---|---|
-| `BRAND_LOGO` / `BRAND_COLOR` | (비움) / `#3B82F6` | 로고 주소 · 테마 색(관리 › 브랜딩의 값이 우선한다) | 수동 |
+| `BRAND_LOGO` / `BRAND_COLOR` | (비움) / `#3B82F6` | 로고 주소 · 테마 색(관리 › 워크스페이스 › 브랜딩의 값이 우선한다) | 수동 |
 | `UPLOAD_MAX_SIZE_MB` | `5120` | 파일 1개의 업로드 상한(MB) | 수동 |
-| `JW_HOST_REPO` | (비움) | 관리 › 앱 빌드가 사용할 호스트의 리포 경로. 비우면 앱 빌드가 비활성화된다 | 수동 |
-| `ANDROID_APP_ID` | (비움 = 접속 주소에서 생성한다) | 관리 › 앱 빌드의 안드로이드 앱 ID — [apps/README.md](../apps/README.md) | 수동 |
+| `JW_HOST_REPO` | (비움) | 관리 › 인프라 › 앱 빌드가 사용할 호스트의 리포 경로. 비우면 앱 빌드가 비활성화된다 | 수동 |
+| `ANDROID_APP_ID` | (비움 = 접속 주소에서 생성한다) | 관리 › 인프라 › 앱 빌드의 안드로이드 앱 ID — [apps/README.md](../apps/README.md) | 수동 |
 | `GPU_HOST_IP` | (비움) | backend 컨테이너의 `host.docker.internal` 이 가리킬 주소(플러그인이 다른 장비의 서비스를 호출하는 경우) | 수동 |
-| `JW_SOURCE_URL` | (비움 = 원래 리포) | 화면의 "소스 코드" 링크가 가리키는 주소(http·https). 로그인 화면 바닥글, 설정 › 계정, 관리 › 서비스 상태에 표시되며 `/api/health` 의 `source_url` 로 제공된다. **수정본으로 서비스를 제공하는 경우 수정된 소스 코드의 주소로 변경한다**(AGPL-3.0-or-later 13조) | 설치 관리자에 지정한 값(`-e JW_SOURCE_URL`). 지정하지 않으면 해당 줄을 기록하지 않는다(= 원래 리포) |
+| `JW_SOURCE_URL` | (비움 = 원래 리포) | 화면의 "소스 코드" 링크가 가리키는 주소(http·https). 로그인 화면 바닥글, 설정 › 계정, 관리 › 시스템 › 서비스 상태에 표시되며 `/api/health` 의 `source_url` 로 제공된다. **수정본으로 서비스를 제공하는 경우 수정된 소스 코드의 주소로 변경한다**(AGPL-3.0-or-later 13조) | 설치 관리자에 지정한 값(`-e JW_SOURCE_URL`). 지정하지 않으면 해당 줄을 기록하지 않는다(= 원래 리포) |
 | `JW_SITE_CA_FILE` | `/etc/ssl/certs/jw-site-ca.pem` | backend 컨테이너 내의 파일 경로. 이 파일(PEM 인증서)이 존재하면 backend 가 기동 시 시스템 CA 번들에 추가해 `SSL_CERT_FILE` 로 사용한다 — 사설 CA 가 발급한 인증서를 사용하는 주소로의 HTTPS 요청을 신뢰하도록 구성하기 위함이다. `SSL_CERT_FILE` 을 직접 지정한 경우에는 변경하지 않는다 | 업로드한 인증서의 발급 CA 가 확인되는 경우 해당 파일을 이 경로에 마운트한다([installer.md](installer.md) 15절) |
 | `NETLAB_URL` | (비움) | 별도 출처의 실습 환경(NetLab) 주소(https). 설정하면 대시보드와 앱 다운로드 화면에 연결 항목이 표시된다 | 수동 |
 
@@ -249,12 +249,12 @@ docker compose exec backend python -m app.cli link-gitea <아이디> --login <�
 - `link-ldap` 은 로컬 계정을 LDAP 계정으로 전환하거나, 디렉터리에서 항목의 이름이 변경된 LDAP 계정의 DN 을 갱신할 때 사용한다. LDAP 로그인은 사용자명만 같은 로컬 계정에 연결하지 않는다(디렉터리에 같은 이름을 둔 다른 사람이 계정을 넘겨받는 것을 방지한다). 같은 사람임을 확인한 후 지정하면 다음 LDAP 로그인에서 연결된다. 거부된 로그인은 감사 기록에 `auth.ldap.link_refused` 로 남으며, 상세 내용의 `dn` 값을 그대로 사용한다. 이미 연결된 LDAP 계정은 조직 단위(OU)만 이동한 경우 자동으로 갱신된다.
 - `oauth-clients` 는 외부 AI 앱 등이 `/oauth/register` 로 스스로 등록한 클라이언트를 다룬다. 토큰을 한 번도 받지 않은 등록은 24시간 후(`OAUTH_DCR_UNUSED_TTL_HOURS`) 자동으로 삭제되며, 상한(`OAUTH_DYNAMIC_CLIENTS_MAX`, 기본 500)에 도달하면 10분(`OAUTH_DCR_EVICT_MIN_AGE_MINUTES`)이 지난 미사용분부터 대체된다.
 - `revoke-oidc-keys` 는 서명 키가 유출된 경우에 사용한다. 발급된 액세스 토큰이 즉시 무효가 되며 클라이언트는 리프레시 토큰으로 새 토큰을 받는다. 정기 교체(90일)는 자동으로 수행되므로 이 명령이 필요하지 않다.
-- `gitea-links`·`link-gitea` 는 Git 화면이 사용할 Gitea 계정을 확인하고 지정한다. 관리 › 사용자 › (사용자 메뉴) › Git 계정 연결과 동일하다. 연결의 규칙은 [operate.md](operate.md#git-계정-연결).
+- `gitea-links`·`link-gitea` 는 Git 화면이 사용할 Gitea 계정을 확인하고 지정한다. 관리 › 사람·권한 › 사용자 › (사용자 메뉴) › Git 계정 연결과 동일하다. 연결의 규칙은 [operate.md](operate.md#git-계정-연결).
 
 ## 4. `OAUTH_CLIENTS_JSON` — 정적 클라이언트
 
 backend 의 OAuth 제공자에 사전 등록하는 클라이언트 맵이다(Git 로그인 · claude.ai MCP 커넥터 등).
-외부 서비스의 로그인 연동은 관리 › 보안·SSL › SSO 앱에서 등록할 수 있으므로([operate.md](operate.md#sso-앱)) 이 변수는 화면에서 지정할 수 없는 항목
+외부 서비스의 로그인 연동은 관리 › 로그인·보안 › SSO 앱에서 등록할 수 있으므로([operate.md](operate.md#sso-앱)) 이 변수는 화면에서 지정할 수 없는 항목
 (`trusted`, `mcp:*` 스코프, `jwks`, `grant_types`, `resources`)이 필요한 경우에 사용한다. 화면으로 옮긴 항목은 등록부의 값이 우선한다.
 **동적 클라이언트 등록(DCR, RFC 7591)은 구현되어 있다** — discovery 가 `registration_endpoint`(`APP_URL/oauth/register`)를 광고하며,
 claude.ai 등의 MCP 클라이언트는 커넥터 URL 을 입력하고 로그인하면 자동 등록된다. 동적 클라이언트는 `mcp:read` 전용 및 https 정확 일치

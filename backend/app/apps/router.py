@@ -248,7 +248,7 @@ async def build_status(user: User = Depends(require_admin), db: AsyncSession = D
     return await _build_state(db)
 
 
-# ─── 배포 산출물(관리 › 앱 빌드 "빌드" 목록) ───
+# ─── 배포 산출물(관리 › 인프라 › 앱 빌드 "빌드" 목록) ───
 _ARTIFACTS = (
     # platform, 파일명(storage_root/apps/), 공개 다운로드 주소
     ("android", "workspace-android.apk", "/api/apps/android"),

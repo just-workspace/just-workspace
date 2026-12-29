@@ -52,8 +52,8 @@ const want = name => !opt.only || opt.only === name
   expect('관리자 로그인', login === 200, String(login))
 
   if (want('cert')) {
-    console.log('== 관리 › 보안 — 인증서 카드 ==')
-    await page.goto(base + '/admin/security')
+    console.log('== 관리 › 로그인·보안 › SSL 인증서 — 인증서 카드 ==')
+    await page.goto(base + '/admin/security/ssl')
     const card = page.locator('[data-testid=cert-card]')
     await card.waitFor({ state: 'visible', timeout: 60000 })
     const before = (await api('/api/admin/system/cert')).body
@@ -119,7 +119,7 @@ const want = name => !opt.only || opt.only === name
   }
 
   if (want('zones')) {
-    console.log('== 관리 › 구역 — 연동 보류 · 작업 목록 · 검증된 버전 ==')
+    console.log('== 관리 › 시스템 › 구역 — 연동 보류 · 작업 목록 · 검증된 버전 ==')
     await page.goto(base + '/admin/zones')
     await page.getByText('Git').first().waitFor({ state: 'visible', timeout: 60000 })
     const zones = (await api('/api/admin/system/zones')).body
@@ -147,7 +147,7 @@ const want = name => !opt.only || opt.only === name
   }
 
   if (want('storage')) {
-    console.log('== 관리 › 저장소 — 상태 카드 ==')
+    console.log('== 관리 › 인프라 › 저장소·백업 — 상태 카드 ==')
     await page.goto(base + '/admin/storage')
     const card = page.locator('[data-testid=storage-status]')
     await card.waitFor({ state: 'visible', timeout: 60000 })

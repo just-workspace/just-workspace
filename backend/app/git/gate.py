@@ -1,4 +1,4 @@
-"""/git/(Gitea 웹·API·git HTTP) 공개 범위 관문 — 관리 › 설정 › Git 공개 설정(general.git_visibility)을 강제한다.
+"""/git/(Gitea 웹·API·git HTTP) 공개 범위 관문 — 관리 › 워크스페이스 › 일반의 Git 공개 설정(general.git_visibility)을 강제한다.
 
 이 설정이 로그인 화면의 바로가기 단추에만 적용되면 "비공개(로그인 후에만 접근)"에서도 익명 사용자가 /git/explore/users ·
 /git/api/v1/users/search 로 계정 목록(로그인명·실명)과 공개 저장소를 열람할 수 있다.

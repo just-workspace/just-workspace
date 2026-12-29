@@ -10,10 +10,10 @@
 화면 방식은 대상별로 두 가지를 지원한다 — **픽셀**(KasmVNC 화면, §1~5)과 **미러**(원격 페이지를 폐쇄형 어휘로 재구성, §6). 미러 대상은 사용자가 세션 단위로 픽셀 방식으로 전환할 수 있다.
 
 격리 브라우저는 **워크스페이스와 다른 출처**(`RBI_PUBLIC_ORIGIN`, 예: `https://rbi.example.com`)의 단독 전체 화면 앱이다(§7). 워크스페이스 셸에는 포함되지 않는다 —
-사용자는 해당 주소로 직접 접속하고(또는 사용자 메뉴 "격리 브라우저 열기"), 관리자는 관리 › 격리 브라우저에서 관리한다. 대상의 출구 허용 목록은 관리 화면에서 추가한 대상을 기준으로 **동적으로** 생성된다(§8).
+사용자는 해당 주소로 직접 접속하고(또는 사용자 메뉴 "격리 브라우저 열기"), 관리자는 관리 › 인프라 › 격리 브라우저에서 관리한다. 대상의 출구 허용 목록은 관리 화면에서 추가한 대상을 기준으로 **동적으로** 생성된다(§8).
 
 별도의 Kasm Workspaces 설치가 아닌 워크스페이스의 **내장 기능**이다(`backend/app/rbi`). 설치 단위는 애드온 구역 "격리 브라우저"(`rbi`)이며,
-해당 구역의 모듈 `rbi` 는 초기 상태가 비활성이다 — 구역 설치 후 관리 › 모듈·플러그인에서 활성화한다(§5).
+해당 구역의 모듈 `rbi` 는 초기 상태가 비활성이다 — 구역 설치 후 관리 › 워크스페이스 › 모듈·플러그인에서 활성화한다(§5).
 
 **전제 조건**: 전용 출처로 사용할 호스트 이름(`rbi.` 로 시작)과 해당 이름의 HTTPS 인증서가 추가로 필요하다 — 본 문서는 워크스페이스 전단의
 리버스 프록시(프런트 프록시)가 TLS 를 종단하는 구성을 기준으로 기술한다. 앱 서버는 리눅스여야 한다(호스트 iptables·도커 브리지 사용). 세션 1개당 CPU 2개·메모리 2 GB 까지 사용한다.
@@ -86,7 +86,7 @@ backend ── 켜진 대상의 출구 ── allow.txt(rbi-allow 볼륨) ──
 | 외부 → 세션 컨테이너 | 6901 은 `172.28.0.1`(workspace 브리지 게이트웨이)에만 게시한다. `WS-RBI`: ws-nginx(172.28.0.2) 출발지의 NEW 만 통과, 그 외 DROP. LAN·다른 컨테이너에서 게시 포트로 접근하면 DNAT 후 FORWARD 에서 DROP 된다(타임아웃으로 관측된다) |
 | 세션 시작 | 사이드카 하트비트(`/run/rbi-guard/state.json`, 180초 이내, 동일 브리지, ok=true)가 유효하지 않으면 **시작 거부**(503). `RBI_REQUIRE_GUARD=false` 는 시험용이다 |
 | 컨테이너 자체 | 비루트·읽기 전용·cap 없음·no-new-privileges·자원 상한·pids 상한. 홈은 tmpfs 이므로 세션 종료와 함께 소멸한다 |
-| 감사 | `rbi.session.start / start_failed / stop / mode`, `rbi.target.create / update / delete`, `rbi.allow.add / remove`(출구 증감), `rbi.site.login`(rbi 출처 로그인) (관리 › 접근 로그) |
+| 감사 | `rbi.session.start / start_failed / stop / mode`, `rbi.target.create / update / delete`, `rbi.allow.add / remove`(출구 증감), `rbi.site.login`(rbi 출처 로그인) (관리 › 시스템 › 접근 로그) |
 
 권한: 대상별로 `allowed_user_ids`·`allowed_group_ids` 를 지정한다. **둘 다 비어 있으면 관리자만** 접근할 수 있다(모듈 grant 의 "비어 있으면 전체 허용" 과 반대 — 기본 거부).
 모듈 `rbi` 가 비활성 상태이면 사용자 API 전체가 403 을 반환한다.
@@ -184,7 +184,7 @@ POST   /api/rbi/sessions/{id}/mode      {mode}
 4. `docker compose up -d backend frontend-react rbi-netfilter` (backend 는 `rbi-guard`·`rbi-allow` 마운트로 인해 재생성된다).
 5. `nginx/nginx.conf` 를 수정한 경우(예: 전용 출처 호스트가 `rbi.` 로 시작하지 않아 `server_name` 을 변경한 경우) `docker compose restart nginx` 를 실행한다 —
    단일 파일 bind 마운트이므로 reload 로는 변경 내용이 반영되지 않는다.
-6. 관리 › 모듈·플러그인에서 **격리 브라우저** 활성화 → 관리 › 격리 브라우저: "격리 규칙 적용됨" 확인 → 대상 추가(예: 식별자 `lab`, 주소 `http://192.168.10.30`) → 허용 그룹/사용자 지정.
+6. 관리 › 워크스페이스 › 모듈·플러그인에서 **격리 브라우저** 활성화 → 관리 › 인프라 › 격리 브라우저: "격리 규칙 적용됨" 확인 → 대상 추가(예: 식별자 `lab`, 주소 `http://192.168.10.30`) → 허용 그룹/사용자 지정.
 7. 확인: 세션 1개를 열어 대상 화면이 표시되는지, 관리 화면 "활성 세션" 에 표시되는지, 종료 후 `docker ps` 에 `ws-rbi-s-*` 가 남아 있지 않은지 확인한다. 격리는 §3 의 절차로 검증한다.
 
 네트워크 `ws-rbi`(브리지 `br-wsrbi`)는 백엔드가 최초 세션 시점에 `docker network create --subnet 172.31.200.0/24 --ip-range 172.31.200.128/25 --gateway 172.31.200.1
@@ -207,10 +207,10 @@ POST   /api/rbi/sessions/{id}/mode      {mode}
 | "격리 규칙이 확인되지 않아 세션을 시작하지 않습니다" | `docker compose logs rbi-netfilter` — `ok=1` 이어야 한다. 브리지가 없으면 최초 세션이 생성한다(15초 이내에 규칙 반영). 하트비트 파일: `docker run --rm -v ws-rbi-guard:/g alpine cat /g/state.json` |
 | 세션 503 "KasmVNC 가 45초 안에 듣기 시작하지 않았습니다" | 이미지 사전 pull 여부, 호스트 메모리. `docker logs ws-rbi-s-<sid12>` 는 reaper 의 삭제 전 30초 이내에만 조회 가능 |
 | 화면이 "서버 연결에 실패했습니다" | 스트림 URL 의 `path=rbi/<sid>/websockify` 포함 여부. nginx 로그의 `/rbi/<sid>/websockify` 응답이 101 인지 여부. 프런트 프록시의 WebSocket 전달 여부 |
-| 403 | 다른 사용자·만료·종료된 세션. 관리 › 접근 로그의 `rbi.*` |
+| 403 | 다른 사용자·만료·종료된 세션. 관리 › 시스템 › 접근 로그의 `rbi.*` |
 | 세션이 수 분 내에 종료됨 | 대상의 유휴 분 설정이 짧음 — 뷰어가 없는 시간도 산입된다(시작 직후 열지 않은 경우) |
 
-규칙 제거(긴급): `docker compose stop rbi-netfilter`(SIGTERM 수신 시 체인·점프 제거) — 기동 중인 세션은 출구 제한이 해제되므로 사전에 `관리 › 격리 브라우저` 에서 강제 종료한다.
+규칙 제거(긴급): `docker compose stop rbi-netfilter`(SIGTERM 수신 시 체인·점프 제거) — 기동 중인 세션은 출구 제한이 해제되므로 사전에 `관리 › 인프라 › 격리 브라우저` 에서 강제 종료한다.
 
 ## 6. 미러 모드(DOM 재구성, `mode = mirror`)
 
@@ -284,7 +284,7 @@ POST /api/admin/rbi/targets · PUT …/{id}   {…, mode: "pixel"|"mirror"}
 1. 이미지: `docker compose --profile rbi-build build rbi-mirror` (또는 `sh rbi/mirror/build-image.sh`) → `localhost/just-workspace-rbi-mirror:latest`(약 1.6 GB).
    이미지 이름이 다른 경우 `.env` 에 `RBI_MIRROR_IMAGE` 를 지정한다. compose 의 `rbi-mirror` 항목은 빌드 전용(entrypoint `true`, 네트워크 없음)이므로 `up` 대상이 아니다.
 2. 업로드를 허용하는 대상인 경우 프런트 프록시의 `client_max_body_size` 가 50m 이상인지 확인한다.
-3. 관리 › 격리 브라우저 › 대상 편집 → **화면 방식: 미러** → 저장. 다음 세션부터 적용된다(기동 중인 세션은 변경되지 않는다).
+3. 관리 › 인프라 › 격리 브라우저 › 대상 편집 → **화면 방식: 미러** → 저장. 다음 세션부터 적용된다(기동 중인 세션은 변경되지 않는다).
 4. 확인: 세션 열기 → 신뢰 바 "연결됨" 표시 · 글자 선명도 · 한글 입력 · `docker ps` 의 `ws-rbi-s-*` 이미지가 `just-workspace-rbi-mirror` 인지 여부 · 종료 후 컨테이너 삭제 여부.
 
 이미지 갱신: Chromium·폰트·베이스는 Dockerfile `ARG` 로 고정한다(`NODE_IMAGE` 다이제스트, `CHROMIUM_VERSION`, `FONTS_*`, `IPROUTE2`, `CA_CERTS`).
@@ -331,7 +331,7 @@ https://example.com
    /rbi-login                      → backend /api/rbi/site/sso   (SSO 홉 워크스페이스 쪽)
    /rbi                            → 런처(새 탭으로 rbi 출처, 대상 딥 링크 ?target=<key>) — 레일·모바일 탭·팔레트에는 없다
    /rbi/<sid>/                     → 없음(스트림 경로 없음 — SPA 404)
-   /admin/rbi                      → 관리(관리 메뉴의 "격리 브라우저" 묶음)
+   /admin/rbi                      → 관리(관리 › 인프라)
 ```
 
 ### SSO 홉
@@ -408,7 +408,7 @@ ws-nginx 는 80 포트에서 평문으로 수신한다. TLS 는 프런트 프록
 확인:
 - `docker run --rm -v ws-rbi-allow:/a alpine cat /a/allow.txt` → 활성 대상의 `IP:80`·`IP:443`
 - `docker run --rm -v ws-rbi-guard:/g alpine cat /g/state.json` → `"ok":true`, `allow` 에 위 항목, `rejected:[]`
-- 관리 › 격리 브라우저 "격리 규칙 상태" — 대기 없음, 전용 출처 표시
+- 관리 › 인프라 › 격리 브라우저 "격리 규칙 상태" — 대기 없음, 전용 출처 표시
 - 브라우저 `https://rbi.example.com` → 워크스페이스 로그인(로그인 상태인 경우 생략) → 대상 → 세션
 - `https://rbi.example.com/api/auth/me` → 404, `https://example.com/rbi/<sid>/view` → 세션으로 연결되지 않음
 
@@ -424,7 +424,7 @@ ws-nginx 는 80 포트에서 평문으로 수신한다. TLS 는 프런트 프록
 
 ## 8. 동적 출구 허용 목록
 
-관리 › 격리 브라우저에서 대상을 추가하면 `.env` 수정·재시작 없이 netfilter 규칙에 반영된다.
+관리 › 인프라 › 격리 브라우저에서 대상을 추가하면 `.env` 수정·재시작 없이 netfilter 규칙에 반영된다.
 
 ```
 관리자 저장 ─► egress.compute_egress(검증 · 이름 → IPv4 고정) ─► rbi_targets.egress

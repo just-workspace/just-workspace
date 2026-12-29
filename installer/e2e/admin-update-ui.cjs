@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 관리 › 업데이트 화면을 조작하여 업데이트 1회를 끝까지 수행한다 — 화면 → backend → 설치 관리자 내부 API 경로를 실제로 경유한다.
+ * 관리 › 시스템 › 업데이트 화면을 조작하여 업데이트 1회를 끝까지 수행한다 — 화면 → backend → 설치 관리자 내부 API 경로를 실제로 경유한다.
  * 수신 가능한 버전이 있는 서버에서 실행한다(모의 릴리스 환경은 scenarios/u-update.sh).
  *
  *   node admin-update-ui.cjs --url https://ws.e2e.example --addr 192.168.10.20 --password-file <파일>

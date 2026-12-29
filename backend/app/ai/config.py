@@ -741,7 +741,7 @@ async def ai_execute_tool(db, name: str, args: dict, user: User, *, provider_ext
         return {"ok": False, "error": f"도구 '{name}'는 AI에 허용되지 않았습니다(관리자 설정)"}
     if not tool_enabled_by_prefs(name, (await get_user_ai_prefs(db, user.id))["tools"]):
         logger.info("[ai-tool][deny:user-pref] user=%s tool=%s", user.id, name)
-        return {"ok": False, "error": f"도구 '{name}'는 내 AI 설정에서 꺼져 있습니다(설정 › AI)"}
+        return {"ok": False, "error": f"도구 '{name}'는 내 AI 설정에서 꺼져 있습니다(설정 › AI 설정)"}
     if name in DATA_TOOLS and provider_external:
         if not gov["external_allow_data"]:
             logger.info("[ai-tool][deny:external] user=%s tool=%s", user.id, name)

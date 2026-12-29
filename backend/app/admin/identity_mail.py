@@ -158,7 +158,7 @@ async def send_identity_mail(user_id: str, data: SendIn, request: Request, admin
         await asyncio.to_thread(admin_settings.send_system_email, cfg, msg)
     except Exception as e:  # noqa: BLE001
         logger.warning("[identity-mail] 발송 실패(user=%s): %s", user.id, e)
-        raise HTTPException(status_code=502, detail="메일을 보내지 못했습니다. 관리 › 메일 발송의 설정을 확인하십시오") from None
+        raise HTTPException(status_code=502, detail="메일을 보내지 못했습니다. 관리 › 인프라 › 메일 발송의 설정을 확인하십시오") from None
     await audit.log_action(db, admin.id, AUDIT_ACTION, "user", user.id,
                            {"username": user.username, "to": to, "subject": subject}, _client_ip(request))
     return {"message": f"신원 확인 메일을 보냈습니다: {to}"}

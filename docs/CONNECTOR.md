@@ -102,7 +102,7 @@ Every `tools/list` and `tools/call` is filtered for the user the token belongs t
   switched the module off, its tools are hidden. A tool that is not in the map
   is hidden.
 - **Group permissions** — if a module is granted only to certain groups
-  (관리 › 그룹), only those users see its tools.
+  (관리 › 사람·권한 › 그룹), only those users see its tools.
 - **Scope** — a token with `mcp:read` lists read tools; one that also has
   `mcp:write` lists both (except on the read-only URL).
 - **Data access** — a tool acts as the user. It returns only what that user
@@ -137,8 +137,8 @@ Write tools are never executed directly. Each call goes through
 - Low-risk writes report an undo action; the user can undo from the approval
   inbox for 10 minutes.
 - Every write request, approval, rejection and undo is recorded
-  (관리 › AI 운영 › 쓰기 현황 · 감사 로그).
-- **Administrator switch**: 관리 › AI 운영 › 정책 › "AI 커넥터에 쓰기 허용"
+  (관리 › AI › AI 운영 › 쓰기 현황 · 감사 로그).
+- **Administrator switch**: 관리 › AI › AI 운영 › 정책 › "AI 커넥터에 쓰기 허용"
   (on by default). When off, connectors and personal tokens are read-only: new
   dynamic clients and tokens cannot obtain `mcp:write`, and already-connected
   connectors with write access only read. The built-in AI assistant's own writes are

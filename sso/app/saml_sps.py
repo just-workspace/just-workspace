@@ -2,7 +2,7 @@
 
 출처는 두 곳이다.
   .env          환경 변수 SAML_SPS_JSON. backend 의 OAUTH_CLIENTS_JSON 과 동일한 정적 등록 방식이다
-  관리 화면     backend 의 sso_apps 표(관리 › 보안·SSL › SSO 앱). 읽기 전용으로 조회하며 .env 의 같은 항목보다 우선한다
+  관리 화면     backend 의 sso_apps 표(관리 › 로그인·보안 › SSO 앱). 읽기 전용으로 조회하며 .env 의 같은 항목보다 우선한다
 항목의 형식은 같다. SAML_SPS_JSON 에는 SP entityID 를 키로 하는 JSON 객체를 지정한다. 전체 키는 sso/README.md 참고.
 
     {

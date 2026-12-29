@@ -551,7 +551,7 @@ async def upload_file(
 ):
     max_mb, max_bytes = await _upload_max_bytes(db)
     vp, real_dir, a = await _upload_target(db, path, user)
-    # 사용자 기본 할당(관리 › 저장소·백업) — 선언 크기로 사전 검사하고, 기록 중에도 초과하면 중단한다
+    # 사용자 기본 할당(관리 › 인프라 › 저장소·백업) — 선언 크기로 사전 검사하고, 기록 중에도 초과하면 중단한다
     from app.files import quota as file_quota
     q_user, q_vp = await _quota_subject(db, a, user)
     room = await file_quota.ensure_room(db, q_user, q_vp, size)

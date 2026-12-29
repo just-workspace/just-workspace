@@ -67,7 +67,7 @@ releases/<버전>/manifest.json   releases/<버전>/manifest.json.sig
 | `installer_bundle` | 설치 관리자 번들(compose·템플릿 집합)의 주소·크기·SHA-256 — **예약 항목**. 현재는 `null` 이다: 번들은 설치 관리자 **이미지**(`images.installer`)에 포함되어 있으며, 업데이트는 해당 이미지에서 추출하여 사용한다 |
 | `apps[]` | 앱 설치 파일: `kind`(`windows-desktop`, `android`), `filename`, `size`, `sha256`, `url` |
 | `offline_bundle` | 오프라인 번들의 주소·크기·SHA-256. 없으면 `null` |
-| `changelog` | 변경 내용(마크다운). 관리 › 업데이트의 해당 버전 항목에 표시된다. 리포의 `CHANGELOG.md` 에서 해당 버전의 절만 싣는다([변경 내용](#변경-내용)) |
+| `changelog` | 변경 내용(마크다운). 관리 › 시스템 › 업데이트의 해당 버전 항목에 표시된다. 리포의 `CHANGELOG.md` 에서 해당 버전의 절만 싣는다([변경 내용](#변경-내용)) |
 | `plugin_api` | 플러그인 호환 범위 — **예약 항목**. 현재는 `null` |
 | `download_bytes` | **선택.** pull 대상 이미지(자체 빌드 이미지 + 외부 이미지 전체)의 압축 크기 합(바이트, 0 이상의 정수). 값을 알 수 없는 경우 `null` 이 아니라 **키 자체를 포함하지 않는다** — 수신 측은 해당 항목을 표시하지 않는다 |
 

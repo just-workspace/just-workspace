@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 설치 후 관리 화면(관리 › 구역)에서 구역을 활성화·비활성화한다 — 화면 → backend → 설치 관리자 내부 API 경로를 실제로 경유한다.
+ * 설치 후 관리 화면(관리 › 시스템 › 구역)에서 구역을 활성화·비활성화한다 — 화면 → backend → 설치 관리자 내부 API 경로를 실제로 경유한다.
  * 최소 프리셋으로 설치된 서버에서 실행한다: 채팅 활성화 → Git 활성화(검증된 버전) → 채팅 비활성화.
  *
  *   node admin-zones-ui.cjs --url https://ws.e2e.example --addr 192.168.10.20 --password-file <파일> [--out <폴더>] [--chrome <경로>]
@@ -108,7 +108,7 @@ const expect = (n, c, d) => (c ? ok(n) : bad(n, d))
   }
 
   await open()
-  ok('관리 › 구역 화면이 열린다(목록은 backend 가 설치 관리자에게서 받는다)')
+  ok('관리 › 시스템 › 구역 화면이 열린다(목록은 backend 가 설치 관리자에게서 받는다)')
   const listing = await api('/api/admin/system/zones')
   expect('설치 관리자에 닿는다(installer.available)', listing.body && listing.body.installer && listing.body.installer.available === true, JSON.stringify(listing.body && listing.body.installer))
   await snap('zones')

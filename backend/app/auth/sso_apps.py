@@ -2,7 +2,7 @@
 
 앱의 출처와 우선순위
   내장(BUILTIN_CLIENTS)  데스크톱 앱. 등록부로 덮어쓸 수 없다
-  등록부(sso_apps 표)    관리 › 보안·SSL › SSO 앱에서 등록하거나 .env 에서 가져온 앱
+  등록부(sso_apps 표)    관리 › 로그인·보안 › SSO 앱에서 등록하거나 .env 에서 가져온 앱
   .env                  OAUTH_CLIENTS_JSON·SAML_SPS_JSON. 가져오기 전에는 이전과 같이 동작하며 화면에서는 조회만 할 수 있다
   동적 등록              AI 앱 등이 /oauth/register 로 등록한 클라이언트
 등록부에 같은 client_id·entity_id 가 있으면 .env 의 항목을 사용하지 않는다. 끈 앱도 .env 의 항목을 가린다.

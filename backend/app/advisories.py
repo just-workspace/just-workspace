@@ -123,12 +123,12 @@ def describe(item: dict) -> tuple[str, str]:
     if item["key"] == "mail_sender_login":
         return ("시스템 메일이 거부될 수 있습니다",
                 f"발송 계정({v['login']})이 보낸이 주소({v['from']})로 발송할 수 없어 초대·비밀번호 재설정 메일이 거부됩니다. "
-                f"관리 › 메일 발송에서 보낸이 주소를 발송 계정과 같게 변경하거나, .env 에 MAIL_SYSTEM_LOGINS={v['logins']} 를 "
+                f"관리 › 인프라 › 메일 발송에서 보낸이 주소를 발송 계정과 같게 변경하거나, .env 에 MAIL_SYSTEM_LOGINS={v['logins']} 를 "
                 "추가하고 메일 서버 컨테이너를 재생성하십시오. 보낸이 주소가 발송 계정의 별칭이면 조치하지 않아도 됩니다.")
     if item["key"] == "mail_sender_directory":
         return ("시스템 메일이 거부될 수 있습니다",
                 f"발송 계정({v['login']})이 보낸이 주소({v['from']})로 발송할 수 없어 초대·비밀번호 재설정 메일이 거부됩니다. "
-                "관리 › 메일 발송에서 보낸이를 발송 계정의 주소나 개인 사서함이 아닌 이 서버 도메인의 주소로 변경하십시오.")
+                "관리 › 인프라 › 메일 발송에서 보낸이를 발송 계정의 주소나 개인 사서함이 아닌 이 서버 도메인의 주소로 변경하십시오.")
     if item["key"] == "mail_directory_mismatch":
         return ("메일 디렉터리 방식이 일치하지 않습니다",
                 f"backend 는 {v['backend']}, 메일 서버는 {v['mailserver']} 방식으로 동작하고 있어 새 사용자의 메일이 거부될 수 있습니다. "

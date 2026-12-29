@@ -146,7 +146,7 @@ OFFICE_PUT_MARK = ".office_put"
 
 
 async def office_snapshot_interval_min(db: AsyncSession) -> int:
-    """편집기 저장 시 이전 버전을 남기는 최소 간격(분). 0 이면 저장마다 남긴다. 관리 › 일반 설정에서 지정한다."""
+    """편집기 저장 시 이전 버전을 남기는 최소 간격(분). 0 이면 저장마다 남긴다. 관리 › 워크스페이스 › 일반 설정에서 지정한다."""
     try:
         from app.admin.settings import get_setting
         raw = await get_setting(db, KEY_OFFICE_SNAPSHOT_MIN)

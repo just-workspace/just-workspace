@@ -1,4 +1,4 @@
-"""관리 › SCIM 프로비저닝 API(관리자 전용).
+"""관리 › 사람·권한 › SCIM 프로비저닝 API(관리자 전용).
 
 - GET    /api/admin/scim/targets              대상 목록(상태·건수 포함, 토큰은 has_token 만)
 - POST   /api/admin/scim/targets              대상 추가

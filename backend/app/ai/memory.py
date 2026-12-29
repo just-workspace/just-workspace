@@ -1,6 +1,6 @@
 """메모리 — AI 가 대화에서 기억하는 사용자 정보(선호·업무·사람).
 
-- 저장 경로는 두 가지: 설정 › AI › 메모리(직접 추가·수정)와 **내장 AI 전용 도구** ``memory_save``.
+- 저장 경로는 두 가지: 설정 › 메모리(직접 추가·수정)와 **내장 AI 전용 도구** ``memory_save``.
   본 도구는 WORKSPACE_TOOLS(=MCP 레지스트리)에 등록하지 않는다 — claude.ai 등 외부 커넥터에는 노출되지 않으며,
   내장 AI 채팅 루프(app.ai.router._chat_event_stream)가 이름으로 가로채어 직접 처리한다.
 - 비밀 거부: 비밀번호·토큰·API 키·개인키·주민등록번호·카드번호는 저장하지 않는다(app.ai.pii 패턴 + 비밀 단어 휴리스틱).
@@ -133,7 +133,7 @@ async def save(db: AsyncSession, uid: str, kind: str, text: str, source_conversa
             await db.commit()
         return same
     if len(rows) >= MAX_ITEMS:
-        raise MemoryError("too_large", f"메모리는 {MAX_ITEMS}개까지입니다 — 설정 › AI › 메모리에서 정리해 주세요")
+        raise MemoryError("too_large", f"메모리는 {MAX_ITEMS}개까지입니다 — 설정 › 메모리에서 정리해 주세요")
     m = AIMemory(user_id=uid, kind=kind, text=text, source_conversation_id=source_conversation_id)
     db.add(m)
     await db.commit()

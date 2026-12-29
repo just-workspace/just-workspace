@@ -517,7 +517,7 @@ async def login_post(request: Request, body: LoginRequest, db: AsyncSession = De
     order_raw = await _cfg.get(db, "auth.order", "local,ldap")
     order = [s.strip() for s in (order_raw or "local,ldap").split(",") if s.strip()]
 
-    # 로그인 보호 — 연속 실패 잠금(관리 › 보안·SSL). 비활성화 시 no-op.
+    # 로그인 보호 — 연속 실패 잠금(관리 › 로그인·보안 › 로그인 정책). 비활성화 시 no-op.
     pol = await security_policy.get_policy_cached(db)
     client = _sess_mod.client_ip(request)
     wait = await security_policy.check_lockout(pol, body.username, client)

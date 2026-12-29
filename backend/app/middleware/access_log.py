@@ -157,7 +157,7 @@ async def run_log_flusher() -> None:
 
 # 접속 기록 보관 기간(일). 대한민국의 개인정보의 안전성 확보조치 기준은 접속기록을 최소 1년(5만 명 이상·고유식별정보·
 # 민감정보 처리 시 2년) 보관하도록 규정한다. 이전에는 90일로 고정되어 있었다(감사 60).
-# 관리 › 보안에서 선택한다(app/admin/settings_ext.py).
+# 관리 › 로그인·보안 › 로그인 정책에서 선택한다(app/admin/settings_ext.py).
 RETENTION_KEY = "logs.access_retention_days"
 RETENTION_DEFAULT = 365
 RETENTION_CHOICES = (365, 730, 1095, 1825)

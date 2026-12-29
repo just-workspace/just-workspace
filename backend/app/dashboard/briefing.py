@@ -5,9 +5,9 @@
 
 AI 모듈을 그대로 사용한다.
 - 제공자: ai.config.resolve_provider_for_user(설정 › AI 기본 모델 — 개인 키·워크스페이스 기본·고급)
-- 거버넌스: 외부 상용 제공자인 경우 관리 › AI "외부 AI 개인데이터 허용"(external_allow_data)이 활성화되어 있어야 한다.
+- 거버넌스: 외부 상용 제공자인 경우 관리 › AI › AI 연결·모델 "외부 AI 개인데이터 허용"(external_allow_data)이 활성화되어 있어야 한다.
   비활성화 상태이면 브리핑을 생성하지 않는다(external_blocked).
-- 한도: 관리 › AI 하루 요청 한도(daily_limit)에 브리핑 생성도 합산한다(AI 채팅 질문 수 + 오늘 브리핑 생성 수).
+- 한도: 관리 › AI › AI 연결·모델 하루 요청 한도(daily_limit)에 브리핑 생성도 합산한다(AI 채팅 질문 수 + 오늘 브리핑 생성 수).
 - 동의: 카드의 [켜기]가 브리핑 전용 동의이다(사용자별 SystemSetting `ai.user.{id}.dash_briefing`, 언제든 비활성화 가능).
   AI 채팅 도구의 데이터 동의(`data_consent`)와는 분리한다 — 브리핑 활성화로 채팅 도구 권한이 확대되지 않도록 하기 위함이다.
 
@@ -293,7 +293,7 @@ async def _related_for(db: AsyncSession, user_id: str, title: str, limit: int = 
 
 
 async def _enforce_limit(db: AsyncSession, user: User) -> None:
-    """관리 › AI 하루 요청 한도 — AI 채팅 질문 수 + 최근 24시간 브리핑 생성 수."""
+    """관리 › AI › AI 연결·모델 하루 요청 한도 — AI 채팅 질문 수 + 최근 24시간 브리핑 생성 수."""
     limit = (await ai_config.get_ai_config(db))["governance"].get("daily_limit") or 0
     if limit <= 0:
         return

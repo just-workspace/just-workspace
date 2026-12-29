@@ -1,6 +1,6 @@
 """재인증(step-up) — 관리 작업과 계정 보안 작업 전에 최근 N분 이내의 본인 확인을 요구한다.
 
-정책(SystemSetting, 관리 › 보안):
+정책(SystemSetting, 관리 › 로그인·보안 › 로그인 정책):
   auth.stepup.enabled         true|false(기본 false)
   auth.stepup.window_minutes  유효 시간(분, 1~120, 기본 10)
   auth.stepup.admin           관리 API 전체에 적용(기본 true). 끄면 아래의 개별 작업에만 적용한다

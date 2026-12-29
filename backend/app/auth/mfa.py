@@ -199,7 +199,7 @@ def notify_break_glass(user, ip: str | None) -> None:
         "비상 계정 로그인",
         f"비상 계정 {user.username} 이(가) 비밀번호로 로그인했습니다. 비상 계정에는 Duo 2단계 인증과 비밀번호 로그인 차단이 적용되지 않습니다.\n\n"
         f"IP: {ip or '-'}\n시각: {when}\n\n"
-        "예정된 작업이 아니면 관리 › 사용자에서 해당 세션을 종료하고, 감사 기록(auth.duo.break_glass, auth.local_login.break_glass)을 확인한 후 "
+        "예정된 작업이 아니면 관리 › 사람·권한 › 사용자에서 해당 세션을 종료하고, 감사 기록(auth.duo.break_glass, auth.local_login.break_glass)을 확인한 후 "
         "해당 계정의 비밀번호를 변경하십시오.",
         user.id,
     )

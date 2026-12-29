@@ -81,10 +81,10 @@ Prerequisites (domain, ports, certificates, storage) and a description of each w
 
 All operational tasks are performed from the administration screen. Details are given in [docs/operate.md](docs/operate.md).
 
-- **Zones** — Admin › Zones (관리 › 구역).
-- **Updates** — Admin › Updates (관리 › 업데이트). Manual (default) or automatic, on the Stable or Beta channel. A backup is created immediately before each update, and a failed update is rolled back. Servers without internet access are updated from an offline bundle.
-- **Backups** — Admin › Storage & backup (관리 › 저장소·백업). A single backup file (`.jwbak`) is sufficient to migrate to a new server, using "Restore from backup" in the setup wizard.
-- **Certificates** — Certificates are reissued or replaced from the certificate card under Admin › Security & SSL (관리 › 보안·SSL).
+- **Zones** — Admin › System › Zones (관리 › 시스템 › 구역).
+- **Updates** — Admin › System › Updates (관리 › 시스템 › 업데이트). Manual (default) or automatic, on the Stable or Beta channel. A backup is created immediately before each update, and a failed update is rolled back. Servers without internet access are updated from an offline bundle.
+- **Backups** — Admin › Infrastructure › Storage & backup (관리 › 인프라 › 저장소·백업). A single backup file (`.jwbak`) is sufficient to migrate to a new server, using "Restore from backup" in the setup wizard.
+- **Certificates** — Certificates are reissued or replaced from the certificate card under Admin › Sign-in & security › SSL certificate (관리 › 로그인·보안 › SSL 인증서).
 
 ## Documentation
 

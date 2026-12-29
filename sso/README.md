@@ -8,7 +8,7 @@ backend 가 발급한 `ws_session` 쿠키를 검증하여 신원을 확인하고
 
 **설치 관리자로 설치한 경우**
 
-1. 관리 › 구역에서 부가 구역 "SSO·LDAP 제공"(`sso`)을 활성화한다(ws-sso 와 ws-ldap 이 함께 기동한다).
+1. 관리 › 시스템 › 구역에서 부가 구역 "SSO·LDAP 제공"(`sso`)을 활성화한다(ws-sso 와 ws-ldap 이 함께 기동한다).
 2. `<설치 폴더>/stack/.env` 의 `SAML_SPS_JSON` 에 SP 등록부를 기재한다(2절). 이 변수는 설치 관리자가 `.env` 를
    재작성할 때에도 유지된다 — 재작성 직전에 현재 `.env` 의 값을 보관값에 반영한다(`installer/app/render.py` 의 `MANUAL_ENV`).
 3. 컨테이너를 재생성하여 값을 반영한다.
@@ -39,7 +39,7 @@ backend 가 발급한 `ws_session` 쿠키를 검증하여 신원을 확인하고
 
 ## 2. SP 등록부
 
-SP 는 관리 › 보안·SSL › SSO 앱에서 등록한다. 등록과 변경은 10초 이내에 반영되며 재시작할 필요가 없다. 이 화면은 backend 의 `sso_apps`
+SP 는 관리 › 로그인·보안 › SSO 앱에서 등록한다. 등록과 변경은 10초 이내에 반영되며 재시작할 필요가 없다. 이 화면은 backend 의 `sso_apps`
 표에 저장하고 ws-sso 는 그 표를 읽기 전용으로 조회한다.
 
 `.env` 의 `SAML_SPS_JSON` 으로도 등록할 수 있다. 화면에 같은 entityID 가 있으면 화면의 값을 사용하며, 화면에서 끈 SP 는 `.env` 에 있어도

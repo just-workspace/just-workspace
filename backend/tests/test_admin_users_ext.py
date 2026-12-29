@@ -349,7 +349,7 @@ async def test_ssl_expiry_sources(monkeypatch, tmp_path):
 
 @pytest.mark.asyncio
 async def test_ssl_expiry_prefers_installer(monkeypatch, tmp_path):
-    """설치 관리자가 관리하는 설치 — 관리 › 보안의 인증서 카드와 동일한 출처(설치 관리자의 인증서 상태)를 우선 사용한다.
+    """설치 관리자가 관리하는 설치 — 관리 › 로그인·보안 › SSL 인증서의 인증서 카드와 동일한 출처(설치 관리자의 인증서 상태)를 우선 사용한다.
     backend 가 공개 주소로 접속할 수 없는 환경(헤어핀 NAT 없음)에서도 "확인 불가"가 되지 않는다."""
     import httpx
 
@@ -399,7 +399,7 @@ async def test_ssl_expiry_prefers_installer(monkeypatch, tmp_path):
 
 @pytest.mark.asyncio
 async def test_ssl_settings_effective_matches_ops_summary(db, monkeypatch, tmp_path):
-    """보안·SSL 화면(GET /settings/ssl)과 관리 개요(ops-summary)는 동일한 인증서 정보를 조회한다.
+    """SSL 인증서 화면(GET /settings/ssl)과 관리 개요(ops-summary)는 동일한 인증서 정보를 조회한다.
     업로드된 인증서가 없어도 리버스 프록시(SSL_CHECK_HOST)에서 읽은 인증서가 effective 로 반환된다."""
     na = datetime.now(timezone.utc) + timedelta(days=50, hours=1)
     info = {"not_after": na, "not_before": na - timedelta(days=90), "name": "ws.example.com", "issuer": "Let's Encrypt"}

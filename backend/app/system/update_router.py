@@ -1,4 +1,4 @@
-"""관리 › 업데이트 API.
+"""관리 › 시스템 › 업데이트 API.
 
 - `/api/admin/system/update/*`(관리자 전용): 설치 관리자의 업데이트 내부 API(`/internal/update/*`)를 대리 호출한다.
   업데이트의 실제 수행 주체는 설치 관리자이다 — 본 모듈은 권한을 확인하고, 수행 주체(`actor`)를 포함해 전달하며,
@@ -489,7 +489,7 @@ async def _notify_admins(db: AsyncSession, result: str, version: str | None, fro
         body = f"{version} 으로 업데이트했습니다." if version else None
     else:
         now = f"지금은 {from_version} 입니다. " if from_version else ""
-        body = f"{now}자동 업데이트는 중지되어 있습니다. 관리 › 업데이트에서 로그를 확인하고 다시 활성화하십시오."
+        body = f"{now}자동 업데이트는 중지되어 있습니다. 관리 › 시스템 › 업데이트에서 로그를 확인하고 다시 활성화하십시오."
     admin_ids = (await db.execute(
         select(User.id).where(User.is_admin == True, User.is_active == True)  # noqa: E712
     )).scalars().all()

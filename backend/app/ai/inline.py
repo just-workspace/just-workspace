@@ -6,7 +6,7 @@
 - **입력은 사용자 권한으로 조회한 것만 사용한다.** 메일은 메일 API 의 `get_message`(계정 소유·모듈·그룹 권한),
   채팅은 채널 권한 `message.read`, 회의는 회의 요약과 동일한 판정(호스트·초대 대상·채널 멤버)으로 조회한다.
   문서 교정은 편집기에 현재 있는 텍스트(사용자가 전송한 텍스트)만 대상으로 한다.
-- 모델은 사용자 기본 모델(`ai_config.resolve_provider_for_user`). 외부 상용 AI 인 경우 관리 › AI "외부 AI 개인데이터 허용"
+- 모델은 사용자 기본 모델(`ai_config.resolve_provider_for_user`). 외부 상용 AI 인 경우 관리 › AI › AI 연결·모델 "외부 AI 개인데이터 허용"
   이 활성화되어 있어야 하며(비활성화 시 external_blocked), 개인정보 마스킹(ai.gov.mask_pii, 기본 활성화)을 거친다.
 - 한도: 분당 호출(app.mcp.audit.check_rate — 도구 호출과 동일한 할당분) + 일일 요청 한도(daily_limit: 채팅 질문 + 화면 안 AI 호출).
 - 감사: audit_logs 에 action="ai_tool.call", tool="inline_<kind>", source="inline" — 인자 이름만 기록(값 금지).

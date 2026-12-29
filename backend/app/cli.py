@@ -549,7 +549,7 @@ def _cmd_link_ldap(args) -> int:
         return 1
     print(f"'{args.username}' 계정에 DN 을 지정했습니다"
           + (" — 다음 LDAP 로그인에서 LDAP 계정으로 전환됩니다" if source == "local" else ""))
-    print("계정을 다른 사람이 쓰고 있었을 가능성이 있으면 관리 › 사용자에서 강제 로그아웃하십시오(앱 비밀번호도 폐기됩니다)")
+    print("계정을 다른 사람이 쓰고 있었을 가능성이 있으면 관리 › 사람·권한 › 사용자에서 강제 로그아웃하십시오(앱 비밀번호도 폐기됩니다)")
     return 0
 
 

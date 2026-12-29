@@ -974,7 +974,7 @@ class ConfigTest(BaseModel):
 
 @router.post("/config/test")
 async def test_config(body: ConfigTest, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    """관리 › AI "워크스페이스 모델" 행의 상태 — 저장된 설정으로 모델 목록을 조회하고 소요 시간을 측정한다.
+    """관리 › AI › AI 연결·모델 "워크스페이스 모델" 행의 상태 — 저장된 설정으로 모델 목록을 조회하고 소요 시간을 측정한다.
 
     모델이 목록에 있으면 정상, 응답은 수신했으나 해당 모델이 없으면 not_found, 응답이 없으면 실패.
     """
@@ -1126,7 +1126,7 @@ async def put_my_settings(body: MyAISettingsUpdate, user: User = Depends(get_cur
 
 
 async def _enforce_daily_limit(db: AsyncSession, user: User) -> None:
-    """관리 › AI 한도 — 사용자당 일일 생성 횟수(질문·질문 수정·다시 만들기). 대화를 삭제해도 감소하지 않는다(app.ai.quota)."""
+    """관리 › AI › AI 연결·모델 한도 — 사용자당 일일 생성 횟수(질문·질문 수정·다시 만들기). 대화를 삭제해도 감소하지 않는다(app.ai.quota)."""
     limit = (await ai_config.get_ai_config(db))["governance"].get("daily_limit") or 0
     if limit <= 0:
         return
@@ -1136,7 +1136,7 @@ async def _enforce_daily_limit(db: AsyncSession, user: User) -> None:
 
 
 async def _prune_old_conversations(db: AsyncSession, user: User) -> None:
-    """관리 › AI 대화 보관 — 보관 기간이 경과한 사용자 본인의 대화를 삭제한다(목록 조회 시마다 수행)."""
+    """관리 › AI › AI 연결·모델 대화 보관 — 보관 기간이 경과한 사용자 본인의 대화를 삭제한다(목록 조회 시마다 수행)."""
     days = (await ai_config.get_ai_config(db))["governance"].get("retention_days") or 0
     if days <= 0:
         return
@@ -2043,7 +2043,7 @@ async def answer_question(qid: str, body: QuestionAnswerBody, user: User = Depen
     return {"question": ai_interact.public(rec), "mode": mode}
 
 
-# ─── 메모리(설정 › AI › 메모리) ───
+# ─── 메모리(설정 › 메모리) ───
 class MemoryBody(BaseModel):
     kind: str
     text: str

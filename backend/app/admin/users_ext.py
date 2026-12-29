@@ -719,10 +719,10 @@ def _split_host_port(v: str, default_port: int = 443) -> tuple[str, int]:
 
 async def ssl_expiry() -> dict:
     """{not_after, not_before, days_left, source, name, issuer}. 관리 개요(ops-summary)와
-    보안·SSL 화면(GET /settings/ssl 의 effective)이 동일한 값을 사용한다 — 두 화면 간 불일치 방지.
+    SSL 인증서 화면(GET /settings/ssl 의 effective)이 동일한 값을 사용한다 — 두 화면 간 불일치 방지.
     조회 순서(먼저 판독된 것 사용):
 
-    0. installer — 설치 관리자가 배치·관리하는 인증서(내부 API `GET /internal/cert`). 관리 › 보안의 인증서 카드와
+    0. installer — 설치 관리자가 배치·관리하는 인증서(내부 API `GET /internal/cert`). 관리 › 로그인·보안 › SSL 인증서의 인증서 카드와
                    `jw status` 가 사용하는 값과 동일하다. 설치 관리자 없이 구성한 설치이거나 프런트 프록시가 TLS 를
                    담당하는 설치(managed = false)는 해당하지 않는다
     1. file   — SSL_CERT_PATH(설정)로 지정한 인증서 파일

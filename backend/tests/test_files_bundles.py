@@ -694,7 +694,7 @@ async def test_policy_defaults_and_clamp(env):
 
 
 async def test_admin_settings_roundtrip(client, duo_env):
-    """관리 › 일반: 기본값 조회, 저장, 범위 검사."""
+    """관리 › 워크스페이스 › 일반: 기본값 조회, 저장, 범위 검사."""
     from tests.test_duo_mfa import _login
 
     await _login(client, await make_user(is_admin=True))

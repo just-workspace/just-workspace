@@ -376,8 +376,8 @@ def cmd_reinstall(args) -> int:
 RESTORE_ERRORS = {
     "not_installed": "설치가 완료된 서버에서만 사용할 수 있습니다. 새 서버로 이동하려면 설치 마법사의 \"백업에서 복원\"을 사용하십시오.",
     "apply_running": "설치가 진행 중입니다 — 완료된 후 다시 실행하십시오.",
-    "update_running": "업데이트 작업이 진행 중입니다 — 완료된 후 다시 실행하십시오(관리 › 업데이트).",
-    "zone_job_running": "구역 작업이 진행 중입니다 — 완료된 후 다시 실행하십시오(관리 › 구역).",
+    "update_running": "업데이트 작업이 진행 중입니다 — 완료된 후 다시 실행하십시오(관리 › 시스템 › 업데이트).",
+    "zone_job_running": "구역 작업이 진행 중입니다 — 완료된 후 다시 실행하십시오(관리 › 시스템 › 구역).",
     "backup_required": "백업을 지정하십시오 — 서버의 절대 경로, 또는 백업 볼륨 안의 이름(`jw restore --list`).",
     "backup_name_invalid": "백업 이름이 올바르지 않습니다.",
     "path_invalid": "경로가 올바르지 않습니다(절대 경로, `..`·특수 문자·시스템 폴더는 받지 않습니다).",
@@ -589,7 +589,7 @@ def cmd_update_key(args) -> int:
     print(f"추가했습니다: {name}  지문 {fingerprint}")
     print("이 지문이 릴리스를 내는 쪽이 알린 것과 같은지 확인하십시오. 설치 폴더에 키가 있으면 이미지에 포함된 키는 사용하지 않습니다.")
     _print_keys(svc)
-    print("다음 확인(여섯 시간마다, 또는 관리 › 업데이트의 \"지금 확인\")부터 사용됩니다.")
+    print("다음 확인(여섯 시간마다, 또는 관리 › 시스템 › 업데이트의 \"지금 확인\")부터 사용됩니다.")
     return 0
 
 
@@ -624,7 +624,7 @@ def cmd_update_channel(args) -> int:
     # 채널이 변경되면 이전 채널에서 기록한 순번·확인 결과는 무효이다(새 채널의 순번이 더 낮을 수 있음)
     (svc.store.dir / "update" / "check.json").unlink(missing_ok=True)
     print(f"채널 주소: {rel.channel_base_url(svc.store.dir)}")
-    print("이전 채널에서 기억해 둔 확인 결과와 순번을 삭제했습니다. 다음 확인(관리 › 업데이트의 \"지금 확인\")부터 사용됩니다.")
+    print("이전 채널에서 기억해 둔 확인 결과와 순번을 삭제했습니다. 다음 확인(관리 › 시스템 › 업데이트의 \"지금 확인\")부터 사용됩니다.")
     if not rel.key_files(svc.store.dir):
         print("공개 키가 없습니다 — 이 채널의 공개 키를 추가하십시오: jw update-key add <파일>")
     return 0

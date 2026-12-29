@@ -1,6 +1,33 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 
-const { normalizeLabel, normalizeDeviceList } = await import('~/composables/useMediaDevices')
+const { normalizeLabel, normalizeDeviceList, mediaDevicesApi, deviceWatchRefs } = await import('~/composables/useMediaDevices')
+
+describe('devicechange 감시 참조 카운트', () => {
+  it('패널 하나가 감시를 놓아도 통화(다른 사용처)가 잡고 있으면 리스너가 남는다', () => {
+    const add = vi.fn()
+    const remove = vi.fn()
+    const md = navigator.mediaDevices as unknown
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { addEventListener: add, removeEventListener: remove, enumerateDevices: async () => [] } })
+    try {
+      const call = mediaDevicesApi()
+      const panel = mediaDevicesApi()
+      call.startListening()
+      panel.startListening()
+      panel.startListening()          // 같은 사용처가 두 번 불러도 한 번만 센다
+      expect(add).toHaveBeenCalledTimes(1)
+      expect(deviceWatchRefs()).toBe(2)
+      panel.stopListening()
+      panel.stopListening()
+      expect(remove).not.toHaveBeenCalled()
+      expect(deviceWatchRefs()).toBe(1)
+      call.stopListening()
+      expect(remove).toHaveBeenCalledTimes(1)
+      expect(deviceWatchRefs()).toBe(0)
+    } finally {
+      Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: md })
+    }
+  })
+})
 
 function dev(deviceId: string, groupId: string, label: string, kind = 'audioinput'): MediaDeviceInfo {
   return { deviceId, groupId, label, kind, toJSON: () => ({}) } as unknown as MediaDeviceInfo

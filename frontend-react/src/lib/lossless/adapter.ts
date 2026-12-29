@@ -38,6 +38,11 @@ export function channelIdFromLiveKitToken(token: string): string | null {
   }
 }
 
+/** 송신 설정에 실려 오는 스피커(useVoice.sendConfigOf 가 추가한다). 없으면 '' = 기본 장치 */
+export function speakerOf(cfg: VoiceSendConfig | null): string {
+  return (cfg as (VoiceSendConfig & { speakerDeviceId?: string }) | null)?.speakerDeviceId || ''
+}
+
 export class LosslessVoiceTransport implements VoiceTransport {
   readonly tiers: readonly VoiceTier[] = ['lossless']
   readonly inner: LiveKitVoiceTransport
@@ -51,6 +56,10 @@ export class LosslessVoiceTransport implements VoiceTransport {
   private lastRelayError: string | null = null
   /** 릴레이 피어 번호 → LiveKit identity(해당 참가자의 Opus 트랙을 음소거 상태로 유지) */
   private relayPeers = new Map<number, string>()
+  /** 사람별 음량(identity → 0..2, 나만 음소거 = 0). 중계로 듣는 상대의 PCM 재생에도 같은 값을 건다 */
+  private userGain = new Map<string, number>()
+  /** leave 뒤에는 늦게 종료된 setSend·재시도가 중계를 다시 올리지 않는다 */
+  private left = false
   private offs: (() => void)[] = []
   private listeners = { state: new Set<VoiceTransportEvents['state']>(), peers: new Set<VoiceTransportEvents['peers']>(), ended: new Set<VoiceTransportEvents['ended']>() }
 
@@ -81,6 +90,7 @@ export class LosslessVoiceTransport implements VoiceTransport {
 
   // ─── 접속 ───
   async join(params: VoiceJoinParams): Promise<void> {
+    this.left = false
     this.cfg = params.send
     this.muted = params.muted
     this.identity = params.identity
@@ -92,6 +102,7 @@ export class LosslessVoiceTransport implements VoiceTransport {
   }
 
   private async joinRelay(): Promise<void> {
+    if (this.left) return
     if (!this.channelId) {
       this.lastRelayError = 'channel id unknown'
       return
@@ -103,6 +114,7 @@ export class LosslessVoiceTransport implements VoiceTransport {
       format: { ...this.options.format, ...adv.format },
       bufferPreset: adv.bufferPreset ?? this.options.bufferPreset,
       deviceId: this.cfg?.micDeviceId || this.options.deviceId,
+      sinkId: speakerOf(this.cfg) || this.options.sinkId,
       refreshGrant: this.options.refreshGrant ?? (() => requestRelayGrant(this.channelId!, this.identity ?? undefined)),
     })
     this.offs.forEach(f => f())
@@ -133,11 +145,17 @@ export class LosslessVoiceTransport implements VoiceTransport {
 
   private onRelayEvent(ev: LosslessEvent): void {
     switch (ev.type) {
-      case 'connected':
+      case 'connected': {
+        // 재접속이면 welcome 목록이 곧 지금 방 — 이전 짝은 폐기하고 다시 구성한다(빠진 사람의 LiveKit 트랙은 되살린다)
         this.relayUp = true
+        const before = new Set(this.relayPeers.values())
+        this.relayPeers.clear()
         for (const p of ev.peers) this.pair(p.peer, p.identity)
+        const now = new Set(this.relayPeers.values())
+        for (const id of before) if (!now.has(id)) this.inner.setParticipantAudioMuted(id, false)
         this.emit('peers', this.peers())
         break
+      }
       case 'peer_joined':
         this.pair(ev.peer.peer, ev.peer.identity)
         break
@@ -181,9 +199,11 @@ export class LosslessVoiceTransport implements VoiceTransport {
     if (!identity) return
     this.relayPeers.set(peer, identity)
     this.inner.setParticipantAudioMuted(identity, true)
+    this.session?.setPeerGain(peer, this.userGain.get(identity) ?? 1)
   }
 
   async leave(): Promise<void> {
+    this.left = true
     this.offs.forEach(f => f())
     this.offs = []
     const s = this.session
@@ -216,7 +236,8 @@ export class LosslessVoiceTransport implements VoiceTransport {
     } else if (!this.session && this.channelId) {
       await this.joinRelay()
     } else if (this.session) {
-      // 비트심도·버퍼 목표는 세션을 유지한 채 변경한다
+      // 비트심도·버퍼 목표·스피커는 세션을 유지한 채 변경한다
+      if (speakerOf(prev) !== speakerOf(cfg)) await this.session.setSinkId(speakerOf(cfg))
       const adv = advancedOf(cfg)
       if (prev?.bitDepth !== cfg.bitDepth && adv.format.bits) this.session.setFormat({ codec: adv.format.codec, bits: adv.format.bits })
       if (prev?.bufferTarget !== cfg.bufferTarget && adv.bufferPreset) this.session.setBufferPreset(adv.bufferPreset)
@@ -241,9 +262,15 @@ export class LosslessVoiceTransport implements VoiceTransport {
 
   /** 마이크 권한 — Opus 호환 트랙(inner)의 상태를 그대로 전달한다. 미구현 시 "듣기만" 띠 대신 "중계 실패"로 잘못 표시되었다 */
   micState(): 'ok' | 'denied' { return this.inner.micState() }
-  /** 참가자별 음량·공유 음량 — Opus 로 수신하는 상대에게 적용된다(중계로 수신하는 상대의 PCM 재생에는 아직 미적용) */
+  /** 공유 음량(음악 공유 띠) — 화면 공유의 소리는 LiveKit 으로만 수신한다 */
   setParticipantVolume(identity: string, volume: number): void { this.inner.setParticipantVolume(identity, volume) }
-  setParticipantGain(identity: string, gain: number): void { this.inner.setParticipantGain(identity, gain) }
+  /** 사람별 음량(0..2, 나만 음소거 = 0) — Opus 트랙과 중계 PCM 재생 둘 다 */
+  setParticipantGain(identity: string, gain: number): void {
+    const g = Number.isFinite(gain) ? Math.max(0, Math.min(2, gain)) : 1
+    if (g === 1) this.userGain.delete(identity); else this.userGain.set(identity, g)
+    this.inner.setParticipantGain(identity, gain)
+    for (const [peer, id] of this.relayPeers) if (id === identity) this.session?.setPeerGain(peer, g)
+  }
 
   attachRemoteAudio(container: HTMLElement | null): void {
     this.inner.attachRemoteAudio(container)

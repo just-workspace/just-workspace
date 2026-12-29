@@ -219,7 +219,14 @@ describe('접속 바 · 본문 · 음질 패널(접속 중)', () => {
     const slider = screen.getByLabelText(t('chat.voice.quality.bitrate')) as HTMLInputElement
     expect(slider.min).toBe('256000')
     expect(slider.max).toBe('510000')
+    // 끄는 동안은 화면 값만 — 놓을 때 한 번 적용
+    const before = fakeTransport.setSend.mock.calls.length
+    fireEvent.change(slider, { target: { value: '400000' } })
     fireEvent.change(slider, { target: { value: '510000' } })
+    expect(slider.value).toBe('510000')
+    expect(voiceStore.getState().prefs.musicBitrate).not.toBe(510_000)
+    expect(fakeTransport.setSend.mock.calls.length).toBe(before)
+    fireEvent.pointerUp(slider)
     await waitFor(() => expect(voiceStore.getState().prefs.musicBitrate).toBe(510_000))
     await waitFor(() => expect(fakeTransport.setSend).toHaveBeenCalled())
     expect((fakeTransport.setSend.mock.calls as unknown as any[][]).at(-1)![0]).toMatchObject({ tier: 'music', musicBitrate: 510_000, bufferTarget: 'auto' })

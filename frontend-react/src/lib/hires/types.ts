@@ -126,6 +126,8 @@ export interface JwNativeAudio {
   setMuted(m: boolean): Promise<void>
   setDeafened(d: boolean): Promise<void>
   setBufferPreset(p: 'auto' | 60 | 120 | 250): Promise<void>
+  /** 피어별 재생 이득(0..2, 나만 음소거 = 0). 다음 데스크톱 릴리스부터 — 0.5.6 이하에는 없다 */
+  setPeerGain?(peer: number, gain: number): Promise<void>
   on(type: HiresEventType | '*', fn: (ev: HiresEvent) => void): () => void
 }
 

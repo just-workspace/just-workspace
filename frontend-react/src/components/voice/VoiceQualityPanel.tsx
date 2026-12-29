@@ -50,7 +50,17 @@ export function VoiceQualityContent({ mobile }: { mobile: boolean }) {
     void setPrefs({ tier })
   }
 
-  const kb = Math.round(Math.max(SLIDER_MIN, clampMusicBitrate(prefs.musicBitrate)) / 1000)
+  // 비트레이트는 끄는 동안 화면 값만 바꾸고, 해제할 때(포인터·키·포커스 아웃) 한 번만 적용한다 —
+  // 적용마다 마이크 트랙을 다시 만들어서, 끄는 동안 계속 적용하면 소리가 끊기고 적용 순서가 뒤바뀐다
+  const [brDraft, setBrDraft] = useState<number | null>(null)
+  const commitBitrate = () => {
+    if (brDraft === null) return
+    const v = brDraft
+    setBrDraft(null)
+    if (v !== clampMusicBitrate(prefs.musicBitrate)) void setPrefs({ musicBitrate: v })
+  }
+  const brShown = brDraft ?? Math.max(SLIDER_MIN, clampMusicBitrate(prefs.musicBitrate))
+  const kb = Math.round(brShown / 1000)
   const brValue = music
     ? `${kb} kbps`
     : lossless
@@ -169,10 +179,14 @@ export function VoiceQualityContent({ mobile }: { mobile: boolean }) {
             min={SLIDER_MIN}
             max={MUSIC_BITRATE_MAX}
             step={MUSIC_BITRATE_STEP}
-            value={music ? Math.max(SLIDER_MIN, clampMusicBitrate(prefs.musicBitrate)) : MUSIC_BITRATE_MAX}
+            value={music ? brShown : MUSIC_BITRATE_MAX}
             disabled={!music}
             aria-disabled={!music || undefined}
-            onChange={(e) => { void setPrefs({ musicBitrate: Number(e.target.value) }) }}
+            onChange={(e) => { setBrDraft(Number(e.target.value)) }}
+            onPointerUp={commitBitrate}
+            onKeyUp={commitBitrate}
+            onBlur={commitBitrate}
+            onTouchEnd={commitBitrate}
             className="h-1.5 w-full accent-primary"
             aria-valuetext={brValue}
           />

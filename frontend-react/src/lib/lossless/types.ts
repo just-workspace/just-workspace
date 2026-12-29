@@ -149,7 +149,7 @@ export type LosslessEvent =
   | { type: 'peer_format'; peer: number; format: LosslessFormat }
   | { type: 'level'; peer: number | 'self'; peak: number[]; rms: number[] }
   | { type: 'stats'; stats: SessionStats }
-  | { type: 'warning'; code: 'resampled_capture' | 'resampled_playback' | 'datagram_too_small' | 'unsupported_rate' | 'flac_unavailable'; message: string }
+  | { type: 'warning'; code: 'resampled_capture' | 'resampled_playback' | 'datagram_too_small' | 'unsupported_rate' | 'flac_unavailable' | 'sink_unavailable'; message: string }
   | { type: 'error'; error: Error }
 
 export type LosslessListener = (ev: LosslessEvent) => void

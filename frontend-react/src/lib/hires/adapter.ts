@@ -90,6 +90,10 @@ export class HiresVoiceTransport implements VoiceTransport {
   private offs: Array<() => void> = []
   /** 릴레이 피어 → LiveKit identity(해당 참가자의 Opus 트랙을 음소거 상태로 유지) */
   private relayPeers = new Map<number, string>()
+  /** 사람별 음량(identity → 0..2, 나만 음소거 = 0) — 네이티브 재생 믹서에도 피어별로 건다 */
+  private userGain = new Map<string, number>()
+  /** leave·다른 단계로 갈 때마다 올린다 — 진행 중인 startHires 는 await 뒤 이 값이 변경되었으면 중지한다 */
+  private epoch = 0
   private listeners = { state: new Set<VoiceTransportEvents['state']>(), peers: new Set<VoiceTransportEvents['peers']>(), ended: new Set<VoiceTransportEvents['ended']>() }
 
   constructor(bridge?: JwNativeAudio | null, inner?: LosslessVoiceTransport) {
@@ -117,6 +121,7 @@ export class HiresVoiceTransport implements VoiceTransport {
 
   // ─── 접속 ───
   async join(params: VoiceJoinParams): Promise<void> {
+    this.epoch++
     this.cfg = params.send
     this.muted = params.muted
     this.identity = params.identity
@@ -133,22 +138,33 @@ export class HiresVoiceTransport implements VoiceTransport {
     this.emit('peers', this.peers())
   }
 
-  /** 네이티브 엔진으로 장치 독점 → 릴레이 접속. 실패 시 띠 표시 + 무손실 */
+  /**
+   * 네이티브 엔진으로 장치 독점 → 릴레이 접속. 실패 시 띠 표시 + 무손실.
+   * 확인창·장치 열기·토큰 발급을 기다리는 동안 퇴장하였으면(leave·다른 단계) 해당 지점에서 중단한다 — 이미 연 장치는 닫고,
+   * 무손실로 강등하지도 않는다(퇴장한 방에 마이크가 다시 연결되는 것을 방지한다).
+   */
   private async startHires(): Promise<void> {
     if (this.opening || this.hiresUp) return
     this.opening = true
+    const gen = this.epoch
+    const stale = () => gen !== this.epoch
+    /** 장치를 열었는데 this.open 에 적기 전에 나갔다 — stopHires 가 몰라서 못 닫은 경우만 여기서 닫는다 */
+    let orphan = false
     try {
       const bridge = this.bridge
       const hooks = uiHooks ?? await defaultHooks()
+      if (stale()) return
       if (!bridge) { await this.fallbackToLossless('no native bridge'); return }
       if (!this.channelId) { await this.fallbackToLossless('channel id unknown'); return }
       const avail = await bridge.available().catch(() => ({ available: false }))
+      if (stale()) return
       if (!avail.available) {
         hooks.reportExclusiveError({ app: i18n.t('chat.voice.hiresEngine.unknownApp'), device: i18n.t('chat.voice.hiresEngine.defaultDevice') })
         await this.fallbackToLossless('addon unavailable')
         return
       }
       const devices = await bridge.listDevices()
+      if (stale()) return
       const want = { rate: this.cfg?.sampleRate && this.cfg.sampleRate > 48000 ? this.cfg.sampleRate : 192000, bits: 32 as 16 | 24 | 32, channels: 2 as 1 | 2 }
       const capDev = (this.cfg as { hiresCaptureDevice?: string } | null)?.hiresCaptureDevice
         ? devices.capture.find((d) => d.id === (this.cfg as { hiresCaptureDevice?: string }).hiresCaptureDevice) ?? null
@@ -162,10 +178,12 @@ export class HiresVoiceTransport implements VoiceTransport {
       const req = pickHiresRequest(capDev, want)
       if (!this.confirmed) {
         const ok = await hooks.confirmExclusive(capDev.name, hiresFormatLine({ label: req.label, rate: req.rate, bits: req.bits, channels: req.channels, bitPerfect: true, exclusive: true }))
+        if (stale()) return
         if (!ok) { await this.fallbackToLossless('user cancelled'); return }
         this.confirmed = true
       }
       const res = await bridge.openHires({ captureDevice: capDev.id, playbackDevice: pbDev, rate: req.rate, bits: req.bits, channels: req.channels, frameMs: 10, allowShared: false, fec: true, bufferPreset: this.cfg?.bufferTarget ?? 'auto' })
+      if (stale()) { orphan = res.ok; return }
       this.open = res
       if (!res.ok || !res.exclusive) {
         hooks.reportExclusiveError({ app: res.app || i18n.t('chat.voice.hiresEngine.unknownApp'), device: res.device || capDev.name })
@@ -178,12 +196,20 @@ export class HiresVoiceTransport implements VoiceTransport {
       await bridge.setMuted(this.muted)
       await bridge.setDeafened(this.deafened)
       const grant = await requestRelayGrant(this.channelId, this.identity ?? undefined)
+      if (stale()) return
       const c = await bridge.connect(grant)
+      if (stale()) return
       this.hiresUp = true
+      // 여는 동안 누른 음소거·듣기 끔은 hiresUp 전이라 엔진에 안 닿았다 — 지금 값으로 다시 등록한다
+      await bridge.setMuted(this.muted)
+      await bridge.setDeafened(this.deafened)
+      if (stale()) return
+      this.relayPeers.clear()
       for (const p of c.peers ?? []) this.pair(p)
       this.startLevelPoll(bridge)
       this.emit('peers', this.peers())
     } catch (e) {
+      if (stale()) return
       console.warn('[hires] start failed:', (e as Error)?.message ?? e)
       try { await this.bridge?.close() } catch { /* noop */ }
       this.unsubscribe()
@@ -191,6 +217,11 @@ export class HiresVoiceTransport implements VoiceTransport {
       await this.fallbackToLossless((e as Error)?.message ?? String(e))
     } finally {
       this.opening = false
+      // 도중에 나갔다 — 이 시도가 건 구독과, 열기 직후라 stopHires 가 못 닫은 장치는 남기지 않는다
+      if (stale()) {
+        this.unsubscribe()
+        if (orphan) { try { await this.bridge?.close() } catch { /* noop */ } }
+      }
     }
   }
 
@@ -211,10 +242,16 @@ export class HiresVoiceTransport implements VoiceTransport {
 
   private onNativeEvent(ev: HiresEvent): void {
     switch (ev.type) {
-      case 'connected':
+      case 'connected': {
+        // 재접속 welcome = 지금 방 전체 — 이전 짝은 폐기하고 다시 구성한다(빠진 사람의 LiveKit 트랙은 되살린다)
+        const before = new Set(this.relayPeers.values())
+        this.relayPeers.clear()
         for (const p of (ev.peers as HiresPeer[]) ?? []) this.pair(p)
+        const now = new Set(this.relayPeers.values())
+        for (const id of before) if (!now.has(id)) this.inner.inner.setParticipantAudioMuted(id, false)
         this.emit('peers', this.peers())
         break
+      }
       case 'peer_joined':
         this.pair(ev.peer as HiresPeer)
         break
@@ -257,9 +294,19 @@ export class HiresVoiceTransport implements VoiceTransport {
     if (!p?.identity) return
     this.relayPeers.set(p.peer, p.identity)
     this.inner.inner.setParticipantAudioMuted(p.identity, true)
+    const g = this.userGain.get(p.identity)
+    if (g !== undefined) this.applyNativeGain(p.peer, g)
+  }
+
+  /** 네이티브 믹서의 피어별 이득. 구버전 데스크톱 앱(setPeerGain 없음)이면 조용히 넘어간다 */
+  private applyNativeGain(peer: number, gain: number): void {
+    const b = this.bridge
+    if (!b || typeof b.setPeerGain !== 'function') return
+    void b.setPeerGain(peer, gain).catch(() => {})
   }
 
   private async stopHires(): Promise<void> {
+    this.epoch++
     this.unsubscribe()
     const was = this.hiresUp
     this.hiresUp = false
@@ -299,13 +346,14 @@ export class HiresVoiceTransport implements VoiceTransport {
 
   async setMuted(muted: boolean): Promise<void> {
     this.muted = muted
-    if (this.hiresUp) { try { await this.bridge?.setMuted(muted) } catch { /* noop */ } }
+    // 장치를 연 뒤 접속 전(opening)에도 엔진에 바로 건다 — 접속이 종료되면 startHires 가 한 번 더 건다
+    if (this.hiresUp || (this.opening && this.open?.ok)) { try { await this.bridge?.setMuted(muted) } catch { /* noop */ } }
     await this.inner.setMuted(muted)
   }
 
   setDeafened(deafened: boolean): void {
     this.deafened = deafened
-    if (this.hiresUp) void this.bridge?.setDeafened(deafened).catch(() => {})
+    if (this.hiresUp || (this.opening && this.open?.ok)) void this.bridge?.setDeafened(deafened).catch(() => {})
     this.inner.setDeafened(deafened)
   }
 
@@ -313,7 +361,13 @@ export class HiresVoiceTransport implements VoiceTransport {
   attachRemoteAudio(container: HTMLElement | null): void { this.inner.attachRemoteAudio(container) }
   peers(): VoicePeer[] { return this.inner.peers() }
   setParticipantVolume(identity: string, volume: number): void { this.inner.setParticipantVolume(identity, volume) }
-  setParticipantGain(identity: string, gain: number): void { this.inner.setParticipantGain(identity, gain) }
+  /** 사람별 음량(0..2, 나만 음소거 = 0) — Opus·브라우저 무손실(inner)과 네이티브 재생 둘 다 */
+  setParticipantGain(identity: string, gain: number): void {
+    const g = Number.isFinite(gain) ? Math.max(0, Math.min(2, gain)) : 1
+    if (g === 1) this.userGain.delete(identity); else this.userGain.set(identity, g)
+    this.inner.setParticipantGain(identity, gain)
+    for (const [peer, id] of this.relayPeers) if (id === identity) this.applyNativeGain(peer, g)
+  }
   micState(): 'ok' | 'denied' { return (this.inner as unknown as { micState?: () => 'ok' | 'denied' }).micState?.() ?? 'ok' }
 
   getLevels(): VoiceLevels {

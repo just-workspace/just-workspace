@@ -41,6 +41,8 @@ export interface LosslessSessionOptions {
   hasWebTransport?: boolean
   /** 테스트 계측: 송신한 프레임 payload(패킹된 PCM 바이트) — e2e 비트퍼펙트 해시 비교용 */
   onFrameSent?: (seq: number, payload: Uint8Array, ts: number) => void
+  /** 중계 재생을 출력할 스피커(MediaDeviceInfo.deviceId). 비어 있으면 기본 장치 */
+  sinkId?: string
   /** 테스트 계측: 수신한(복원 포함) 프레임 payload */
   onFrameReceived?: (peer: number, seq: number, payload: Uint8Array, recovered: 'none' | 'fec' | 'nack') => void
 }
@@ -96,9 +98,16 @@ export class LosslessSession {
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private closing = false
   private muteFrameBuf: Uint8Array | null = null
+  /** 사람별 음량(피어 번호 → 0..2). 1 이면 삭제한다 — 나만 음소거 = 0 */
+  private peerGains = new Map<number, number>()
+  /** 중계 재생 스피커. '' = 기본 장치 */
+  private sinkId: string
+  /** 재생 컨텍스트별 출력 경로(기본 = ctx.destination). setSinkId 가 없는 브라우저는 <audio> 로 돌린다 */
+  private routes = new Map<AudioContext, OutputRoute>()
 
   constructor(private readonly opts: LosslessSessionOptions = {}) {
     this.preset = opts.bufferPreset ?? 'auto'
+    this.sinkId = opts.sinkId ?? ''
     this.requested = { ...DEFAULT_FORMAT, sampleRate: 96000, ...opts.format }
     if (!opts.format?.bits && opts.format?.codec) this.requested.bits = bitsFor(opts.format.codec)
   }
@@ -181,6 +190,8 @@ export class LosslessSession {
     this.captureCtx = null
     if (this.stream && !this.opts.mediaStream) for (const t of this.stream.getTracks()) t.stop()
     this.stream = null
+    for (const r of this.routes.values()) disposeRoute(r)
+    this.routes.clear()
     for (const p of this.contexts.values()) { try { (await p).close() } catch { /* ignore */ } }
     this.contexts.clear()
   }
@@ -248,8 +259,20 @@ export class LosslessSession {
     old?.close('replaced')
     this.peerId = m.peer
     this.room = m.room
+    // 재접속(끊김 뒤·WebSocket→WebTransport 전환)이면 그동안 놓친 peer_left 가 있을 수 있다 — 릴레이는 새 welcome 에
+    // 지금 목록만 준다. 목록에 없는 피어는 재생·음량을 삭제하고 peer_left 로 통지한다(어댑터가 LiveKit 트랙을 되살린다)
+    const fresh = new Set((m.peers ?? []).map((p) => p.peer))
+    const gone: Array<{ peer: number; uid: string | null }> = []
+    for (const [id, info] of this.peers) if (!fresh.has(id)) gone.push({ peer: id, uid: info.uid })
+    for (const id of this.playbacks.keys()) if (!fresh.has(id) && !this.peers.has(id)) gone.push({ peer: id, uid: null })
+    for (const g of gone) {
+      const pb = this.playbacks.get(g.peer)
+      if (pb) { this.destroyPlayback(pb); this.playbacks.delete(g.peer) }
+      this.peerGains.delete(g.peer)
+    }
     this.peers.clear()
     for (const p of m.peers ?? []) this.peers.set(p.peer, p)
+    for (const g of gone) if (g.uid !== null) this.emit({ type: 'peer_left', peer: g.peer, uid: g.uid })
     this.setState('connected')
     this.emit({ type: 'connected', transport: tr.kind, peerId: m.peer, room: m.room, peers: [...this.peers.values()] })
   }
@@ -592,6 +615,8 @@ export class LosslessSession {
         }
         await ctx.audioWorklet.addModule(playbackWorkletUrl)
         if (ctx.state !== 'running') { try { await ctx.resume() } catch { /* 제스처 */ } }
+        this.routes.set(ctx, { out: ctx.destination, el: null })
+        if (this.sinkId) await this.routeContext(ctx)
         return ctx
       })()
       this.contexts.set(rate, p)
@@ -621,8 +646,8 @@ export class LosslessSession {
         processorOptions: { frameSamples: fs, sampleRate: fmt.sampleRate, channels: fmt.channels, preset: this.preset },
       })
       const gain = ctx.createGain()
-      gain.gain.value = this.deafened ? 0 : 1
-      node.connect(gain).connect(ctx.destination)
+      gain.gain.value = this.gainFor(peer)
+      node.connect(gain).connect(this.routes.get(ctx)?.out ?? ctx.destination)
       node.port.onmessage = (ev) => this.onPlaybackMessage(pb, ev.data)
       pb.ctx = ctx
       pb.node = node
@@ -671,7 +696,85 @@ export class LosslessSession {
 
   setDeafened(deafened: boolean): void {
     this.deafened = deafened
-    for (const pb of this.playbacks.values()) if (pb.gain) pb.gain.gain.value = deafened ? 0 : 1
+    for (const pb of this.playbacks.values()) if (pb.gain) pb.gain.gain.value = this.gainFor(pb.peer)
+  }
+
+  /** 듣기 끔 · 사람별 음량을 합친 재생 이득 */
+  private gainFor(peer: number): number {
+    return this.deafened ? 0 : (this.peerGains.get(peer) ?? 1)
+  }
+
+  /** 사람별 음량(0..2) — 나만 음소거는 0. 1 은 기본(비트 그대로) */
+  setPeerGain(peer: number, gain: number): void {
+    const g = Number.isFinite(gain) ? Math.max(0, Math.min(2, gain)) : 1
+    if (g === 1) this.peerGains.delete(peer)
+    else this.peerGains.set(peer, g)
+    const pb = this.playbacks.get(peer)
+    if (pb?.gain) pb.gain.gain.value = this.gainFor(peer)
+  }
+
+  peerGain(peer: number): number {
+    return this.peerGains.get(peer) ?? 1
+  }
+
+  /** 중계 재생 스피커를 변경한다('' = 기본 장치). 이미 뜬 재생 컨텍스트에도 바로 적용 */
+  async setSinkId(sinkId: string): Promise<void> {
+    const next = sinkId || ''
+    if (next === this.sinkId) return
+    this.sinkId = next
+    const ctxs: AudioContext[] = []
+    for (const p of this.contexts.values()) { try { ctxs.push(await p) } catch { /* 뜨지 못한 컨텍스트 */ } }
+    for (const ctx of ctxs) await this.routeContext(ctx)
+  }
+
+  get currentSinkId(): string {
+    return this.sinkId
+  }
+
+  /**
+   * 재생 컨텍스트의 출력 장치를 지금 sinkId 로 맞춘다.
+   *  1) AudioContext.setSinkId(Chrome·Edge·Electron) — 그래프 그대로 장치만 변경한다
+   *  2) 없으면 HTMLMediaElement.setSinkId(Firefox 등) — MediaStreamDestination → <audio> 로 돌린다(기본 장치면 원래 경로)
+   *  3) 둘 다 없으면 기본 장치 그대로(스피커 선택 UI 도 감춰져 있다)
+   */
+  private async routeContext(ctx: AudioContext): Promise<void> {
+    const sinkCtx = ctx as AudioContext & { setSinkId?: (id: string) => Promise<void> }
+    const cur = this.routes.get(ctx) ?? { out: ctx.destination, el: null }
+    if (typeof sinkCtx.setSinkId === 'function') {
+      try { await sinkCtx.setSinkId(this.sinkId) } catch (e) {
+        this.emit({ type: 'warning', code: 'sink_unavailable', message: `setSinkId(${this.sinkId || 'default'}) failed: ${(e as Error)?.message ?? e}` })
+      }
+      this.routes.set(ctx, cur)
+      return
+    }
+    const elSink = typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype
+    if (cur.el && this.sinkId && elSink) {
+      try { await (cur.el as HTMLAudioElement & { setSinkId(id: string): Promise<void> }).setSinkId(this.sinkId) } catch { /* 장치 없음 — 그대로 */ }
+      return
+    }
+    let next: OutputRoute
+    if (!this.sinkId || !elSink || typeof ctx.createMediaStreamDestination !== 'function') {
+      next = { out: ctx.destination, el: null }
+    } else {
+      const dest = ctx.createMediaStreamDestination()
+      const el = new Audio()
+      el.autoplay = true
+      el.srcObject = dest.stream
+      try { await (el as HTMLAudioElement & { setSinkId(id: string): Promise<void> }).setSinkId(this.sinkId) } catch (e) {
+        this.emit({ type: 'warning', code: 'sink_unavailable', message: `audio element setSinkId failed: ${(e as Error)?.message ?? e}` })
+      }
+      try { void el.play()?.catch(() => {}) } catch { /* 자동 재생 막힘 — 다음 제스처에 */ }
+      next = { out: dest, el }
+    }
+    if (next.out !== cur.out) {
+      for (const pb of this.playbacks.values()) {
+        if (pb.ctx !== ctx || !pb.gain) continue
+        try { pb.gain.disconnect() } catch { /* ignore */ }
+        pb.gain.connect(next.out)
+      }
+      disposeRoute(cur)
+    }
+    this.routes.set(ctx, next)
   }
 
   /** 코덱/비트/프레임 길이 변경(샘플레이트는 장치가 결정한다). 패리티 그룹은 새로 시작 */
@@ -737,6 +840,8 @@ export class LosslessSession {
     let outLatency = 0
     for (const pb of this.playbacks.values()) {
       peers[pb.peer] = { ...pb.stats, level: { ...pb.stats.level } }
+      // 음량을 1 이 아닌 값으로 두면 받은 PCM 에 곱해진다 — 비트 그대로가 아니다
+      if (this.peerGains.has(pb.peer)) peers[pb.peer].bitExactPlayback = false
       bufferMs = Math.max(bufferMs, pb.stats.targetMs)
       if (pb.ctx) outLatency = Math.max(outLatency, ((pb.ctx.outputLatency ?? 0) + pb.ctx.baseLatency) * 1000)
     }
@@ -759,6 +864,18 @@ export class LosslessSession {
       relay: this.relayStats,
     }
   }
+}
+
+interface OutputRoute {
+  out: AudioNode
+  /** setSinkId 대체 경로의 <audio>(없으면 ctx.destination 직결) */
+  el: HTMLAudioElement | null
+}
+
+function disposeRoute(r: OutputRoute): void {
+  if (!r.el) return
+  try { r.el.pause() } catch { /* ignore */ }
+  r.el.srcObject = null
 }
 
 export { Codec }

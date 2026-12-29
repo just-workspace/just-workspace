@@ -110,20 +110,33 @@ export function pairedSpeakerFor(micId: string): NormalizedDevice | null {
 }
 
 /**
- * devicechange 감시. `listening` 은 인스턴스별이다 —
- * 인스턴스(hook 하나·mediaDevicesApi() 하나)마다 개별 시작/중지.
+ * devicechange 감시 — 참조 카운트. 리스너 함수가 하나(refreshMediaDevices)이므로 인스턴스마다 add/remove 하면
+ * 패널 하나가 닫힐 때 removeEventListener 가 통화·다른 화면의 감시까지 해제한다.
+ * 인스턴스(hook 하나·mediaDevicesApi() 하나)는 각각 한 번만 집계하고, 마지막 인스턴스가 해제할 때만 리스너를 제거한다.
  */
+let listenRefs = 0
+function acquireDeviceWatch() {
+  if (!navigator.mediaDevices) return false
+  if (listenRefs++ === 0) navigator.mediaDevices.addEventListener?.('devicechange', refreshMediaDevices)
+  return true
+}
+function releaseDeviceWatch() {
+  if (listenRefs === 0) return
+  if (--listenRefs === 0) navigator.mediaDevices?.removeEventListener?.('devicechange', refreshMediaDevices)
+}
+/** 테스트용: 지금 감시를 잡고 있는 수 */
+export function deviceWatchRefs(): number { return listenRefs }
+
 function makeListener() {
   let listening = false
   const startListening = () => {
-    if (listening || !navigator.mediaDevices) return
-    navigator.mediaDevices.addEventListener?.('devicechange', refreshMediaDevices)
-    listening = true
+    if (listening) return
+    listening = acquireDeviceWatch()
   }
   const stopListening = () => {
-    if (!listening || !navigator.mediaDevices) return
-    navigator.mediaDevices.removeEventListener?.('devicechange', refreshMediaDevices)
+    if (!listening) return
     listening = false
+    releaseDeviceWatch()
   }
   return { startListening, stopListening }
 }

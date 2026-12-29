@@ -21,6 +21,7 @@ import { addToast } from '~/composables/useToast'
 import { meetingsStore, leaveRoom as leaveMeetingRoom, registerExternalCallLeaver } from '~/composables/useMeetings'
 import { applyVoiceState, fetchVoiceStates, type VoicePresence } from '~/composables/useChat'
 import { isDesktopShellNow } from '~/composables/useDesktopShell'
+import { mediaDevicesApi } from '~/composables/useMediaDevices'
 import { isOpusTier } from '~/lib/voice/opus'
 import { DEFAULT_VOICE_PREFS, loadVoicePrefs, saveVoicePrefs, type VoicePrefs } from '~/lib/voice/prefs'
 import { EMPTY_STATS } from '~/lib/voice/stats'
@@ -117,6 +118,8 @@ let _offs: Array<() => void> = []
 let _statsTimer: ReturnType<typeof setInterval> | null = null
 let _levelTimer: ReturnType<typeof setInterval> | null = null
 let _joinSeq = 0
+/** 접속해 있는 동안 장치 변경 감시를 잡아 유지한다 — 음질 패널을 닫아도 스피커·마이크 목록이 계속 맞는다 */
+const _deviceWatch = mediaDevicesApi()
 /**
  * 마이크 게이트(눌러서 말하기 — lib/voice/ptt). false 이면 사용자가 음소거를 해제한 상태에서도 실제 마이크를 차단한다.
  * 기본값은 상시 개방이다(음성 감지 모드).
@@ -215,6 +218,7 @@ async function teardown() {
   _offs = []
   const tr = _transport
   _transport = null
+  _deviceWatch.stopListening()
   const { channelId, identity } = S()
   // 하이레조 독점 확인창이 표시 중이면 취소로 닫는다 — 퇴장 이후 [독점하고 활성화]가 눌리면 장치를 점유하게 된다
   S().hiresPrompt?.resolve(false)
@@ -255,6 +259,7 @@ export async function joinVoice(channelId: string): Promise<void> {
     _transport = tr
     bindTransport(tr, seq)
     set({ channelId, identity: tok.identity, connectionState: 'connecting', joinedAt: Date.now(), effectiveTier: tier })
+    _deviceWatch.startListening()
     await tr.join({ token: tok.token, url: tok.livekit_url, identity: tok.identity, channelId, muted: sendMuted(), send: { ...sendConfigOf(prefs), tier } })
     if (seq !== _joinSeq) { try { await tr.leave() } catch { /* noop */ } return }   // 그 사이 퇴장 — 방금 연결된 전송을 잔존시키지 않음
     tr.setDeafened(S().deafened)

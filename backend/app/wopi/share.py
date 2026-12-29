@@ -120,7 +120,7 @@ async def open_shared(token: str, body: SharedOpenRequest, request: Request = No
     if link.password_hash:
         from app.files.router import _unlock_ok, check_link_password
         # 비밀번호를 원문으로 전송한 경우에도 /unlock 과 동일한 시도 제한을 적용
-        if not (_unlock_ok(token, body.access)
+        if not (_unlock_ok(link, body.access)
                 or (body.password and await check_link_password(link, body.password, request))):
             raise HTTPException(status_code=401, detail="password_required")
     # 다운로드 링크의 제한은 편집기로 여는 경로에도 동일하게 적용한다 — 여기서 발급받은 토큰으로 WOPI GetFile 을 호출하면 원본을 그대로

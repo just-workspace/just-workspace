@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from app.db.models import ShareLink
 from app.files import router as fr
 from app.files import share_email as se
-from app.files.schemas import ShareLinkCreate, ShareUnlockRequest
+from app.files.schemas import ShareLinkCreate, ShareLinkUpdate, ShareUnlockRequest
 from tests.test_files_p4 import Req, env  # noqa: F401 (픽스처 재사용)
 
 
@@ -152,3 +152,49 @@ async def test_sub_rejected_on_non_folder_links(env):
         with pytest.raises(HTTPException) as e:
             await fr.list_shared_link_folder(token=tok, request=Req(), sub="", access=None, db=env.db)
         assert e.value.status_code == 400
+
+
+# ── 보안 감사 1213 (SEC-01·SEC-08) — 코어 같은 파일의 시험을 옮겼다(이어받기 키 부분은 배포판에 기능이 없어 제외) ──
+
+
+@pytest.mark.parametrize("name", ["archive.zip", "tool.exe", "data.bin"])
+async def test_limited_folder_counts_inline_original(env, name):
+    """SEC-01: 미리보기 형식이 아닌 파일에 inline=1 을 붙여도 원본이 나가므로 센다."""
+    link = await _folder(env, one_time=True)
+    (env.home / "docs" / name).write_bytes(b"content")
+    args = dict(token=link.token, request=Req(), access=None, inline=True, sub=name, db=env.db)
+    await fr.download_shared(**args)
+    assert await _count(env, link.id) == 1
+    with pytest.raises(HTTPException) as err:
+        await fr.download_shared(**args)
+    assert err.value.status_code == 410
+
+
+async def test_limited_folder_text_preview_is_excerpt(env, monkeypatch):
+    """횟수 제한 링크의 세지 않는 글자 미리보기는 원본 전체가 아니라 앞부분만 낸다."""
+    monkeypatch.setattr(fr.pv, "TEXT_PREVIEW_BYTES", 4)
+    link = await _folder(env, one_time=True)
+    (env.home / "docs" / "long.txt").write_text("abcdefghij")
+    resp = await fr.download_shared(token=link.token, request=Req(), access=None, inline=True,
+                                    sub="long.txt", db=env.db)
+    assert resp.body == b"abcd" and resp.headers["content-type"].startswith("text/plain")
+    assert await _count(env, link.id) == 0
+    # 미리보기 뒤에도 1회 내려받기는 그대로 된다
+    await fr.download_shared(token=link.token, request=Req(), access=None, inline=False, sub="long.txt", db=env.db)
+    assert await _count(env, link.id) == 1
+
+
+async def test_password_change_revokes_unlock_access(env):
+    """SEC-08: 비밀번호를 바꾸거나 풀면 이전 접근 키(access)는 즉시 무효."""
+    link = await _folder(env, password="original")
+    row = await env.db.get(ShareLink, link.id)
+    access = fr.make_unlock_access(row)
+    assert fr._password_ok(row, None, access)
+    await fr.update_share_link(link.id, ShareLinkUpdate(password="changed"), user=env.alice, db=env.db)
+    with pytest.raises(HTTPException) as err:
+        await fr.list_shared_link_folder(token=row.token, request=Req(), sub="", access=access, db=env.db)
+    assert err.value.status_code == 401
+    new = fr.make_unlock_access(row)
+    assert fr._password_ok(row, None, new)
+    await fr.update_share_link(link.id, ShareLinkUpdate(password=""), user=env.alice, db=env.db)
+    assert not fr._unlock_ok(row, new)

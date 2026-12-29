@@ -2105,21 +2105,22 @@ async def download_shared_with_me(
 # ─── Public shared download (no auth) ───
 
 
-def _unlock_sig(token: str, exp: int) -> str:
+def _unlock_sig(link: ShareLink, exp: int) -> str:
     import hashlib
     import hmac
-    return hmac.new(settings.secret_key.encode(), f"share-unlock:{token}:{exp}".encode(),
+    # 비밀번호 해시를 서명에 넣는다 — 비밀번호를 바꾸면 이전에 발급한 접근 키가 즉시 무효가 된다(SEC-08)
+    return hmac.new(settings.secret_key.encode(), f"share-unlock:{link.token}:{exp}:{link.password_hash}".encode(),
                     hashlib.sha256).hexdigest()[:32]
 
 
-def make_unlock_access(token: str, ttl: int = 3600) -> str:
+def make_unlock_access(link: ShareLink, ttl: int = 3600) -> str:
     """비밀번호 해제 후 사용하는 단기 접근 키(쿼리 ?access=). 브라우저 내려받기 링크에 부가한다."""
     import time as _t
     exp = int(_t.time()) + ttl
-    return f"{exp}.{_unlock_sig(token, exp)}"
+    return f"{exp}.{_unlock_sig(link, exp)}"
 
 
-def _unlock_ok(token: str, access: str | None) -> bool:
+def _unlock_ok(link: ShareLink, access: str | None) -> bool:
     import hmac
     import time as _t
     if not access or "." not in access:
@@ -2127,13 +2128,13 @@ def _unlock_ok(token: str, access: str | None) -> bool:
     exp_s, sig = access.split(".", 1)
     if not exp_s.isdigit() or int(exp_s) < _t.time():
         return False
-    return hmac.compare_digest(sig, _unlock_sig(token, int(exp_s)))
+    return hmac.compare_digest(sig, _unlock_sig(link, int(exp_s)))
 
 
 def _password_ok(link: ShareLink, request: Request | None, access: str | None) -> bool:
     if not link.password_hash:
         return True
-    if _unlock_ok(link.token, access):
+    if _unlock_ok(link, access):
         return True
     if request is not None:
         pw = request.headers.get("x-share-password")
@@ -2221,7 +2222,7 @@ async def _password_gate(link: ShareLink, request: Request | None, access: str |
     """_password_ok 와 동일한 판정이되 X-Share-Password 로 전송된 비밀번호에는 시도 제한을 적용한다."""
     if not link.password_hash:
         return True
-    if _unlock_ok(link.token, access):
+    if _unlock_ok(link, access):
         return True
     pw = request.headers.get("x-share-password") if request is not None else None
     if pw:
@@ -2459,7 +2460,7 @@ async def unlock_shared(token: str, body: ShareUnlockRequest, request: Request =
     #   exists      — 원본이 삭제되었으면 false("삭제됨" 안내가 우선한다. 없는 파일을 "미리 볼 수 없는 형식"으로 안내하면 오류)
     #   can_preview — 내려받기가 차단된 링크에서 볼 수 있는 내용의 존재 여부(원본이 없으면 판정하지 않고 true)
     exists = link_target_exists(link)
-    return {"ok": True, "access": make_unlock_access(token), "exists": exists,
+    return {"ok": True, "access": make_unlock_access(link), "exists": exists,
             "can_preview": (not exists) or link_folder_root(link) is not None or link_preview_kind(link) is not None}
 
 
@@ -2531,8 +2532,12 @@ async def download_shared(
 
     # 다운로드 횟수 원자적 증가 (TOCTOU 방지 — 동시요청 한도 우회 차단)
     # 폴더 링크 내부 파일 미리보기는 내려받기가 아니므로 집계하지 않는다(탐색만으로 1회 링크가 소진되지 않도록 함).
+    # 단 미리보기 형식(_preview_kind: 이미지·PDF·텍스트)만 — 그 밖의 형식에 inline=1 을 붙이면 원본이 그대로
+    # 나가므로 일반 내려받기로 집계한다(SEC-01: 횟수 제한 폴더 링크 무제한 우회).
     from sqlalchemy import update as _sa_update
-    if target is not None and inline and real is not None:
+    preview_free = (target is not None and inline and real is not None
+                    and (not link.max_downloads or _preview_kind(real) is not None))
+    if preview_free:
         pass
     elif link.max_downloads:
         res = await db.execute(
@@ -2590,6 +2595,16 @@ async def download_shared(
         media, headers = serve_safety.safe_file_headers(real.name, inline=True)
         headers["Cache-Control"] = "no-store"
         return FileResponse(path=str(real), media_type=media, headers=headers)
+
+    if preview_free and link.max_downloads and _preview_kind(real) == "text":
+        # 횟수 제한 링크의 집계하지 않는 텍스트 미리보기는 원본 전체가 아니라 앞부분 발췌만 반환한다
+        text = await asyncio.to_thread(pv.get_text_preview, real)
+        return Response(content=text or "", media_type="text/plain; charset=utf-8", headers={
+            "Content-Disposition": "inline",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+        })
 
     # 횟수 차감 이후이므로 304 를 반환해도 1회로 집계한다 — 공유 링크는 캐시 재검증보다 한도를 우선한다.
     # inline=1 이어도 안전한 형식만 inline(나머지는 내려받기) — serve_safety

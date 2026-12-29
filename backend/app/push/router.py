@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -21,6 +22,77 @@ class PushSubscription(BaseModel):
     endpoint: str
     keys: dict
     expirationTime: float | None = None
+
+
+# ── 웹푸시 구독 주소 허용 목록 ──
+# 구독 endpoint 는 브라우저가 정하지만 API 로는 임의의 주소를 등록할 수 있다. 검사하지 않으면 backend 가 내부망 주소로
+# POST 를 전송하는 SSRF 가 되고, 시험 푸시의 sent 값으로 내부 포트의 개방 여부를 확인할 수 있다.
+# 주요 브라우저의 푸시 서비스만 허용한다(호스트가 같거나 그 하위 도메인). 그 외 푸시 서비스를 사용하는 환경은
+# 설정 'push.extra_hosts'(쉼표·공백 구분 호스트)에 추가한다 — python -m app.cli configure.
+PUSH_HOST_SUFFIXES = (
+    "fcm.googleapis.com",                 # Chrome·Edge(구)·Samsung Internet·Opera
+    "android.googleapis.com",             # 옛 GCM 주소
+    "push.services.mozilla.com",          # Firefox(updates.push.services.mozilla.com)
+    "notify.windows.com",                 # Edge(WNS, *.notify.windows.com)
+    "push.apple.com",                     # Safari(web.push.apple.com)
+)
+PUSH_EXTRA_HOSTS_KEY = "push.extra_hosts"
+
+
+def _parse_extra_hosts(raw: str | None) -> tuple[str, ...]:
+    if not raw:
+        return ()
+    return tuple(h.strip().lower().strip(".") for h in raw.replace(",", " ").split() if h.strip())
+
+
+async def push_extra_hosts(db: AsyncSession) -> tuple[str, ...]:
+    """관리자가 추가한 푸시 서비스 호스트. 조회에 실패하면 기본 목록만 사용한다.
+
+    조회는 저장점(begin_nested) 안에서 수행한다. 실패 시 저장점만 롤백하여 같은 요청 세션의 다른 ORM 객체
+    (get_current_user 의 User 등)가 만료되지 않도록 한다.
+    """
+    from app.admin.settings import get_setting
+    try:
+        async with db.begin_nested():
+            raw = await get_setting(db, PUSH_EXTRA_HOSTS_KEY)
+        return _parse_extra_hosts(raw)
+    except Exception:
+        logger.warning("푸시 허용 호스트 설정을 읽지 못해 기본 목록만 사용합니다", exc_info=True)
+        return ()
+
+
+def endpoint_allowed(endpoint: str, extra_hosts: tuple[str, ...] = ()) -> bool:
+    """https·기본 포트·허용 목록 호스트만 True. IP 주소·사용자 정보·다른 포트는 거부한다.
+
+    호스트 이름에 사용할 수 없는 문자가 있으면 거부한다. 발송에 사용하는 urllib3 는 역슬래시에서 호스트를 끝내므로
+    '10.0.0.5(역슬래시).fcm.googleapis.com' 은 urlsplit 에서는 허용 호스트, 실제 접속은 10.0.0.5 가 된다.
+    """
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    if not isinstance(endpoint, str) or len(endpoint) > 2048:
+        return False
+    if any(c == "\\" or c.isspace() or ord(c) < 32 or ord(c) == 127 for c in endpoint):
+        return False
+    try:
+        u = urlsplit(endpoint)
+        port = u.port
+    except ValueError:
+        return False
+    if u.scheme != "https" or u.username or u.password or port not in (None, 443):
+        return False
+    host = (u.hostname or "").lower().rstrip(".")
+    if not re.fullmatch(r"[a-z0-9.-]+", host):
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        pass
+    for suffix in PUSH_HOST_SUFFIXES + tuple(extra_hosts):
+        if suffix and (host == suffix or host.endswith("." + suffix)):
+            return True
+    return False
 
 
 VAPID_SETTING_KEY = "push.vapid"
@@ -131,6 +203,8 @@ async def subscribe(
 ):
     """Store push subscription for the current user."""
     user_id = str(user.id)
+    if not endpoint_allowed(sub.endpoint, await push_extra_hosts(db)):
+        raise HTTPException(status_code=400, detail="지원하지 않는 푸시 서비스 주소입니다")
 
     # 동일 브라우저(endpoint)에 남아 있는 다른 사용자의 구독은 삭제한다 — 공용 PC 에서 이전 사용자가 구독을
     # 해제하지 않고 떠난 경우에도 해당 사용자의 알림이 현재 사용자 화면에 표시되지 않도록 한다.
@@ -233,7 +307,15 @@ async def send_push(user_id: str, title: str, body: str, url: str | None = None,
 
     async with async_session() as db:
         _, priv = await get_vapid_keys(db)
+        extra_hosts = await push_extra_hosts(db)
     if not priv:
+        return 0
+    # 검사 도입 이전에 저장된 구독과 허용 목록에서 제외된 호스트에는 전송하지 않는다(행은 유지한다)
+    allowed_subs = [s for s in subs if endpoint_allowed(s.endpoint, extra_hosts)]
+    if len(allowed_subs) != len(subs):
+        logger.warning("허용 목록에 없는 웹푸시 구독 %d건을 생략했습니다(user=%s)", len(subs) - len(allowed_subs), user_id)
+    subs = allowed_subs
+    if not subs:
         return 0
 
     try:

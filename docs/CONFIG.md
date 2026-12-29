@@ -143,6 +143,12 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 | `DAV_ALLOW_ACCOUNT_PASSWORD` | `false` | CalDAV·CardDAV 에 계정 비밀번호도 허용한다(기본은 앱 비밀번호만 허용). 2단계 인증 사용자는 이 경우에도 제외된다 | 수동 |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | (비움) | 웹 푸시 키. 비우면 backend 가 생성해 DB 에 저장한다 | 수동 |
 
+웹 푸시는 알려진 브라우저 푸시 서비스(FCM·Mozilla·WNS·Apple)의 주소에만 발송한다. 그 외 푸시 서비스를 사용하는 브라우저가 있으면 호스트 이름을 등록한다(하위 도메인 포함, 쉼표 구분, 빈 값은 해제).
+
+```bash
+echo '{"settings":{"push.extra_hosts":"push.example.org"}}' | docker compose exec -T backend python -m app.cli configure
+```
+
 ### 기타
 
 | 변수 | 기본 | 설명 | 출처 |

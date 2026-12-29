@@ -31,6 +31,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import secrets
 import sys
 from datetime import datetime, timezone
@@ -532,7 +533,19 @@ def _cmd_setup_token(args) -> int:
 
 
 # 설치 관리자가 입력할 수 있는 설정 키(그 외는 거부)
-CONFIGURE_SETTINGS = {"smtp.security": ("starttls", "ssl", "none"), "git.account_sync": ("on", "off")}
+CONFIGURE_SETTINGS = {
+    "smtp.security": ("starttls", "ssl", "none"),
+    "git.account_sync": ("on", "off"),
+    # 정규식 — 기본 목록에 없는 웹푸시 서비스의 호스트 이름(쉼표·공백 구분, 빈 값은 해제). IP 주소는 발송 시 거부된다
+    "push.extra_hosts": re.compile(r"[A-Za-z0-9.\-, ]{0,1000}"),
+}
+
+
+def _setting_allowed(key: str, value) -> bool:
+    rule = CONFIGURE_SETTINGS.get(key)
+    if rule is None or not isinstance(value, str):
+        return False
+    return bool(rule.fullmatch(value)) if isinstance(rule, re.Pattern) else value in rule
 
 
 async def configure(payload: dict) -> list[str]:
@@ -547,7 +560,7 @@ async def configure(payload: dict) -> list[str]:
 
     settings = payload.get("settings") or {}
     for key, value in settings.items():
-        if key not in CONFIGURE_SETTINGS or value not in CONFIGURE_SETTINGS[key]:
+        if not _setting_allowed(key, value):
             raise ValueError(f"입력할 수 없는 설정: {key}")
     ai = payload.get("ai")
 

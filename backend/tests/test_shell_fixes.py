@@ -108,12 +108,12 @@ async def test_mark_read_emits_unread_count(db, monkeypatch):
 
 async def test_subscribe_moves_endpoint_to_current_user(db):
     alice, bob = await db.get(User, "alice"), await db.get(User, "bob")
-    sub = pr.PushSubscription(endpoint="https://push.example/abc", keys={"p256dh": "k", "auth": "a"})
+    sub = pr.PushSubscription(endpoint="https://fcm.googleapis.com/fcm/send/abc", keys={"p256dh": "k", "auth": "a"})
     await pr.subscribe(sub, user=alice, db=db)
     await pr.subscribe(sub, user=bob, db=db)      # 동일 브라우저에 다른 사용자가 로그인
     await pr.subscribe(sub, user=bob, db=db)      # 멱등
     rows = (await db.execute(select(PushSubscription))).scalars().all()
-    assert [(r.user_id, r.endpoint) for r in rows] == [("bob", "https://push.example/abc")]
+    assert [(r.user_id, r.endpoint) for r in rows] == [("bob", "https://fcm.googleapis.com/fcm/send/abc")]
 
 
 def test_only_gone_subscriptions_are_dead():

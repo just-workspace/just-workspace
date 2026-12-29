@@ -25,6 +25,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.admin_guard import require_admin
 from app.auth.deps import get_current_user
 from app.config import get_settings
 from app.db.models import MailAccount, SystemSetting, User
@@ -176,9 +177,7 @@ class OAuthConfig(BaseModel):
 
 
 @router.get("/config")
-async def oauth_get_config(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    if not user.is_admin:
-        raise HTTPException(403, "관리자만 가능합니다")
+async def oauth_get_config(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     out = {}
     for p in PROVIDERS:
         cfg = await _provider_cfg(db, p)
@@ -188,10 +187,8 @@ async def oauth_get_config(user: User = Depends(get_current_user), db: AsyncSess
 
 
 @router.put("/config")
-async def oauth_put_config(body: OAuthConfig, request: Request, user: User = Depends(get_current_user),
+async def oauth_put_config(body: OAuthConfig, request: Request, user: User = Depends(require_admin),
                            db: AsyncSession = Depends(get_db)):
-    if not user.is_admin:
-        raise HTTPException(403, "관리자만 가능합니다")
     if body.provider not in PROVIDERS:
         raise HTTPException(400, "지원하지 않는 provider")
     p = f"mail.oauth.{body.provider}."

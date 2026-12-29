@@ -32,6 +32,7 @@ from app.ai import runs as ai_runs
 from app.ai import tool_budget, tool_confirm
 from app.ai.models import AIConversation, AIMessage, AIMessageFeedback
 from app.ai.providers import ProviderConfig, SUPPORTED, chat_stream, list_models, supports_vision
+from app.auth.admin_guard import require_admin
 from app.auth.deps import get_current_user
 from app.db.models import User
 from app.db.session import async_session, get_db
@@ -521,11 +522,6 @@ async def _db_final(msg_id):
                         "final": d})
 
 
-def _require_admin(user: User) -> None:
-    if not getattr(user, "is_admin", False):
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
-
-
 # ─── 스키마 ───
 class AIConfigUpdate(BaseModel):
     kind: str | None = None          # ollama|openai|anthropic|gemini|compatible
@@ -743,8 +739,7 @@ async def _admin_config(db) -> dict:
 
 
 @router.get("/config")
-async def get_config(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _require_admin(user)
+async def get_config(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     return await _admin_config(db)
 
 
@@ -761,9 +756,8 @@ async def _audit_settings(db: AsyncSession, request: Request | None, user: User,
 
 
 @router.put("/config")
-async def put_config(body: AIConfigUpdate, request: Request = None, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def put_config(body: AIConfigUpdate, request: Request = None, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """기존 단일 제공자 설정 + 기능별 모델. 제공자 필드는 "기존 설정" 연결로 동기화된다(신규 화면은 /connections)."""
-    _require_admin(user)
     legacy = body.model_dump(exclude={"features"}, exclude_none=True)
     try:
         if legacy:
@@ -809,15 +803,13 @@ def _body_dict(body: ConnectionBody) -> dict:
 
 
 @router.get("/connections")
-async def list_connections_admin(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _require_admin(user)
+async def list_connections_admin(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     return await _connections_payload(db)
 
 
 @router.post("/connections", status_code=201)
-async def create_connection_admin(body: ConnectionBody, request: Request = None, user: User = Depends(get_current_user),
+async def create_connection_admin(body: ConnectionBody, request: Request = None, user: User = Depends(require_admin),
                                   db: AsyncSession = Depends(get_db)):
-    _require_admin(user)
     await ai_conn.ensure_migrated(db)
     try:
         c = await ai_conn.create_connection(db, _body_dict(body))
@@ -828,9 +820,8 @@ async def create_connection_admin(body: ConnectionBody, request: Request = None,
 
 
 @router.put("/connections/{cid}")
-async def update_connection_admin(cid: str, body: ConnectionBody, request: Request = None, user: User = Depends(get_current_user),
+async def update_connection_admin(cid: str, body: ConnectionBody, request: Request = None, user: User = Depends(require_admin),
                                   db: AsyncSession = Depends(get_db)):
-    _require_admin(user)
     c = await _admin_connection(db, cid)
     try:
         await ai_conn.update_connection(db, c, _body_dict(body))
@@ -841,9 +832,8 @@ async def update_connection_admin(cid: str, body: ConnectionBody, request: Reque
 
 
 @router.delete("/connections/{cid}")
-async def delete_connection_admin(cid: str, request: Request = None, user: User = Depends(get_current_user),
+async def delete_connection_admin(cid: str, request: Request = None, user: User = Depends(require_admin),
                                   db: AsyncSession = Depends(get_db)):
-    _require_admin(user)
     c = await _admin_connection(db, cid)
     name, kind = c.name, c.kind
     try:
@@ -855,10 +845,9 @@ async def delete_connection_admin(cid: str, request: Request = None, user: User 
 
 
 @router.put("/model-defaults")
-async def put_model_defaults(body: ModelDefaultsBody, request: Request = None, user: User = Depends(get_current_user),
+async def put_model_defaults(body: ModelDefaultsBody, request: Request = None, user: User = Depends(require_admin),
                              db: AsyncSession = Depends(get_db)):
     """워크스페이스 기본·고급 모델과 기능별 모델 지정."""
-    _require_admin(user)
     try:
         if body.default_ref is not None or body.advanced_ref is not None:
             await ai_conn.set_default_models(db, default=body.default_ref, advanced=body.advanced_ref)
@@ -886,10 +875,9 @@ async def _probe_cfg(db, c, body: ConnectionProbe | None) -> ProviderConfig:
 
 
 @router.post("/connections/{cid}/models")
-async def connection_models(cid: str, body: ConnectionProbe | None = None, user: User = Depends(get_current_user),
+async def connection_models(cid: str, body: ConnectionProbe | None = None, user: User = Depends(require_admin),
                             db: AsyncSession = Depends(get_db)):
     """연결의 제공자에서 모델 목록을 조회한다(관리자가 노출할 모델을 선택하는 데 사용). 키를 재입력하지 않아도 된다."""
-    _require_admin(user)
     c = await _admin_connection(db, cid)
     cfg = await _probe_cfg(db, c, body)
     if ai_config._is_external(cfg.kind, cfg.base_url) and await ai_config.local_only(db):
@@ -898,14 +886,13 @@ async def connection_models(cid: str, body: ConnectionProbe | None = None, user:
 
 
 @router.post("/connections/{cid}/test")
-async def connection_test(cid: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def connection_test(cid: str, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """연결 상태 — 저장된 설정으로 모델 목록을 조회하여 소요 시간을 측정하고, 노출 모델이 목록에 있는지 확인한다.
 
     status: ok | not_found(응답은 수신했으나 노출 모델 일부가 목록에 없음) | unreachable | local_only | disabled
     """
     import time as _time
 
-    _require_admin(user)
     c = await _admin_connection(db, cid)
     exposed = [m["id"] for m in ai_conn.conn_models(c)]
     if not c.enabled:
@@ -926,7 +913,7 @@ async def connection_test(cid: str, user: User = Depends(get_current_user), db: 
 
 
 @router.post("/connections/{cid}/wif-test")
-async def connection_wif_test(cid: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def connection_wif_test(cid: str, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """연결의 ID 페더레이션 토큰 교환을 즉시 1회 시도한다(캐시 무시). 실패 원인 문구를 그대로 반환한다.
 
     Anthropic 은 거절 사유를 응답에 포함하지 않으므로(항상 Authentication failed) 상세 사유는 콘솔의
@@ -934,7 +921,6 @@ async def connection_wif_test(cid: str, user: User = Depends(get_current_user), 
     """
     from app.ai import wif
 
-    _require_admin(user)
     c = await _admin_connection(db, cid)
     if not ai_conn.uses_wif(c):
         return {"ok": False, "error": "이 연결은 ID 페더레이션을 사용하지 않습니다"}
@@ -948,9 +934,8 @@ async def connection_wif_test(cid: str, user: User = Depends(get_current_user), 
 
 
 @router.put("/governance")
-async def put_governance(body: GovernanceUpdate, request: Request = None, user: User = Depends(get_current_user),
+async def put_governance(body: GovernanceUpdate, request: Request = None, user: User = Depends(require_admin),
                          db: AsyncSession = Depends(get_db)):
-    _require_admin(user)
     try:
         await ai_config.set_governance(
             db, allowed_tools=body.allowed_tools,
@@ -970,10 +955,9 @@ async def put_governance(body: GovernanceUpdate, request: Request = None, user: 
 
 
 @router.post("/probe-models")
-async def probe_models(body: ProbeModelsRequest, user: User = Depends(get_current_user),
+async def probe_models(body: ProbeModelsRequest, user: User = Depends(require_admin),
                        db: AsyncSession = Depends(get_db)):
     """저장 전 제공자 설정으로 모델 목록 조회(관리자 드롭다운용)."""
-    _require_admin(user)
     if body.kind not in SUPPORTED:
         raise HTTPException(status_code=400, detail=f"unsupported provider: {body.kind}")
     key = body.api_key
@@ -989,14 +973,13 @@ class ConfigTest(BaseModel):
 
 
 @router.post("/config/test")
-async def test_config(body: ConfigTest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def test_config(body: ConfigTest, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """관리 › AI "워크스페이스 모델" 행의 상태 — 저장된 설정으로 모델 목록을 조회하고 소요 시간을 측정한다.
 
     모델이 목록에 있으면 정상, 응답은 수신했으나 해당 모델이 없으면 not_found, 응답이 없으면 실패.
     """
     import time as _time
 
-    _require_admin(user)
     cfg = await ai_config.resolve_provider(db, advanced=body.advanced)
     if cfg is None:
         return {"ok": False, "status": "unconfigured", "ms": None, "model": ""}
@@ -1010,9 +993,8 @@ async def test_config(body: ConfigTest, user: User = Depends(get_current_user), 
 
 
 @router.get("/models")
-async def get_models(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_models(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """저장된 제공자 설정(암호화 키 포함)으로 모델 목록 조회 — 설정 패널에서 키 재입력 없이 사용."""
-    _require_admin(user)
     cfg = await ai_config.resolve_provider(db)
     if cfg is None:
         return {"models": []}

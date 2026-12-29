@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin import audit
-from app.auth.deps import get_current_user
+from app.auth.admin_guard import require_admin
 from app.auth.sessions import client_ip
 from app.config import get_settings
 from app.db.models import SystemSetting, User
@@ -33,11 +33,6 @@ LOCK_NAME = "apps:build"
 BUILD_CONTAINER = "jw-android-build"
 
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
-
-
-def _admin(user: User) -> None:
-    if not getattr(user, "is_admin", False):
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
 
 
 async def _get(db, key: str, default: str = "") -> str:
@@ -106,8 +101,7 @@ class AppConfig(BaseModel):
 
 
 @router.get("/config")
-async def get_config(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _admin(user)
+async def get_config(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     st = await _build_state(db)
     return {
         "target_url": await _get(db, "app.target_url") or settings.app_url,
@@ -121,9 +115,8 @@ async def get_config(user: User = Depends(get_current_user), db: AsyncSession = 
 
 
 @router.put("/config")
-async def put_config(body: AppConfig, request: Request, user: User = Depends(get_current_user),
+async def put_config(body: AppConfig, request: Request, user: User = Depends(require_admin),
                      db: AsyncSession = Depends(get_db)):
-    _admin(user)
     changed: dict = {}
     if body.target_url is not None:
         url = validate_target_url(body.target_url)
@@ -182,8 +175,7 @@ async def _stop_build(proc) -> None:
 
 
 @router.post("/build", status_code=202)
-async def build(request: Request, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _admin(user)
+async def build(request: Request, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     repo = os.getenv("JW_HOST_REPO")
     if not repo:
         raise HTTPException(status_code=400, detail="JW_HOST_REPO 미설정 — compose에 호스트 리포 경로를 지정하십시오")
@@ -252,8 +244,7 @@ async def build(request: Request, user: User = Depends(get_current_user), db: As
 
 
 @router.get("/build")
-async def build_status(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _admin(user)
+async def build_status(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     return await _build_state(db)
 
 
@@ -282,7 +273,6 @@ def _artifact_info(platform: str, filename: str, url: str) -> dict:
 
 
 @router.get("/artifacts")
-async def artifacts(user: User = Depends(get_current_user)):
+async def artifacts(user: User = Depends(require_admin)):
     """현재 배포 중인 앱 파일(존재 시 크기·수정 시각). iOS 빌드는 미지원."""
-    _admin(user)
     return {"artifacts": [_artifact_info(*a) for a in _ARTIFACTS]}

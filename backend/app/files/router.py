@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.admin_guard import require_admin
 from app.auth.deps import get_current_user
 from app.config import get_settings
 from app.db.models import FileActivity, FileIndex, FileRecent, FileShare, FileStar, ShareLink, User
@@ -263,10 +264,8 @@ async def search_files(
 
 
 @router.post("/search/reindex")
-async def reindex(user: User = Depends(get_current_user)):
+async def reindex(user: User = Depends(require_admin)):
     """색인을 즉시 재생성한다(관리자)."""
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
     stats = await indexer.reindex_all()
     return {"scopes": stats}
 

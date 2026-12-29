@@ -13,10 +13,11 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.admin_guard import ensure_admin
 from app.auth.deps import get_current_user
 from app.chat import emoji22, msg22, service
 from app.chat import permissions as perms
@@ -526,8 +527,10 @@ async def get_chat_policy(user: User = Depends(get_current_user), db: AsyncSessi
 
 @router.put("/policy")
 async def put_chat_policy(body: ChatPolicyUpdate, user: User = Depends(get_current_user),
-                          db: AsyncSession = Depends(get_db)):
-    if not user.is_admin:
+                          db: AsyncSession = Depends(get_db), request: Request = None):
+    if user.is_admin:
+        await ensure_admin(request, db, user)
+    else:
         raise _err(403, "forbidden", "전역 관리자만 변경할 수 있습니다")
     from app.chat import policy
     changes = {k: getattr(body, k) for k in body.model_fields_set if getattr(body, k) is not None}

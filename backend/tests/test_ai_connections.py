@@ -397,11 +397,9 @@ async def test_admin_api_crud_and_defaults(db, monkeypatch):
     from fastapi import HTTPException
 
     from app.ai import router as ai_router
-    root, alice = await db.get(User, "root"), await db.get(User, "alice")
+    root = await db.get(User, "root")
     body = ai_router.ConnectionBody(name="업무 OpenAI", kind="openai", api_key="sk-proj-secret-abcdef123456",
                                     models=[{"id": "gpt-x"}, {"id": "gpt-y", "label": "GPT Y"}])
-    with pytest.raises(HTTPException):
-        await ai_router.create_connection_admin(body, user=alice, db=db)
     res = await ai_router.create_connection_admin(body, user=root, db=db)
     assert "secret-abcdef" not in json.dumps(res, ensure_ascii=False)
     cid = res["id"]

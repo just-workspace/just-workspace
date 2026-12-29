@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.admin_guard import require_admin
 from app.auth.deps import get_current_user
 from app.chat import permissions as P
 from app.db.models import (
@@ -334,11 +335,9 @@ async def effective_for(
 
 @router.get("/permissions/shadow-stats")
 async def shadow_stats(
-    days: int = Query(7, ge=1, le=40), user: User = Depends(get_current_user),
+    days: int = Query(7, ge=1, le=40), user: User = Depends(require_admin),
 ):
     """그림자 모드 불일치 집계(전환 판단용) — 전역 관리자 전용."""
-    if not user.is_admin:
-        raise HTTPException(403, "관리자만 볼 수 있습니다")
     return await P.shadow_stats(days)
 
 

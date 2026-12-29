@@ -5,18 +5,13 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin import audit
-from app.auth.deps import get_current_user
+from app.auth.admin_guard import require_admin
 from app.db.models import User
 from app.db.session import get_db
 from app.groups import service as groups_service
 from app.groups.models import Group, GroupMember, ModuleGrant
 
 router = APIRouter(prefix="/api/admin/groups", tags=["groups"])
-
-
-def _admin(user: User) -> None:
-    if not getattr(user, "is_admin", False):
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
 
 
 class GroupBody(BaseModel):
@@ -59,18 +54,16 @@ async def _admin_only_modules(db: AsyncSession, module_ids) -> list[str]:
 
 
 @router.get("/module-restrictions")
-async def list_module_restrictions(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def list_module_restrictions(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """모듈별 제한 상태 — 제한되었거나 허용 그룹이 있는 모듈만. groups 가 비어 있으면 관리자만 사용한다."""
-    _admin(user)
     ov = await groups_service.restriction_overview(db)
     return {"modules": [{"module_id": mid, **v} for mid, v in sorted(ov.items())]}
 
 
 @router.put("/module-restrictions/{module_id}")
-async def put_module_restriction(module_id: str, body: RestrictionBody, user: User = Depends(get_current_user),
+async def put_module_restriction(module_id: str, body: RestrictionBody, user: User = Depends(require_admin),
                                  db: AsyncSession = Depends(get_db)):
     """제한을 설정하거나 해제한다. 해제하면 허용 그룹 행을 삭제하고 모든 사용자에게 허용한다."""
-    _admin(user)
     from app.modules.registry import _all_modules
 
     if not any(m["id"] == module_id for m in _all_modules()):
@@ -89,8 +82,7 @@ async def put_module_restriction(module_id: str, body: RestrictionBody, user: Us
 
 
 @router.get("")
-async def list_groups(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _admin(user)
+async def list_groups(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     groups = (await db.execute(select(Group).order_by(Group.name))).scalars().all()
     # 멤버 수
     counts = dict((await db.execute(
@@ -107,8 +99,7 @@ async def list_groups(user: User = Depends(get_current_user), db: AsyncSession =
 
 
 @router.post("", status_code=201)
-async def create_group(body: GroupBody, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _admin(user)
+async def create_group(body: GroupBody, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     if (await db.execute(select(Group).where(Group.name == body.name))).scalar_one_or_none():
         raise HTTPException(status_code=400, detail="이미 존재하는 그룹명")
     g = Group(name=body.name.strip(), description=body.description or "")
@@ -119,8 +110,7 @@ async def create_group(body: GroupBody, user: User = Depends(get_current_user), 
 
 
 @router.patch("/{group_id}")
-async def update_group(group_id: str, body: GroupPatch, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _admin(user)
+async def update_group(group_id: str, body: GroupPatch, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     g = await db.get(Group, group_id)
     if not g:
         raise HTTPException(status_code=404, detail="그룹 없음")
@@ -134,8 +124,7 @@ async def update_group(group_id: str, body: GroupPatch, user: User = Depends(get
 
 
 @router.delete("/{group_id}", status_code=204)
-async def delete_group(group_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _admin(user)
+async def delete_group(group_id: str, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     g = await db.get(Group, group_id)
     if not g:
         raise HTTPException(status_code=404, detail="그룹 없음")
@@ -165,8 +154,7 @@ async def delete_group(group_id: str, user: User = Depends(get_current_user), db
 
 
 @router.get("/{group_id}/members")
-async def list_members(group_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _admin(user)
+async def list_members(group_id: str, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     rows = (await db.execute(
         select(GroupMember, User).join(User, User.id == GroupMember.user_id)
         .where(GroupMember.group_id == group_id)
@@ -178,8 +166,7 @@ async def list_members(group_id: str, user: User = Depends(get_current_user), db
 
 
 @router.post("/{group_id}/members", status_code=201)
-async def add_member(group_id: str, body: MemberBody, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _admin(user)
+async def add_member(group_id: str, body: MemberBody, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     if not await db.get(Group, group_id):
         raise HTTPException(status_code=404, detail="그룹 없음")
     if not await db.get(User, body.user_id):
@@ -200,8 +187,7 @@ async def add_member(group_id: str, body: MemberBody, user: User = Depends(get_c
 
 
 @router.delete("/{group_id}/members/{user_id}", status_code=204)
-async def remove_member(group_id: str, user_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _admin(user)
+async def remove_member(group_id: str, user_id: str, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     await db.execute(delete(GroupMember).where(
         GroupMember.group_id == group_id, GroupMember.user_id == user_id))
     await db.commit()
@@ -214,8 +200,7 @@ async def remove_member(group_id: str, user_id: str, user: User = Depends(get_cu
 
 
 @router.put("/{group_id}/modules")
-async def set_modules(group_id: str, body: ModulesBody, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _admin(user)
+async def set_modules(group_id: str, body: ModulesBody, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     if not await db.get(Group, group_id):
         raise HTTPException(status_code=404, detail="그룹 없음")
     before = set((await db.execute(

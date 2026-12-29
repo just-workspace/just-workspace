@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin import audit
-from app.auth.deps import get_current_user
+from app.auth.admin_guard import require_admin
 from app.auth.sessions import client_ip
 from app.backup import format as backup_format
 from app.backup import runner
@@ -23,11 +23,6 @@ router = APIRouter(prefix="/api/admin/backup", tags=["backup"])
 
 
 _jobs: set[asyncio.Task] = set()
-
-
-def _require_admin(user: User) -> None:
-    if not getattr(user, "is_admin", False):
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
 
 
 def _ip(request: Request | None) -> str | None:
@@ -54,8 +49,7 @@ def _rec_dict(r: BackupRecord) -> dict:
 
 
 @router.get("")
-async def list_backups(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _require_admin(user)
+async def list_backups(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     return {
         "backups": [_rec_dict(r) for r in await backup_service.list_backups(db)],
         # 백업에는 암호화 키와 비밀번호가 포함된다 — 화면에서 내려받기 옆에 표시한다
@@ -64,8 +58,7 @@ async def list_backups(user: User = Depends(get_current_user), db: AsyncSession 
 
 
 @router.post("/run", status_code=202)
-async def run_backup(request: Request = None, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _require_admin(user)
+async def run_backup(request: Request = None, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     if await asyncio.to_thread(runner.full_backup_running, backup_service.BACKUP_ROOT):
         raise HTTPException(status_code=409, detail="다른 백업이 진행 중입니다. 완료된 후 다시 시도하십시오")
     uid = user.id
@@ -82,8 +75,7 @@ async def run_backup(request: Request = None, user: User = Depends(get_current_u
 
 
 @router.delete("/{backup_id}", status_code=204)
-async def delete_backup(backup_id: str, request: Request = None, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _require_admin(user)
+async def delete_backup(backup_id: str, request: Request = None, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     rec = await db.get(BackupRecord, backup_id)
     if rec is not None and rec.status == "running" \
             and await asyncio.to_thread(runner.full_backup_running, backup_service.BACKUP_ROOT):
@@ -95,9 +87,8 @@ async def delete_backup(backup_id: str, request: Request = None, user: User = De
 
 
 @router.get("/{backup_id}/summary")
-async def backup_summary(backup_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def backup_summary(backup_id: str, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """백업의 내용 요약(manifest) — 생성 버전·스키마 버전·포함 항목."""
-    _require_admin(user)
     rec = await db.get(BackupRecord, backup_id)
     if not rec or not rec.path or not Path(rec.path).is_dir():
         raise HTTPException(status_code=404, detail="백업 파일을 찾을 수 없습니다")
@@ -108,9 +99,8 @@ async def backup_summary(backup_id: str, user: User = Depends(get_current_user),
 
 
 @router.post("/{backup_id}/verify")
-async def verify_backup(backup_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def verify_backup(backup_id: str, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """백업의 모든 파일을 manifest 의 SHA-256 과 대조한다."""
-    _require_admin(user)
     rec = await db.get(BackupRecord, backup_id)
     if not rec:
         raise HTTPException(status_code=404, detail="백업을 찾을 수 없습니다")
@@ -119,9 +109,8 @@ async def verify_backup(backup_id: str, user: User = Depends(get_current_user), 
 
 
 @router.get("/{backup_id}/download")
-async def download_backup(backup_id: str, request: Request = None, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def download_backup(backup_id: str, request: Request = None, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """백업을 tar 한 개(.jwbak)로 내려받는다 — `python -m app.cli restore` 와 설치 마법사가 그대로 읽는다."""
-    _require_admin(user)
     rec = await db.get(BackupRecord, backup_id)
     if not rec or not rec.path or not Path(rec.path).is_dir():
         raise HTTPException(status_code=404, detail="백업 파일을 찾을 수 없습니다")
@@ -184,14 +173,12 @@ async def get_schedule(db) -> dict:
 
 
 @router.get("/schedule/config")
-async def schedule_get(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _require_admin(user)
+async def schedule_get(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     return await get_schedule(db)
 
 
 @router.put("/schedule/config")
-async def schedule_put(body: ScheduleUpdate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _require_admin(user)
+async def schedule_put(body: ScheduleUpdate, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     if body.enabled is not None:
         await _set(db, "backup.enabled", "true" if body.enabled else "false")
     if body.hour_utc is not None:

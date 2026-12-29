@@ -171,8 +171,6 @@ async def test_backup_target_and_app_artifacts(db, tmp_path, monkeypatch):
     by = {a["platform"]: a for a in res["artifacts"]}
     assert by["android"]["available"] and by["android"]["size_bytes"] == 30 and by["android"]["modified_at"]
     assert by["desktop"]["available"] is False
-    with pytest.raises(HTTPException):
-        await apps_router.artifacts(user=await db.get(User, "alice"))
 
 
 @pytest.mark.asyncio
@@ -190,7 +188,5 @@ async def test_ai_config_test_and_advanced(db, monkeypatch):
     assert res["ok"] and res["status"] == "ok" and res["model"] == "small:8b" and res["ms"] is not None
     res = await ai_router.test_config(ai_router.ConfigTest(advanced=True), user=root, db=db)
     assert res["status"] == "not_found" and res["model"] == "big:70b"
-    with pytest.raises(HTTPException):
-        await ai_router.test_config(ai_router.ConfigTest(), user=await db.get(User, "alice"), db=db)
     cfg = await ai_config.get_ai_config(db)
     assert cfg["advanced_model"] == "big:70b" and cfg["governance"]["daily_limit"] == 0

@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.admin_guard import require_admin
 from app.auth.deps import get_current_user
 from app.auth.sessions import client_ip
 from app.config import get_settings
@@ -751,9 +752,7 @@ async def host_end(request: Request, session_id: str, x_remote_host: str | None 
 @router.get("/audit")
 @require_module(MODULE)
 async def audit_log(session_id: str | None = None, limit: int = Query(200, ge=1, le=1000),
-                    user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    if not user.is_admin:
-        raise HTTPException(403, "관리자만 볼 수 있습니다")
+                    user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     q = select(RemoteAudit).order_by(RemoteAudit.at.desc()).limit(limit)
     if session_id:
         q = q.where(RemoteAudit.session_id == session_id)

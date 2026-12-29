@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.admin_guard import require_admin
 from app.auth.deps import get_current_user
 from app.db.models import User
 from app.db.session import get_db
@@ -36,11 +37,9 @@ async def list_boards(
 @require_module("board")
 async def create_board(
     body: BoardCreate,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    if not user.is_admin:
-        raise HTTPException(403, "관리자만 게시판을 생성할 수 있습니다")
     # Check slug uniqueness
     existing = await service.get_board_by_slug(db, body.slug)
     if existing:
@@ -55,11 +54,9 @@ async def create_board(
 async def update_board(
     board_id: str,
     body: BoardUpdate,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    if not user.is_admin:
-        raise HTTPException(403, "관리자만 게시판을 수정할 수 있습니다")
     updates = body.model_dump(exclude_none=True)
     if not updates:
         raise HTTPException(400, "변경할 내용이 없습니다")
@@ -73,11 +70,9 @@ async def update_board(
 @require_module("board")
 async def delete_board(
     board_id: str,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    if not user.is_admin:
-        raise HTTPException(403, "관리자만 게시판을 삭제할 수 있습니다")
     ok = await service.delete_board(db, board_id)
     if not ok:
         raise HTTPException(404, "게시판을 찾을 수 없습니다")

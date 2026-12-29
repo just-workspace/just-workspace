@@ -38,16 +38,6 @@ async def _setting(db, key):
 
 
 @pytest.mark.asyncio
-async def test_non_admin_is_rejected(db):
-    u = SimpleNamespace(id="u", is_admin=False)
-    for call in (apps_router.build_status(user=u, db=db), apps_router.get_config(user=u, db=db),
-                 apps_router.put_config(apps_router.AppConfig(), _req(), user=u, db=db),
-                 apps_router.build(_req(), user=u, db=db)):
-        with pytest.raises(HTTPException) as e:
-            await call
-        assert e.value.status_code == 403
-
-
 @pytest.mark.parametrize("bad", [
     "javascript:alert(1)", "ftp://x.test", "https://", "https://user:pw@x.test", "https://x.test/#frag",
     "https://x.test/a b", "https://x.test/\x01a", "https://x.test:99999",

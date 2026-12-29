@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin import audit
-from app.auth.deps import get_current_user
+from app.auth.admin_guard import require_admin
 from app.auth.sessions import client_ip
 from app.db.models import User
 from app.db.session import get_db
@@ -46,10 +46,8 @@ def _ip(request: Request) -> str | None:
 
 
 @router.get("/api/admin/plugins")
-async def list_plugins(user: User = Depends(get_current_user)):
+async def list_plugins(user: User = Depends(require_admin)):
     """Return installed plugins with their enabled status."""
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자 권한이 필요합니다")
 
     plugins = get_loaded_plugins()
     result = []
@@ -81,12 +79,10 @@ async def toggle_plugin(
     plugin_id: str,
     body: PluginToggleRequest,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """Enable or disable a plugin. Admin only."""
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자 권한이 필요합니다")
 
     # Check plugin is actually loaded
     plugins = get_loaded_plugins()
@@ -173,11 +169,9 @@ def _check_zip_limits(zf: zipfile.ZipFile) -> None:
 
 
 @router.post("/api/admin/plugins/install", status_code=202)
-async def install_plugin(request: Request, file: UploadFile = File(...), user: User = Depends(get_current_user),
+async def install_plugin(request: Request, file: UploadFile = File(...), user: User = Depends(require_admin),
                          db: AsyncSession = Depends(get_db)):
     """플러그인 패키지(.zip: manifest.json + backend/ + frontend/dist/plugin.mjs) 업로드 설치."""
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자 권한이 필요합니다")
     data = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="패키지가 너무 큽니다(최대 100MB)")
@@ -247,11 +241,9 @@ async def install_plugin(request: Request, file: UploadFile = File(...), user: U
 
 
 @router.delete("/api/admin/plugins/{plugin_id}", status_code=202)
-async def uninstall_plugin(plugin_id: str, request: Request, user: User = Depends(get_current_user),
+async def uninstall_plugin(plugin_id: str, request: Request, user: User = Depends(require_admin),
                            db: AsyncSession = Depends(get_db)):
     """업로드 설치된 플러그인 삭제(번들 플러그인은 삭제 불가)."""
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자 권한이 필요합니다")
     target = UPLOADED_DIR / plugin_id
     if not target.is_dir():
         raise HTTPException(status_code=404, detail="삭제 가능한 업로드 플러그인이 아닙니다(번들 플러그인은 삭제 불가)")

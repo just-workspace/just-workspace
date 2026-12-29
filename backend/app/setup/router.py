@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin import audit
-from app.auth.deps import get_current_user
+from app.auth.admin_guard import require_admin
 from app.auth.sessions import client_ip
 from app.auth import password_policy
 from app.auth.password import hash_password
@@ -137,20 +137,16 @@ async def create_first_admin(request: Request, body: AdminCreate, db: AsyncSessi
 
 
 @router.get("/features")
-async def get_features(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_features(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """시스템 피처 플래그 (관리자) — DB 우선, env 폴백."""
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
     return {
         "builtin_mailserver": await cfg.get_bool(db, "feature.builtin_mailserver", getattr(settings, "feature_builtin_mailserver", False)),
     }
 
 
 @router.get("/auth-order")
-async def get_auth_order(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_auth_order(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """인증 소스 우선순위 (관리자). 기본 local,ldap."""
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
     raw = await cfg.get(db, "auth.order", "local,ldap") or "local,ldap"
     return {"order": [s.strip() for s in raw.split(",") if s.strip()]}
 
@@ -160,10 +156,8 @@ class AuthOrderUpdate(BaseModel):
 
 
 @router.patch("/auth-order")
-async def set_auth_order(body: AuthOrderUpdate, request: Request = None, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def set_auth_order(body: AuthOrderUpdate, request: Request = None, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """인증 소스 우선순위 변경 (관리자). 예: ['ldap','local'] = 외부 디렉터리 우선."""
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
     allowed = {"local", "ldap"}
     order = [s for s in body.order if s in allowed]
     if not order:
@@ -175,10 +169,8 @@ async def set_auth_order(body: AuthOrderUpdate, request: Request = None, user: U
 
 
 @router.get("/storage")
-async def get_storage(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_storage(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """스토리지 백엔드 설정 (관리자). 시크릿은 set 여부만 노출."""
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
     s = await cfg.get_by_prefix(db, "storage.s3.")
     return {
         "backend": await cfg.get(db, "storage.backend", "filesystem"),
@@ -196,10 +188,8 @@ class StorageUpdate(BaseModel):
 
 
 @router.patch("/storage")
-async def set_storage(body: StorageUpdate, request: Request = None, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def set_storage(body: StorageUpdate, request: Request = None, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """스토리지 백엔드 변경 (관리자). filesystem(로컬/NFS/SMB) | s3. 시크릿 암호화 저장."""
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
     if body.backend not in ("filesystem", "s3"):
         raise HTTPException(status_code=400, detail="backend는 filesystem | s3")
     await cfg.set(db, "storage.backend", body.backend)
@@ -222,10 +212,8 @@ class StorageTest(BaseModel):
 
 
 @router.post("/storage/test")
-async def test_storage(body: StorageTest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def test_storage(body: StorageTest, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """스토리지 연결 테스트 (관리자) — 입력값으로 put/get/delete."""
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
     from app.storage import backend as st
     if body.backend == "s3":
         p = body.s3 or {}
@@ -254,10 +242,8 @@ class FeaturesUpdate(BaseModel):
 
 
 @router.patch("/features")
-async def update_features(body: FeaturesUpdate, request: Request = None, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def update_features(body: FeaturesUpdate, request: Request = None, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """피처 플래그 변경 (관리자, 라이브 — 재시작 불필요)."""
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
     if body.builtin_mailserver is not None:
         await cfg.set(db, "feature.builtin_mailserver", "1" if body.builtin_mailserver else "0")
     await db.commit()
@@ -269,10 +255,8 @@ async def update_features(body: FeaturesUpdate, request: Request = None, user: U
 
 
 @router.get("/services")
-async def services(user: User = Depends(get_current_user)):
+async def services(user: User = Depends(require_admin)):
     """서비스 상태 (관리자)."""
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
     from app.setup import orchestrator
     return {"services": await orchestrator.service_status()}
 
@@ -281,12 +265,10 @@ async def services(user: User = Depends(get_current_user)):
 async def restart_service(
     service: str,
     request: Request = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """서비스 재시작 (관리자)."""
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
     from app.setup import orchestrator
     # 재시작 전에 기록 — backend 자체를 재시작하면 응답도 기록도 남길 수 없음
     await audit.log_action(db, user.id, "service.restart", "service", service[:36], None, _ip(request))
@@ -297,10 +279,8 @@ async def restart_service(
 
 
 @router.post("/complete")
-async def complete_setup(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def complete_setup(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """최초설정 완료 표시 (관리자만)."""
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자만 가능합니다")
     await cfg.set(db, "setup.complete", "1")
     await db.commit()
     return {"ok": True}

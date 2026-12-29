@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user
+from app.auth.admin_guard import require_admin
 from app.db.models import User
 from app.db.session import get_db
 from app.modules.registry import get_enabled_modules, is_module_enabled, set_module_enabled
@@ -102,12 +102,10 @@ async def toggle_module(
     module_id: str,
     body: ModuleToggleRequest,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """Enable or disable a module. Admin only."""
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="관리자 권한이 필요합니다")
 
     was = is_module_enabled(module_id)
     ok = await set_module_enabled(db, module_id, body.enabled)

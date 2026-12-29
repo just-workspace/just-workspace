@@ -7,6 +7,7 @@
  *    → 안내 12 "창을 닫아도 계속 업로드합니다 · 탭을 닫으면 중단됨".
  *  모바일: 탭바 위 8(선택 바 표시 중이면 그 위) · 좌우 12 · rounded 14 · 머리 52 · 행 48.
  * 기존 디스크 기록 진행률(서버가 실제로 기록한 바이트, NFS)은 진행 중 행의 mono 줄 끝에 "· 디스크 80%"로 덧붙여 표시한다(데스크톱).
+ * 묶음 파일 작업은 맨 위의 구역(BundleJobsSection)에 표시하며, 전송이 없어도 작업이 있으면 패널을 표시한다.
  */
 import { useState, type CSSProperties } from 'react'
 import { clsx } from 'clsx'
@@ -17,6 +18,8 @@ import { useTransfers, type Transfer } from '~/composables/useTransfers'
 import { useSidebar } from '~/composables/useSidebar'
 import { UiIcon } from '~/components/ui/Icon'
 import { UiIconButton } from '~/components/ui/IconButton'
+import { useFileBundles, isBundleActive } from '~/composables/useFileBundles'
+import { BundleJobsSection } from '~/components/files/BundleJobsSection'
 
 export interface FilesTransferPanelProps {
   /** 모바일 선택 바 표시 중이면 그 위로 배치(64 추가) */
@@ -41,6 +44,8 @@ export function FilesTransferPanel({ raised = false }: FilesTransferPanelProps) 
   const { t } = useI18n()
   // 주메뉴를 고정(236)하면 그 오른쪽으로 이동 — 고정 주메뉴(z-sidebar)가 본 패널(z-drawer)을 덮어 왼쪽이 잘리던 문제(토스트와 동일한 규칙)
   const { pushes } = useSidebar()
+  const { visible: bundles } = useFileBundles()
+  const bundlesBuilding = bundles.filter(isBundleActive).length
 
   const ups = transfers.filter(x => x.dir === 'up')
   const downs = transfers.filter(x => x.dir === 'down')
@@ -56,6 +61,7 @@ export function FilesTransferPanel({ raised = false }: FilesTransferPanelProps) 
       return { verb: liveUps ? t('files.transfer.uploading') : t('files.transfer.downloading'), count: `${cur} / ${group.length}` }
     }
     if (failed) return { verb: t('files.transfer.failedCount', { n: failed }), count: '' }
+    if (!transfers.length && bundles.length) return { verb: t('files.bundle.section'), count: bundlesBuilding ? String(bundlesBuilding) : '' }
     return { verb: t('files.transfer.done'), count: '' }
   })()
 
@@ -92,7 +98,7 @@ export function FilesTransferPanel({ raised = false }: FilesTransferPanelProps) 
   const hasUploads = ups.length > 0
   const bottom = `calc(64px + 8px + env(safe-area-inset-bottom)${raised ? ' + 64px' : ''})`
 
-  if (!transfers.length) return null
+  if (!transfers.length && !bundles.length) return null
 
   return (
     <div
@@ -136,13 +142,14 @@ export function FilesTransferPanel({ raised = false }: FilesTransferPanelProps) 
           />
         </div>
         {/* 전체 진행 3px */}
-        <div className="h-[3px] bg-muted" role="progressbar" aria-valuenow={overall} aria-valuemin={0} aria-valuemax={100} aria-label={t('files.transfer.overall')}>
+        <div className={clsx('h-[3px] bg-muted', !transfers.length && 'hidden')} role="progressbar" aria-valuenow={overall} aria-valuemin={0} aria-valuemax={100} aria-label={t('files.transfer.overall')}>
           <div className={clsx('h-full transition-all duration-200', failed && !activeCount ? 'bg-danger' : 'bg-primary')} style={{ width: `${overall}%` }} />
         </div>
 
         {!collapsed && (
           <>
-            <ul className="max-h-72 overflow-y-auto">
+            <BundleJobsSection jobs={bundles} />
+            <ul className={clsx('max-h-72 overflow-y-auto', !transfers.length && 'hidden')}>
               {transfers.map(x => (
                 <li key={x.id} className="flex min-h-12 items-center gap-2.5 border-b border-border py-1.5 pl-3.5 pr-1.5 text-[13px] md:min-h-[52px]">
                   <div className="min-w-0 flex-1">

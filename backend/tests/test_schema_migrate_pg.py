@@ -620,3 +620,31 @@ async def test_step18_adds_the_mail_directory_twice(eng):
         with pytest.raises(IntegrityError):
             async with eng.begin() as conn:
                 await conn.execute(text(sql))
+
+
+async def test_step19_adds_bundle_jobs_twice_and_claims_are_exclusive(eng, monkeypatch):
+    """단계 19 — 묶음 파일 작업 표. 다시 적용해도 행을 유지한다. 여러 워커가 동시에 선점해도 작업 하나는 한 워커만 처리한다."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    from app.files import bundles
+
+    await mg.migrate(eng, log=quiet)
+    async with eng.begin() as conn:
+        await conn.execute(text("DROP TABLE file_bundle_jobs"))
+    for round_no in range(2):
+        async with eng.begin() as conn:
+            await conn.execute(text("DELETE FROM schema_migrations WHERE version >= 19"))
+        await mg.migrate(eng, log=quiet)
+        if round_no == 0:
+            async with eng.begin() as conn:
+                await conn.execute(text(
+                    "INSERT INTO file_bundle_jobs (id, user_id, name, paths, status, done_bytes, done_files, skipped, attempts, "
+                    "downloads, created_at) VALUES ('j1', 'u1', 'a.zip', '[]', 'queued', 0, 0, 0, 0, 0, now())"))
+    assert await scalar(eng, "SELECT count(*) FROM file_bundle_jobs") == 1
+    factory = async_sessionmaker(eng, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(bundles, "session", lambda: factory())
+    claimed = await asyncio.gather(*(bundles.claim_next() for _ in range(6)))
+    assert [c for c in claimed if c] == ["j1"]
+    assert await scalar(eng, "SELECT attempts FROM file_bundle_jobs") == 1

@@ -52,6 +52,7 @@ logger = logging.getLogger(__name__)
 # 복원이 어렵거나 보안에 직결되는 변경에 한해 기록한다(전 요청 로깅은 access_logs 담당).
 from app.admin import audit  # noqa: E402
 from app.files import retention  # noqa: E402  — 보존 정책 키·기본값
+from app.files import bundles as file_bundles  # noqa: E402
 
 
 def _client_ip(request: Request | None) -> str | None:
@@ -1192,6 +1193,11 @@ class GeneralUpdate(BaseModel):
     trash_retention_days: int | None = None     # 휴지통 자동 삭제(일, 0=비활성)
     versions_max_age_days: int | None = None    # 버전 스냅샷 상한(일, 0=간격표만)
     office_snapshot_interval_min: int | None = None  # 편집기 저장 시 이전 버전을 남기는 최소 간격(분, 0=저장마다)
+    # 묶음 파일(app/files/bundles.py ADMIN_LIMITS)
+    bundle_threshold_mb: int | None = None      # 0=사용 안 함
+    bundle_ttl_hours: int | None = None
+    bundle_max_active_per_user: int | None = None
+    bundle_disk_margin_gb: int | None = None
 
 
 class SmtpUpdate(BaseModel):
@@ -1545,6 +1551,7 @@ async def get_general_settings(
         "trash_retention_days": int(file_vals.get(retention.KEY_TRASH_DAYS) or retention.DEFAULT_TRASH_DAYS),
         "versions_max_age_days": int(file_vals.get(retention.KEY_VERSIONS_MAX_AGE_DAYS) or retention.DEFAULT_VERSIONS_MAX_AGE_DAYS),
         "office_snapshot_interval_min": await office_snapshot_interval_min(db),
+        **(await file_bundles.admin_values(db)),
     }
 
 
@@ -1600,6 +1607,13 @@ async def update_general_settings(
             raise HTTPException(status_code=400, detail="편집기 저장 버전 간격은 0~1440분 범위여야 합니다")
         from app.wopi.router import KEY_OFFICE_SNAPSHOT_MIN
         await set_setting(db, KEY_OFFICE_SNAPSHOT_MIN, str(body.office_snapshot_interval_min))
+    for field, (key, _default, lo, hi, label) in file_bundles.ADMIN_LIMITS.items():
+        val = getattr(body, field)
+        if val is None:
+            continue
+        if val < lo or val > hi:
+            raise HTTPException(status_code=400, detail=f"{label}: {lo}~{hi} 범위여야 합니다")
+        await set_setting(db, key, str(val))
     await audit.log_action(
         db, admin.id, "settings.general.update", "settings", "general",
         # 값 자체가 아닌 **변경된 항목**만 기록한다. 공지 문구 등

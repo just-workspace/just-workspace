@@ -18,6 +18,9 @@ import { $fetch, apiRawFetch, notifyStorageDown } from '~/lib/api'
 import { apiUrl, bundledAuthHeaders } from '~/lib/runtimeConfig'
 import { i18n, useI18n } from '~/i18n'
 import { formatSize } from '~/lib/files'
+import { addToast } from '~/composables/useToast'
+import { confirmBox } from '~/composables/useDialog'
+import { planBundle, createBundle } from '~/composables/useFileBundles'
 import {
   addTransfer, startTransfer, updateProgress, updateDisk, finishTransfer, patchTransfer, getTransfer,
   type Transfer,
@@ -482,8 +485,41 @@ async function readWithProgress(res: Response, tid: string, total: number): Prom
   return new Blob(chunks as BlobPart[])
 }
 
+/**
+ * 큰 선택(관리자 설정, 기본 2GB 초과 또는 크기를 바로 셀 수 없음)은 서버가 묶음 파일을 만든다(backend app/files/bundles.py).
+ * 전송하면서 만드는 zip 은 연결이 끊기면 이어받을 수 없다. 묶음 파일로 처리했거나 사용자가 취소했으면 true — 호출부는 바로
+ * 다운로드하지 않는다. 서버의 제한으로 묶음 파일을 만들 수 없으면 안내를 표시하고 바로 다운로드한다.
+ */
+async function bundleGate(paths: string[]): Promise<boolean> {
+  let plan
+  try {
+    plan = await planBundle(paths)
+  } catch (e: any) {
+    addToast('error', e?.data?.detail || tr('files.transfer.downloadFailed'))
+    return true
+  }
+  if (plan.mode !== 'job') {
+    if (plan.reason) addToast('info', tr(`files.bundle.direct.${plan.reason}`))
+    return false
+  }
+  const est = plan.estimate
+  const size = est?.bytes ? formatSize(est.bytes) : ''
+  const message = est?.exact && size
+    ? tr('files.bundle.confirmSized', { size, n: est.files })
+    : tr('files.bundle.confirmUnknown')
+  if (!plan.job && !await confirmBox(message, { title: tr('files.bundle.confirmTitle'), confirmLabel: tr('files.bundle.confirmOk') })) return true
+  try {
+    await createBundle(paths)
+    addToast('info', tr('files.bundle.started'))
+  } catch (e: any) {
+    addToast('error', e?.data?.detail || tr('files.bundle.createFailed'))
+  }
+  return true
+}
+
 // 선택 항목을 zip 하나로 스트리밍 다운로드(전송 패널에 진행률).
 export async function downloadMultiple(paths: string[]) {
+  if (await bundleGate(paths)) return
   const t = addTransfer(tr('files.transfer.selectionZip', { n: paths.length }), 'down')
   const controller = new AbortController()
   patchTransfer(t.id, { _abort: () => controller.abort() })
@@ -595,6 +631,7 @@ export async function downloadFile(path: string, isDir = false) {
   const endpoint = isDir ? '/api/files/download-zip' : '/api/files/download'
   const url = `${endpoint}?path=${encodeURIComponent(path)}`
   const fallbackName = isDir ? `${path.split('/').pop() || 'download'}.zip` : path.split('/').pop() || 'download'
+  if (isDir && await bundleGate([path])) return
   const t = addTransfer(fallbackName, 'down')
   const controller = new AbortController()
   patchTransfer(t.id, { _abort: () => controller.abort() })

@@ -251,6 +251,13 @@ async def lifespan(app: FastAPI):
     from app.middleware.access_log import _flush_buffer
     await _flush_buffer()
 
+    # 진행 중인 묶음 파일 작업을 대기 상태로 되돌린다. 새 프로세스가 체크포인트부터 이어서 만든다
+    try:
+        from app.files import bundles as _bundles
+        await _bundles.shutdown()
+    except Exception:
+        pass
+
     if ai_installed:
         # 진행 중인 내장 AI 답변 — 수신한 부분까지 interrupted 로 저장(/continue 로 재개). Redis 종료 전에 수행.
         try:

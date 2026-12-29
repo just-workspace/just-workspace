@@ -103,8 +103,9 @@ def _helper(cfg: StackConfig, mounts: list[str], command: list[str], *, stdin: b
     return tuple(argv + ["--entrypoint", command[0], cfg.helper_image, *command[1:]])
 
 
-def _tar_out(cfg: StackConfig, source: str, paths: tuple[str, ...] = (".",), *, gzip: bool = True) -> tuple[str, ...]:
-    return _helper(cfg, [f"{source}:/v:ro"], ["tar", "-czf" if gzip else "-cf", "-", "-C", "/v", *paths])
+def _tar_out(cfg: StackConfig, source: str, paths: tuple[str, ...] = (".",), *, gzip: bool = True,
+             exclude: tuple[str, ...] = ()) -> tuple[str, ...]:
+    return _helper(cfg, [f"{source}:/v:ro"], ["tar", "-czf" if gzip else "-cf", "-", *(f"--exclude={x}" for x in exclude), "-C", "/v", *paths])
 
 
 # 볼륨 하나를 백업 시점 상태로 교체한다. 인자: 대상 폴더, tar 안의 하위 경로(없으면 빈 값), tar 옵션(z 또는 빈 값), 방식.
@@ -259,7 +260,7 @@ def plan_backup(cfg: StackConfig, kind: str = KIND_FULL, *, include_files: bool 
                 skip(item, "파일 저장소 볼륨을 찾지 못했습니다")
                 continue
             # 파일은 대부분 이미 압축된 형식이므로 재압축하지 않는다
-            steps.append(Step("files.data", "files", "파일 저장소", _tar_out(cfg, cfg.storage, gzip=False),
+            steps.append(Step("files.data", "files", "파일 저장소", _tar_out(cfg, cfg.storage, gzip=False, exclude=("./.bundles",)),
                               stdout="files.tar", role="data", ok_codes=_LIVE_TAR_OK))
         plan.items.append(item)
         plan.steps += steps

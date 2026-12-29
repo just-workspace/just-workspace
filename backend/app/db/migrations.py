@@ -325,6 +325,11 @@ async def _0018_mail_directory(conn: AsyncConnection) -> None:
     await run_sql(conn, "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_mail_address ON users (lower(mail_address))")
 
 
+async def _0019_file_bundles(conn: AsyncConnection) -> None:
+    """묶음 파일 작업 표. 기존 표는 변경하지 않는다."""
+    await create_tables(conn, "file_bundle_jobs")
+
+
 STEPS: tuple[Step, ...] = (
     Step(2, "개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 DB 로", _0002_state_out_of_redis),
     Step(3, "SCIM 내보내기 대상·대응표", _0003_scim_push),
@@ -343,4 +348,5 @@ STEPS: tuple[Step, ...] = (
     Step(16, "users.mfa_method(기본 2단계 수단)", _0016_users_mfa_method),
     Step(17, "외부 IdP 계정 연결·SSO 앱 등록부", _0017_sso_registry),
     Step(18, "users.mail_address, 메일 디렉터리(서비스 사서함·별칭·예약 주소)", _0018_mail_directory),
+    Step(19, "묶음 파일 작업(file_bundle_jobs)", _0019_file_bundles),
 )

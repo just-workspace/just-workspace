@@ -193,7 +193,7 @@ EXTRA_DELETE_COLUMNS = [
     ("group_members", "user_id"), ("user_devices", "user_id"), ("external_identities", "user_id"),
     ("app_passwords", "user_id"), ("mcp_personal_tokens", "user_id"), ("oauth_consents", "user_id"),
     ("mcp_write_requests", "user_id"), ("mail_filter_rules", "user_id"), ("dash_briefings", "user_id"),
-    ("meeting_invite_mail_log", "user_id"),
+    ("meeting_invite_mail_log", "user_id"), ("file_bundle_jobs", "user_id"),
     ("ai_messages", "user_id"), ("ai_message_feedback", "user_id"), ("ai_attachments", "user_id"),
     ("ai_conversations", "user_id"), ("ai_memories", "user_id"),
     ("ai_artifact_jobs", "user_id"), ("ai_artifacts", "user_id"),

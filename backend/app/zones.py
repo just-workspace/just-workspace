@@ -134,6 +134,7 @@ ROUTERS: list[tuple[str, str]] = [
     ("core", "app.auth.oauth_provider:root_router"),  # 루트 .well-known discovery
     ("core", "app.auth.ldap_router:router"),
     ("core", "app.services.router:router"),
+    ("core", "app.files.bundles_router:router"),     # 묶음 파일(/api/files/bundles)
     ("core", "app.files.router:router"),
     ("core", "app.files.comments:router"),           # 파일 댓글
     ("mail", "app.mail.router:router"),
@@ -216,6 +217,8 @@ LOOPS: list[tuple[str, str]] = [
     ("core", "app.main:_advisory_notice"),                   # 새 버전의 첫 기동 — 조치가 필요한 구성 알림(한 번 실행하고 종료)
     ("meetings", "app.meetings.calls:run_call_state_loop"),  # 채널 통화 상태 대조(웹훅 누락 보정)
     ("core", "app.files.retention:run_retention"),           # 버전·휴지통·업로드 세션 만료 정리
+    ("core", "app.files.bundles:run_runner"),                # 묶음 파일 작성(워커마다 하나씩)
+    ("core", "app.files.bundles:run_cleanup"),               # 만료된 묶음 파일 정리(한 워커)
     ("core", "app.db.redis_handoff:run_handoff"),            # 과거 Redis 에만 존재하던 값을 DB 로 이전(기동 후 1회)
     ("mail", "app.mail.scheduled:run_scheduled_sender"),     # 예약 메일 발송
     ("core", "app.notifications.email_digest:run_email_digest"),  # 알림 메일 — 부재 중 읽지 않은 알림 묶음 발송(한 워커)

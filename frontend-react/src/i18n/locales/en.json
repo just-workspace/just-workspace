@@ -963,6 +963,13 @@
         "versionsMaxAgeHint": "Older versions beyond this age are removed. 0 keeps only the thinning schedule (2s within 1h, 1min within 1d, 1h within 1w, 1d within 30d, then weekly).",
         "officeSnapshotInterval": "Editor save version interval",
         "officeSnapshotHint": "When the document editor (OnlyOffice) saves, the previous content is kept as a version if the latest version is older than this many minutes. 0 keeps one on every save.",
+        "bundleThresholdMb": "Bundle threshold",
+        "bundleThresholdHint": "When a folder or multi-item download is larger than this, or too large to size quickly, the server builds a bundle and notifies the user. Bundle downloads can be resumed. 0 turns bundles off, so everything downloads directly.",
+        "bundleTtlHours": "Keep bundles for",
+        "bundleTtlHint": "Ready bundles are deleted after this many hours.",
+        "bundleMaxActive": "Concurrent bundle jobs per user",
+        "bundleDiskMarginGb": "Free space kept from bundles",
+        "bundleDiskMarginHint": "Bundles never use this much of the remaining storage space. If there is not enough space, the selection downloads directly instead.",
         "minutes": "min"
       },
       "branding": {
@@ -6008,6 +6015,42 @@
       "failed": "Couldn't zip the files"
     },
     "empty": "This folder is empty",
+    "bundle": {
+      "confirmTitle": "Download as a bundle",
+      "confirmSized": "The selection is large (about {size}, {n} files). The server builds a bundle first. It continues if you close this window, and you will be notified when it is ready. The download can be resumed if interrupted.",
+      "confirmUnknown": "The selection has too many items to size right away. The server builds a bundle first. It continues if you close this window, and you will be notified when it is ready. The download can be resumed if interrupted.",
+      "confirmOk": "Build bundle",
+      "started": "Building the bundle. You will be notified when it is ready",
+      "createFailed": "Could not create the bundle",
+      "section": "Bundles",
+      "queued": "Waiting",
+      "counting": "Counting items",
+      "building": "{percent}% · {done} / {total}",
+      "ready": "Ready · {size}",
+      "readyUntil": "until {time}",
+      "skipped": "{n} items skipped",
+      "failed": "Could not be built",
+      "download": "Download",
+      "copyLink": "Copy link",
+      "linkCopied": "Copied a link for download managers. Anyone with it can download without signing in for 4 hours",
+      "cancel": "Cancel building {name}",
+      "remove": "Remove {name}",
+      "hint": "The server continues if you close this window. Ready bundles can be resumed if interrupted.",
+      "direct": {
+        "space": "Not enough storage space for a bundle, so the download starts directly. It cannot be resumed if interrupted",
+        "active": "Too many bundles are being built, so the download starts directly. It cannot be resumed if interrupted",
+        "kept": "Too many bundles are stored, so the download starts directly. It cannot be resumed if interrupted",
+        "paths": "Too many items are selected, so the download starts directly. It cannot be resumed if interrupted"
+      },
+      "errors": {
+        "no_space": "Stopped because storage space ran out",
+        "no_access": "Nothing could be included (permissions changed or items deleted)",
+        "account": "The account is not available",
+        "retries": "Failed after several attempts",
+        "timeout": "Stopped because it took too long",
+        "io": "An error occurred while reading or writing files"
+      }
+    },
     "transfer": {
       "etaSeconds": "{s}s",
       "etaMinutes": "{m}m {s}s",

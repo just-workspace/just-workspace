@@ -49,6 +49,7 @@ import { FilesFileMoveDialog } from '~/components/files/FileMoveDialog'
 import { FilesFileTypeIcon } from '~/components/files/FileTypeIcon'
 import { FilesFileStorageDown } from '~/components/files/FileStorageDown'
 import { getUiZoom } from '~/composables/useViewport'
+import { ensureFileBundles } from '~/composables/useFileBundles'
 
 const SHELL_VIEWS = ['trash', 'links', 'shared-with-me', 'recent', 'starred'] as const
 type ShellView = typeof SHELL_VIEWS[number]
@@ -140,6 +141,9 @@ export default function FilesPage() {
     if (isShellView(qView)) { setView(qView); return }
     if (qPath) openFolder(qPath)
   }, [qPath, qView]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 묶음 파일의 목록과 진행 상태(전송 패널에 표시)
+  useEffect(() => { ensureFileBundles() }, [])
 
   // ── 모달·패널 상태 ──
   const [previewFile, setPreviewFile] = useState<FileItem | null>(null)

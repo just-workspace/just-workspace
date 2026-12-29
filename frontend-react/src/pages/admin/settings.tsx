@@ -29,9 +29,9 @@ const COPY_EMPTY: Copy = { notice: '', level: 'warning', where: 'both', greeting
 const BAND_TYPE: Record<Level, string> = { info: 'info', warning: 'warning', danger: 'error' }
 const DASH_LEVEL: Record<Level, string> = { info: 'accent', warning: 'warning', danger: 'danger' }
 
-interface General { registration_mode: string; upload_max_size_mb: number | string; session_hours: number | string; session_remember_days: number | string; git_visibility: string; git_anon_clone: boolean; trash_retention_days: number | string; versions_max_age_days: number | string; office_snapshot_interval_min: number | string }
-const GEN_KEYS: (keyof General)[] = ['registration_mode', 'upload_max_size_mb', 'session_hours', 'session_remember_days', 'git_visibility', 'git_anon_clone', 'trash_retention_days', 'versions_max_age_days', 'office_snapshot_interval_min']
-const GEN_DEFAULT: General = { registration_mode: 'approval', upload_max_size_mb: 1024, session_hours: 8, session_remember_days: 30, git_visibility: 'private', git_anon_clone: true, trash_retention_days: 30, versions_max_age_days: 0, office_snapshot_interval_min: 10 }
+interface General { registration_mode: string; upload_max_size_mb: number | string; session_hours: number | string; session_remember_days: number | string; git_visibility: string; git_anon_clone: boolean; trash_retention_days: number | string; versions_max_age_days: number | string; office_snapshot_interval_min: number | string; bundle_threshold_mb: number | string; bundle_ttl_hours: number | string; bundle_max_active_per_user: number | string; bundle_disk_margin_gb: number | string }
+const GEN_KEYS: (keyof General)[] = ['registration_mode', 'upload_max_size_mb', 'session_hours', 'session_remember_days', 'git_visibility', 'git_anon_clone', 'trash_retention_days', 'versions_max_age_days', 'office_snapshot_interval_min', 'bundle_threshold_mb', 'bundle_ttl_hours', 'bundle_max_active_per_user', 'bundle_disk_margin_gb']
+const GEN_DEFAULT: General = { registration_mode: 'approval', upload_max_size_mb: 1024, session_hours: 8, session_remember_days: 30, git_visibility: 'private', git_anon_clone: true, trash_retention_days: 30, versions_max_age_days: 0, office_snapshot_interval_min: 10, bundle_threshold_mb: 2048, bundle_ttl_hours: 24, bundle_max_active_per_user: 2, bundle_disk_margin_gb: 5 }
 
 /** 서버 두 계통(상단 띠 · 대시보드) → 화면의 공지 한 계통 */
 function copyFrom(g: { announcement?: string; announcement_type?: string }, v: Record<string, string>): Copy {
@@ -230,6 +230,10 @@ export default function AdminSettingsPage() {
             <UiInput modelValue={general.trash_retention_days} onUpdateModelValue={v => setG('trash_retention_days', v)} type="number" min="0" max="3650" label={`${t('admin.settings.general.trashRetentionDays')} (${t('admin.settings.general.days')})`} hint={t('admin.settings.general.trashRetentionHint')} mono />
             <UiInput modelValue={general.versions_max_age_days} onUpdateModelValue={v => setG('versions_max_age_days', v)} type="number" min="0" max="3650" label={`${t('admin.settings.general.versionsMaxAgeDays')} (${t('admin.settings.general.days')})`} hint={t('admin.settings.general.versionsMaxAgeHint')} mono />
             <UiInput modelValue={general.office_snapshot_interval_min} onUpdateModelValue={v => setG('office_snapshot_interval_min', v)} type="number" min="0" max="1440" label={`${t('admin.settings.general.officeSnapshotInterval')} (${t('admin.settings.general.minutes')})`} hint={t('admin.settings.general.officeSnapshotHint')} mono />
+            <UiInput modelValue={general.bundle_threshold_mb} onUpdateModelValue={v => setG('bundle_threshold_mb', v)} type="number" min="0" max="1048576" label={`${t('admin.settings.general.bundleThresholdMb')} (MB)`} hint={t('admin.settings.general.bundleThresholdHint')} mono />
+            <UiInput modelValue={general.bundle_ttl_hours} onUpdateModelValue={v => setG('bundle_ttl_hours', v)} type="number" min="1" max="336" label={`${t('admin.settings.general.bundleTtlHours')} (${t('admin.settings.general.hours')})`} hint={t('admin.settings.general.bundleTtlHint')} mono />
+            <UiInput modelValue={general.bundle_max_active_per_user} onUpdateModelValue={v => setG('bundle_max_active_per_user', v)} type="number" min="1" max="20" label={`${t('admin.settings.general.bundleMaxActive')}`} mono />
+            <UiInput modelValue={general.bundle_disk_margin_gb} onUpdateModelValue={v => setG('bundle_disk_margin_gb', v)} type="number" min="0" max="100000" label={`${t('admin.settings.general.bundleDiskMarginGb')} (GB)`} hint={t('admin.settings.general.bundleDiskMarginHint')} mono />
             <button type="submit" className="hidden" />
           </form>
         )}

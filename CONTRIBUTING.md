@@ -80,6 +80,15 @@ cd installer && <venv>/bin/python -m pytest -q
 
 docker 없이 실행된다(docker·DNS·HTTP 는 모의 객체로 대체한다). 응답 파일로부터 생성되는 파일의 스냅샷은 `installer/tests/snapshots/` 에 있으며, 의도한 변경인 경우 `JW_UPDATE_SNAPSHOTS=1` 로 재생성한다. 실제 서버에서 수행하는 검수는 [docs/installer.md](docs/installer.md) 13절에 기술한다.
 
+### LDAP
+
+```bash
+<venv>/bin/pip install -r ldap/requirements.txt pytest
+cd ldap && <venv>/bin/python -m pytest -q
+```
+
+DB 없이 실행된다(사용자·그룹 조회는 모의 함수로 대체한다).
+
 ### 릴리스 도구
 
 ```bash

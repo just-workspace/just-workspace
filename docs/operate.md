@@ -366,6 +366,22 @@ OTP 앱과 복구 코드를 모두 분실한 사용자는 관리 › 사용자 �
 location = /.well-known/webfinger { return 302 https://workspace.example.com$request_uri; }
 ```
 
+### LDAP 으로 연결하는 장비
+
+LDAP 만 지원하는 장비와 프로그램은 구역 "SSO·LDAP 제공"의 LDAP 서버(`ws-ldap`)로 연결한다. 읽기 전용이며 비밀번호는 backend 가 검증한다.
+
+| 항목 | 값 |
+|---|---|
+| 주소와 암호화 | 636 번 포트의 LDAPS. 389 번(기본은 서버 자신에만 게시, `LDAP_PLAIN_BIND`)에서는 StartTLS 를 사용한다. 두 방식의 인증서는 같다 |
+| Base DN | `DOMAIN` 에서 생성한다. 예: `example.com` → `dc=example,dc=com`. 사용자는 `ou=users`, 그룹은 `ou=groups` 아래에 있다 |
+| 로그인 이름 | `uid=<아이디>,ou=users,<Base DN>`, `<아이디>`, `<아이디>@<DOMAIN>` |
+| 조회 계정 | `.env` 의 `LDAP_SERVICE_USER`·`LDAP_SERVICE_PASSWORD`(조회 전용. 워크스페이스에는 로그인할 수 없다) 또는 일반 사용자 |
+
+- 389 번 포트를 다른 서버에 게시하면 StartTLS 를 사용하지 않는 클라이언트의 비밀번호가 평문으로 전송된다.
+- 성공한 로그인의 검증 결과는 접속 주소별로 60초 동안 재사용한다. 비밀번호 변경과 계정 정지는 최대 60초 후에 반영된다.
+- 지정한 그룹의 구성원만 내려받는 장비에는 `.env` 에 `LDAP_DEFAULT_GROUP=all-users` 를 추가하여 모든 활성 사용자가 속한 그룹을 제공할 수 있다. `docker compose up -d ldap` 으로 적용한다.
+- 로그인하지 않은 상태에서는 서버 정보(루트 DSE)만 조회할 수 있다. 사용자와 그룹의 조회에는 로그인이 필요하다.
+
 ### 웹에 로그인할 수 없는 경우
 
 외부 IdP·Duo 의 장애, 라이선스 만료, 비상 계정의 분실로 관리자가 로그인할 수 없으면 서버에서 다음 명령을 실행한다. 설정값, 계정 연결, 등록 정보는 삭제하지 않는다.

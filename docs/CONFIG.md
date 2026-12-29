@@ -128,6 +128,7 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 | `CHAT_PERMISSIONS_ENGINE` | `shadow` | 채팅 역할·권한 엔진 `legacy`/`shadow`/`enforce` — [chat-permissions.md](chat-permissions.md) | 수동 |
 | `LDAP_PLAIN_BIND` | `127.0.0.1` | LDAP 컨테이너의 평문 389 를 게시할 주소. 외부에는 LDAPS(636)만 개방한다. 평문만 지원하는 장비가 내부망에 있는 경우에 한해 해당 망의 서버 주소(예 `192.168.10.20`)를 기재한다 | 고정 |
 | `LDAP_SERVICE_USER` / `LDAP_SERVICE_PASSWORD` | (비움) | LDAP 디렉터리를 조회하는 서비스 계정(LDAP 컨테이너가 읽는다) | 수동 |
+| `LDAP_DEFAULT_GROUP` | (비움) | 모든 활성 사용자를 구성원으로 갖는 LDAP 그룹의 이름(예 `all-users`). 지정한 그룹의 구성원만 내려받는 장비를 연결하는 경우에 지정한다. 같은 이름의 그룹이 있으면 추가하지 않는다 | 수동 |
 
 격리 브라우저(`RBI_*`) 변수는 항목이 많아 [rbi.md](rbi.md)에 별도로 기술한다. 설치 관리자는 `RBI_PUBLIC_ORIGIN`(`https://rbi.<접속 주소>`), `RBI_PUBLISH_IP`(내부 대역의 `.1`), `RBI_PROTECTED`(감지한 이 서버의 주소와 기본 게이트웨이)를 설정하고 나머지는 기본값을 사용한다.
 

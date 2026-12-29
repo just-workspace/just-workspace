@@ -1,5 +1,6 @@
 """ws-ldap 설정."""
 
+from ldaptor.protocols.ldap.distinguishedname import escape
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +15,10 @@ class Settings(BaseSettings):
     ldap_base_dn: str = ""
     ldap_users_ou: str = "users"
     ldap_groups_ou: str = "groups"
+    # 전체 사용자 그룹(AD 의 Domain Users 에 해당) — 모든 활성 사용자를 구성원으로 갖는 합성 그룹의 이름. 예: all-users
+    # 지정한 그룹의 구성원만 내려받는 장비에서 그룹에 속하지 않은 사용자가 누락되지 않게 한다. gidNumber 는 사용자의
+    # gidNumber(10000)와 같다. 기존 연동에 그룹이 추가되지 않도록 기본값은 사용 안 함(비어 있음)이다.
+    ldap_default_group: str = ""
 
     ldap_port: int = 1389          # 컨테이너 내부 포트(비루트 실행이므로 389 사용 불가)
     ldap_bind_host: str = "0.0.0.0"
@@ -42,11 +47,10 @@ class Settings(BaseSettings):
 
     @property
     def service_dn(self) -> str:
-        return f"cn={self.ldap_service_user},ou=services,{self.ldap_base_dn}"
+        return f"cn={escape(self.ldap_service_user)},ou=services,{self.ldap_base_dn}"
 
     # ── LDAPS (636) ──
-    # ldaptor 는 StartTLS 를 지원하지 않는다 → 암호화 경로는 LDAPS 가 유일하다.
-    # 장비에서 "389 + StartTLS" 로 설정하면 평문으로 접속되므로 반드시 636/SSL 로 설정한다.
+    # 인증서가 준비되면 LDAP 포트에서도 같은 인증서로 StartTLS 를 제공한다.
     ldaps_port: int = 1636          # 컨테이너 내부(비루트). 외부 636 으로 매핑.
     ldaps_enabled: bool = True
     # 외부 인증서 사용 시 지정(예: Let's Encrypt 마운트). 미지정 시 자체 서명.
@@ -68,11 +72,11 @@ class Settings(BaseSettings):
 
     @property
     def users_dn(self) -> str:
-        return f"ou={self.ldap_users_ou},{self.ldap_base_dn}"
+        return f"ou={escape(self.ldap_users_ou)},{self.ldap_base_dn}"
 
     @property
     def groups_dn(self) -> str:
-        return f"ou={self.ldap_groups_ou},{self.ldap_base_dn}"
+        return f"ou={escape(self.ldap_groups_ou)},{self.ldap_base_dn}"
 
 
 settings = Settings()

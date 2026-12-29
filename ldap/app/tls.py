@@ -1,9 +1,4 @@
-"""LDAPS 인증서 준비.
-
-주의: **ldaptor 는 StartTLS 를 지원하지 않는다.** LDAPServer 에 StartTLS 확장 핸들러
-(OID 1.3.6.1.4.1.1466.20037)가 없다. 따라서 암호화 경로는 **LDAPS(636, 암묵적
-TLS)** 가 유일하다. 장비에서 "389 + StartTLS" 로 설정하면 평문으로 접속된다 —
-반드시 "636 + SSL/LDAPS" 를 선택해야 한다.
+"""LDAPS 와 LDAP StartTLS 가 공용으로 사용하는 인증서를 준비한다.
 
 인증서 우선순위:
   1. LDAP_TLS_CERT/LDAP_TLS_KEY 로 지정된 파일이 있으면 해당 파일을 사용한다
@@ -47,7 +42,7 @@ def _san_entries(sans: list[str]) -> list:
     return out
 
 
-def _generate(cert_path: Path, key_path: Path, sans: list[str]) -> None:
+def _self_signed(sans: list[str]):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     cn = next((s for s in sans if not s[0].isdigit()), "ldap.local")
     subject = x509.Name([
@@ -67,6 +62,11 @@ def _generate(cert_path: Path, key_path: Path, sans: list[str]) -> None:
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .sign(key, hashes.SHA256())
     )
+    return key, cert
+
+
+def _generate(cert_path: Path, key_path: Path, sans: list[str]) -> None:
+    key, cert = _self_signed(sans)
     key_path.parent.mkdir(parents=True, exist_ok=True)
     key_path.write_bytes(
         key.private_bytes(
@@ -77,7 +77,7 @@ def _generate(cert_path: Path, key_path: Path, sans: list[str]) -> None:
     )
     os.chmod(key_path, 0o600)
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    logger.info("자체 서명 인증서 생성: CN=%s SAN=%s (%d일)", cn, sans, VALID_DAYS)
+    logger.info("자체 서명 인증서 생성: SAN=%s (%d일)", sans, VALID_DAYS)
 
 
 def ensure_cert() -> tuple[str, str] | None:

@@ -12,12 +12,16 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import uuid
+from dataclasses import dataclass
 
 import psycopg
 from ldaptor import inmemory
 from ldaptor.protocols.ldap import distinguishedname
 
 from app.config import settings
+from app.matching import dn_key
+from app.schema import SUBSCHEMA
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +70,22 @@ def _fetch_groups() -> list[dict]:
             return cur.fetchall()
 
 
-def _add_user(users_entry, u: dict) -> None:
+def _given_name(display_name: str) -> str:
+    """givenName — 공백이 있으면 첫 단어, 두 글자 이상의 한글 이름은 첫 글자(성)를 제외한 나머지, 그 외는 표시 이름이다."""
+    name = (display_name or "").strip()
+    parts = name.split()
+    if len(parts) >= 2:
+        return parts[0]
+    if len(name) >= 2 and all("가" <= ch <= "힣" for ch in name):
+        return name[1:]
+    return name
+
+
+def user_dn(name: str) -> str:
+    return f"uid={distinguishedname.escape(name)},{settings.users_dn}"
+
+
+def _add_user(users_entry, u: dict, member_of: list[str] | None = None) -> None:
     """inetOrgPerson + posixAccount 로 등재한다.
 
     objectClass 선택 이유:
@@ -76,10 +95,15 @@ def _add_user(users_entry, u: dict) -> None:
         원장에 없으므로 **안정적인 파생값**이 필요하다. username 해시는 충돌
         가능성이 있어, 추후 users 에 컬럼을 두는 편이 적절하다(TODO).
     """
+    dn = user_dn(u["username"])
     attrs = {
         "objectClass": ["top", "person", "organizationalPerson",
                         "inetOrgPerson", "posixAccount"],
         "uid": [u["username"]],
+        "givenName": [_given_name(u["display_name"]) or u["username"]],
+        # 디렉터리 동기화 클라이언트가 고유 식별자(entryUUID)와 entryDN 을 요구한다. 검색에서는 운영 속성으로 분류한다.
+        "entryUUID": [str(u["id"])],
+        "entryDN": [dn],
         "cn": [u["display_name"]],
         "sn": [u["display_name"]],
         "displayName": [u["display_name"]],
@@ -92,7 +116,10 @@ def _add_user(users_entry, u: dict) -> None:
     }
     if u["email"]:
         attrs["mail"] = [u["email"]]
-    users_entry.addChild(f"uid={u['username']}", attrs)
+    if member_of:
+        # memberOf 오버레이와 같은 형식(그룹의 전체 DN)
+        attrs["memberOf"] = list(member_of)
+    users_entry.addChild(f"uid={distinguishedname.escape(u['username'])}", attrs)
 
 
 def _stable_uid_number(user_id: str) -> int:
@@ -124,65 +151,123 @@ def _add_group(groups_entry, g: dict) -> None:
     attrs = {
         "objectClass": ["top", "groupOfNames", "posixGroup"],
         "cn": [g["name"]],
+        "entryUUID": [str(g["id"])],
+        "entryDN": [group_dn(g["name"])],
         "description": [g["description"] or g["name"]],
-        "gidNumber": [str(_stable_uid_number(g["id"]))],
+        "gidNumber": [g.get("gid") or str(_stable_uid_number(g["id"]))],
     }
     members = [m for m in (g["members"] or []) if m]
     if members:
-        attrs["member"] = [
-            f"uid={m},ou={settings.ldap_users_ou},{settings.ldap_base_dn}"
-            for m in members
-        ]
+        attrs["member"] = [user_dn(m) for m in members]
         attrs["memberUid"] = list(members)
-    groups_entry.addChild(f"cn={g['name']}", attrs)
+    groups_entry.addChild(f"cn={distinguishedname.escape(g['name'])}", attrs)
+
+
+def group_dn(name: str) -> str:
+    return f"cn={distinguishedname.escape(name)},{settings.groups_dn}"
+
+
+@dataclass
+class Entry:
+    dn: str
+    attrs: dict
+
+    def __init__(self, dn, attrs, structural, children=False):
+        self.dn = dn
+        self.attrs = {
+            "entryDN": [dn],
+            "subschemaSubentry": [SUBSCHEMA],
+            "structuralObjectClass": [structural],
+            "hasSubordinates": ["TRUE" if children else "FALSE"],
+            **attrs,
+        }
+        # RFC 4530. 사용자·그룹은 원장의 UUID 를 유지하고, 고정 컨테이너에만 DN 기반 UUID 를 부여한다.
+        if dn and "entryUUID" not in attrs:
+            self.attrs["entryUUID"] = [str(uuid.uuid5(uuid.NAMESPACE_DNS, dn.casefold()))]
+
+
+def _index(root):
+    # DN 정규화는 TTL 당 한 번만 수행한다. 상위 항목의 탐색에도 같은 키를 사용한다.
+    entries = {}
+
+    def visit(node):
+        children = []
+        node.children(callback=children.append)
+        attrs = dict(node.items())
+        structural = next(c for c in attrs["objectClass"] if c in {
+            "organization", "organizationalUnit", "inetOrgPerson", "groupOfNames",
+        })
+        name = node.dn.getText()
+        entries[dn_key(name)] = Entry(name, attrs, structural, bool(children))
+        for child in children:
+            visit(child)
+
+    visit(root)
+    return entries
 
 
 def build_tree():
     """DB 를 조회해 LDAP 트리를 생성한다."""
     base = distinguishedname.DistinguishedName(settings.ldap_base_dn)
-    root = inmemory.ReadOnlyInMemoryLDAPEntry(
-        base, {"objectClass": ["top", "dcObject", "organization"],
-               "o": [settings.ldap_base_dn]}
-    )
+    attrs = {"objectClass": ["top", "dcObject", "organization"], "o": [settings.ldap_base_dn]}
+    for av in base.split()[0].split():
+        if av.attributeType.lower() == "dc":
+            attrs["dc"] = [av.value]
+    root = inmemory.ReadOnlyInMemoryLDAPEntry(base, attrs)
     users_entry = root.addChild(
-        f"ou={settings.ldap_users_ou}",
+        f"ou={distinguishedname.escape(settings.ldap_users_ou)}",
         {"objectClass": ["top", "organizationalUnit"],
          "ou": [settings.ldap_users_ou]},
     )
     rows = _fetch_users()
-    for u in rows:
-        _add_user(users_entry, u)
-
-    # 부서(그룹) — 외부 디렉터리 동기화(부서 동기화)가 이 서브트리를 조회한다.
-    groups_entry = root.addChild(
-        f"ou={settings.ldap_groups_ou}",
-        {"objectClass": ["top", "organizationalUnit"],
-         "ou": [settings.ldap_groups_ou]},
-    )
     try:
         grows = _fetch_groups()
     except Exception:
         # 그룹 조회가 실패해도 사용자 인증은 중단하지 않는다.
         logger.exception("그룹 조회 실패 — 부서 서브트리를 비운 채로 진행한다")
         grows = []
+    # 전체 사용자 그룹(ldap_default_group). 같은 이름의 실제 그룹이 있으면 생성하지 않는다.
+    dname = (settings.ldap_default_group or "").strip()
+    if dname and not any(g["name"].lower() == dname.lower() for g in grows):
+        grows = list(grows) + [{
+            "id": str(uuid.uuid5(uuid.NAMESPACE_DNS, f"default-group.{settings.ldap_base_dn}")),
+            "name": dname,
+            "description": "모든 활성 사용자",
+            "members": [u["username"] for u in rows],
+            "gid": "10000",
+        }]
+    member_of: dict[str, list[str]] = {}
+    for g in grows:
+        for m in g["members"] or []:
+            if m:
+                member_of.setdefault(m, []).append(group_dn(g["name"]))
+    for u in rows:
+        _add_user(users_entry, u, member_of.get(u["username"]))
+
+    # 부서(그룹) — 외부 디렉터리 동기화(부서 동기화)가 이 서브트리를 조회한다.
+    groups_entry = root.addChild(
+        f"ou={distinguishedname.escape(settings.ldap_groups_ou)}",
+        {"objectClass": ["top", "organizationalUnit"],
+         "ou": [settings.ldap_groups_ou]},
+    )
     for g in grows:
         _add_group(groups_entry, g)
 
     logger.info("LDAP 트리 구성: 사용자 %d명, 부서 %d개", len(rows), len(grows))
-    return root
+    return _index(root)
 
 
 def get_tree():
     """TTL 캐시된 트리."""
-    now = time.time()
     with _lock:
+        now = time.monotonic()
         if _cache["root"] is not None and now - _cache["at"] < settings.ldap_cache_ttl:
             return _cache["root"]
-    root = build_tree()
-    with _lock:
+        # 잠금을 유지하여 여러 검색 스레드가 만료 시점에 같은 전체 조회를 중복 실행하지 않게 한다.
+        root = build_tree()
         _cache["root"] = root
-        _cache["at"] = now
-    return root
+        _cache["at"] = time.monotonic()
+        return root
 
 
 def invalidate() -> None:

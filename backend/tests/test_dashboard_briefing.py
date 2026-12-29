@@ -17,11 +17,12 @@ from app.db.models import (
     Base, Board, Channel, ChannelMember, Message, Post, PostBookmark, SystemSetting, TaskDB, User, UserPref,
     WikiPage, WikiPageVersion, WikiSpace, WikiSpaceMember,
 )
+from app.groups.models import Group, GroupMember, ModuleGrant
 from app.me import prefs as mp
 
 TABLES = [t.__table__ for t in (
     User, UserPref, SystemSetting, Channel, ChannelMember, Message, TaskDB, Board, Post, PostBookmark,
-    WikiSpace, WikiPage, WikiPageVersion, WikiSpaceMember, DashBriefing,
+    WikiSpace, WikiPage, WikiPageVersion, WikiSpaceMember, Group, GroupMember, ModuleGrant, DashBriefing,
 )]
 _seq = itertools.count(1)
 NOW = datetime.now(timezone.utc)
@@ -226,3 +227,57 @@ async def test_briefing_availability_reasons(db, monkeypatch):
     db.add(SystemSetting(key="ai.gov.external_allow_data", value="true"))
     await db.commit()
     assert (await br._availability(db, alice))[2] is None
+
+
+@pytest.mark.asyncio
+async def test_briefing_respects_module_group_grants(db, monkeypatch):
+    """감사 106 — AI 그룹 권한이 없으면 no_access, 원천 모듈의 그룹 권한이 없으면 해당 자료를 포함하지 않는다."""
+    alice = await db.get(User, "alice")
+    monkeypatch.setattr(br, "is_module_enabled", lambda m: True)
+
+    class Local:
+        kind, base = "ollama", "http://127.0.0.1:11434"
+
+    async def local_cfg(db, user, **_kw):
+        return Local(), False
+    monkeypatch.setattr(br.ai_config, "resolve_provider_for_user", local_cfg)
+    monkeypatch.setattr(br.ai_config, "_is_external", lambda kind, base: False)
+    assert (await br._availability(db, alice))[2] is None
+
+    g = Group(id="g-ai", name="ai-team")
+    db.add(g)
+    db.add(ModuleGrant(group_id="g-ai", module_id="ai"))
+    await db.commit()
+    assert (await br._availability(db, alice))[2] == "no_access"
+    db.add(GroupMember(group_id="g-ai", user_id="alice"))
+    await db.commit()
+    assert (await br._availability(db, alice))[2] is None
+
+    called = []
+
+    async def chat_src(db, uid, limit):
+        called.append("chat")
+        return [{"channel_type": "dm", "channel_name": "x", "channel_id": "c", "sender": "b", "content": "hi"}]
+
+    async def tasks_src(db, uid, e, limit):
+        called.append("tasks")
+        return []
+
+    async def events_src(db, uid, s, e):
+        called.append("calendar")
+        return []
+
+    async def mail_src(db, user, limit):
+        called.append("mail")
+        return None, []
+
+    monkeypatch.setattr(sources, "unread_chat_messages", chat_src)
+    monkeypatch.setattr(sources, "due_tasks", tasks_src)
+    monkeypatch.setattr(sources, "today_events", events_src)
+    monkeypatch.setattr(sources, "unread_mails", mail_src)
+    db.add(Group(id="g-chat", name="chat-team"))
+    db.add(ModuleGrant(group_id="g-chat", module_id="chat"))   # alice 는 구성원이 아니다
+    await db.commit()
+    srcs, _ctx = await br.collect_inputs(db, alice, NOW, NOW + timedelta(hours=1))
+    assert "chat" not in called and not srcs
+    assert {"tasks", "calendar", "mail"} <= set(called)

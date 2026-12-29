@@ -8,9 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.db.models import (
     Base, Board, Channel, ChannelMember, FileIndex, Message, Notification, NotificationPref, Post,
-    PushSubscription, User, UserPref,
+    PushSubscription, User, UserPref, SystemSetting,
 )
 from app.git import gitea
+from app.groups.models import GroupMember, ModuleGrant
 from app.notifications import router as nr
 from app.notifications import service as nsvc
 from app.push import router as pr
@@ -18,6 +19,7 @@ from app.search.router import global_search
 
 TABLES = [t.__table__ for t in (
     User, Board, Post, Channel, ChannelMember, Message, FileIndex, Notification, NotificationPref, UserPref, PushSubscription,
+    SystemSetting, GroupMember, ModuleGrant,
 )]
 
 

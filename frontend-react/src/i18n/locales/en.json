@@ -504,6 +504,7 @@
         "prepChat": "Related chat",
         "prepMail": "mail",
         "notConfigured": "No AI provider is set up yet, so the briefing can't be created.",
+        "noAccess": "You don't have access to AI features, so a briefing can't be created.",
         "moduleOff": "AI is turned off, so the briefing can't be created.",
         "externalBlocked": "An admin has blocked sending personal data to external AI, so the briefing can't be created.",
         "adminHint": "Set it up in Admin › AI to turn it on.",

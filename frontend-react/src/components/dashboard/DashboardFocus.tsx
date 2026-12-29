@@ -25,7 +25,7 @@ import { openMeetingLink } from './DashboardToday'
 export interface BriefingSource { label: string; to: string }
 export interface BriefingState {
   available: boolean
-  reason: 'module_off' | 'not_configured' | 'external_blocked' | null
+  reason: 'module_off' | 'no_access' | 'not_configured' | 'external_blocked' | null
   external: boolean
   enabled: boolean
   status: 'off' | 'none' | 'generating' | 'ready' | 'failed'
@@ -118,7 +118,7 @@ export function DashboardFocus() {
       ? <div className={cn(pad, 'py-3.5 text-[13.5px]')}><p className="text-danger">{t('dashboard.d17.ai.loadFailed')}</p><div><UiButton variant="outline" size="xs" icon="refresh" onClick={() => { void load() }}>{t('dashboard.d17.ai.retry')}</UiButton></div></div>
       : <Skel />
   } else if (!st.available) {
-    const key = st.reason === 'module_off' ? 'moduleOff' : st.reason === 'external_blocked' ? 'externalBlocked' : 'notConfigured'
+    const key = st.reason === 'module_off' ? 'moduleOff' : st.reason === 'no_access' ? 'noAccess' : st.reason === 'external_blocked' ? 'externalBlocked' : 'notConfigured'
     body = (
       <div className={cn(pad, 'py-4 text-[13.5px]')}>
         <p className="leading-relaxed">{t(`dashboard.d17.ai.${key}`)}</p>

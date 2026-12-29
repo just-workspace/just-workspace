@@ -58,10 +58,26 @@ async def is_enabled(db: AsyncSession, uid: str) -> bool:
     return (await ai_config._get(db, _opt_key(uid), "false")) == "true"
 
 
+async def _can(db: AsyncSession, user: User, module_id: str) -> bool:
+    """모듈이 활성 상태이고 사용자에게 그룹 권한이 있는지 판정한다. 판정 오류 시에는 제외한다(자료를 덜 포함하는 쪽이 안전)."""
+    if not is_module_enabled(module_id):
+        return False
+    try:
+        from app.groups import service as groups_service
+
+        return bool(await groups_service.user_can_access(db, user.id, module_id, bool(user.is_admin)))
+    except Exception:  # noqa: BLE001
+        logger.warning("[briefing] 모듈 권한 확인 실패(%s)", module_id, exc_info=True)
+        return False
+
+
 async def _availability(db: AsyncSession, user: User):
     """(제공자 설정 | None, 외부 여부, 막힌 이유 | None)."""
     if not is_module_enabled("ai"):
         return None, False, "module_off"
+    # AI 모듈의 그룹 권한 — AI 채팅·화면 내 AI 와 동일한 판정(감사 106)
+    if not await _can(db, user, "ai"):
+        return None, False, "no_access"
     cfg, _personal = await ai_config.resolve_provider_for_user(db, user, feature="briefing")
     if cfg is None:
         return None, False, "not_configured"
@@ -91,6 +107,8 @@ def _iso(d: datetime | None) -> str | None:
 
 async def _prep(db: AsyncSession, user: User, s: datetime, e: datetime, row: DashBriefing | None) -> dict | None:
     """다음 회의(오늘, 미종료)의 준비 정보 — 관련 채팅 수(최근 7일 내 채널, 제목이 언급된 메시지)·읽지 않은 메일 수."""
+    if not await _can(db, user, "calendar"):
+        return None
     events = await sources.today_events(db, user.id, s, e)
     nm = sources.next_meeting(events)
     if not nm or not nm["title"].strip():
@@ -99,7 +117,7 @@ async def _prep(db: AsyncSession, user: User, s: datetime, e: datetime, row: Das
     since = datetime.now(timezone.utc) - timedelta(days=7)
     mine = select(ChannelMember.channel_id).where(ChannelMember.user_id == user.id)
     chat_rows = []
-    if is_module_enabled("chat"):
+    if await _can(db, user, "chat"):
         chat_rows = (await db.execute(
             select(Message.channel_id, Channel.name, func.count(Message.id))
             .join(Channel, Channel.id == Message.channel_id)
@@ -145,7 +163,7 @@ async def _state(db: AsyncSession, user: User, s: datetime, e: datetime) -> dict
         else:
             status = row.status
     items = []
-    if row is not None and row.status == "ready":
+    if reason is None and row is not None and row.status == "ready":
         try:
             items = json.loads(row.items or "[]")
         except ValueError:
@@ -189,20 +207,22 @@ async def collect_inputs(db: AsyncSession, user: User, s: datetime, e: datetime)
         srcs.append({"id": sid, "label": label, "to": to, "line": line})
         return sid
 
-    for m in await sources.unread_chat_messages(db, user.id, MAX_CHAT):
+    # 원천 모듈별로 그룹 권한을 확인한다 — 권한이 없는 모듈의 자료는 AI 입력에 포함하지 않는다(감사 106)
+    can = {mid: await _can(db, user, mid) for mid in ("chat", "mail", "calendar", "tasks")}
+    for m in (await sources.unread_chat_messages(db, user.id, MAX_CHAT)) if can["chat"] else []:
         label = "DM" if m["channel_type"] == "dm" else f"#{m['channel_name']}"
         add(label, f"/chat?channel={m['channel_id']}", f"채팅 {label} · {m['sender']}: {m['content']}")
-    inbox, mails = await sources.unread_mails(db, user, MAX_MAIL)
+    inbox, mails = (await sources.unread_mails(db, user, MAX_MAIL)) if can["mail"] else (None, [])
     for m in mails:
         frm = (m.get("from_") or [{}])[0]
         who = frm.get("name") or frm.get("email") or ""
         add("메일", f"/mail/{m['id']}?mailbox={inbox}",
             f"메일 · {who}: {m.get('subject') or '(제목 없음)'} — {(m.get('preview') or '')[:200]}")
-    events = await sources.today_events(db, user.id, s, e)
+    events = (await sources.today_events(db, user.id, s, e)) if can["calendar"] else []
     for ev in events:
         when = "종일" if ev.get("all_day") else _hm(ev["_start"])
         add("일정", "/calendar", f"오늘 일정 {when} {ev.get('title') or ''} {('· ' + ev['location']) if ev.get('location') else ''}")
-    for t in await sources.due_tasks(db, user.id, e, MAX_TASK):
+    for t in (await sources.due_tasks(db, user.id, e, MAX_TASK)) if can["tasks"] else []:
         due = _aware(t.due_date)
         late = "지남" if due < s else "오늘 마감"
         add("작업", "/tasks", f"작업 · {t.title} · {late}")
@@ -369,7 +389,7 @@ async def generate_briefing(
 
     srcs, ctx = await collect_inputs(db, user, s, e)
     meeting = ctx["next"]
-    related = await _related_for(db, user.id, meeting["title"]) if meeting else []
+    related = await _related_for(db, user.id, meeting["title"]) if meeting and await _can(db, user, "chat") else []
     prep_mail = 0
     if meeting and meeting["title"].strip():
         key = meeting["title"].strip().casefold()

@@ -3,10 +3,11 @@
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.db.models import Base, User, WikiPage, WikiSpace, WikiSpaceMember
+from app.db.models import Base, SystemSetting, User, WikiPage, WikiSpace, WikiSpaceMember
+from app.groups.models import GroupMember, ModuleGrant
 from app.search.router import global_search
 
-TABLES = [t.__table__ for t in (User, WikiSpace, WikiSpaceMember, WikiPage)]
+TABLES = [t.__table__ for t in (User, WikiSpace, WikiSpaceMember, WikiPage, SystemSetting, GroupMember, ModuleGrant)]
 
 
 @pytest.fixture()

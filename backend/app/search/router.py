@@ -1,6 +1,7 @@
 """Global search API — unified search across posts, contacts, messages, files,
 tasks, wiki pages, and calendar events."""
 
+import logging
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query
@@ -27,6 +28,8 @@ from app.db.models import (
 from app.db.session import get_db
 from app.files.service import is_hidden_name as _files_hidden
 from app.modules.registry import is_module_enabled
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/search", tags=["search"])
 
@@ -70,6 +73,17 @@ def searchable_modules(modules: str) -> set[str]:
     return {m for m in requested if is_module_enabled(m)}
 
 
+async def _group_allowed(db: AsyncSession, user: User, module_id: str) -> bool:
+    """사용자가 모듈의 그룹 제한을 충족하는지 판정한다(감사 107). 판정 오류 시에는 제외한다(노출보다 누락이 안전)."""
+    from app.groups import service as groups_service
+
+    try:
+        return bool(await groups_service.user_can_access(db, user.id, module_id, bool(user.is_admin)))
+    except Exception:  # noqa: BLE001
+        logger.warning("[search] 모듈 권한 확인 실패(%s)", module_id, exc_info=True)
+        return False
+
+
 @router.get("")
 async def global_search(
     q: str = Query(..., min_length=1, max_length=200),
@@ -86,7 +100,7 @@ async def global_search(
     Returns:
         {results: [{type, id, title, snippet, url}], total}
     """
-    requested = searchable_modules(modules)
+    requested = {m for m in searchable_modules(modules) if await _group_allowed(db, user, m)}
 
     results: list[dict] = []
 
@@ -197,7 +211,7 @@ async def global_search(
             await db.execute(
                 select(TaskDB)
                 .where(
-                    TaskDB.user_id == user.id,
+                    or_(TaskDB.user_id == user.id, TaskDB.assignee_id == user.id),   # 작업 화면과 동일한 기준 — 생성자 또는 담당자(감사 108)
                     or_(
                         TaskDB.title.ilike(pattern, escape="\\"),
                         TaskDB.description.ilike(pattern, escape="\\"),
@@ -220,12 +234,12 @@ async def global_search(
 
     # ─── Wiki pages ───
     if "wiki" in requested:
-        # Search public spaces + spaces the user is a member of
+        # 위키 화면(wiki.service.get_spaces)과 동일한 기준 — 공개·본인 소유·멤버인 스페이스(감사 105)
         member_space_ids_q = select(WikiSpaceMember.space_id).where(
             WikiSpaceMember.user_id == user.id
         )
         public_space_ids_q = select(WikiSpace.id).where(
-            WikiSpace.visibility == "public"
+            or_(WikiSpace.visibility == "public", WikiSpace.owner_id == user.id)
         )
         accessible_space_ids_q = member_space_ids_q.union(public_space_ids_q)
 

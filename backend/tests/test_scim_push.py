@@ -553,12 +553,27 @@ async def test_base_url_change_waits_for_running_sync(db, fake, monkeypatch):
     root = await db.get(User, "root")
     t = await _target(db)
 
+    held, released = [True], []
+
+    async def try_acquire(name, ttl):
+        assert name == engine.RUN_LOCK
+        return not held[0]
+
+    async def release(name):
+        released.append(name)
+
     async def running():
-        return True
+        return held[0]
+    monkeypatch.setattr(scim_router, "try_acquire", try_acquire)
+    monkeypatch.setattr(scim_router, "release", release)
     monkeypatch.setattr(engine, "is_running", running)
+    move = scim_router.TargetPatch(base_url="https://scim.example.test/t2/v2")
     with pytest.raises(HTTPException) as e:
-        await scim_router.update_target(t.id, scim_router.TargetPatch(base_url="https://scim.example.test/t2/v2"),
-                                        _req(), admin=root, db=db)
-    assert e.value.status_code == 409
+        await scim_router.update_target(t.id, move, _req(), admin=root, db=db)
+    assert e.value.status_code == 409 and released == []
     out = await scim_router.update_target(t.id, scim_router.TargetPatch(name="새 이름"), _req(), admin=root, db=db)
     assert out["name"] == "새 이름"
+    # 변경하는 동안에는 같은 잠금을 보유하여 새 동기화가 시작되지 않게 하고, 완료하면 해제한다
+    held[0] = False
+    out = await scim_router.update_target(t.id, move, _req(), admin=root, db=db)
+    assert out["base_url"] == "https://scim.example.test/t2/v2" and released == [engine.RUN_LOCK]

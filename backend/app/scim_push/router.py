@@ -26,6 +26,7 @@ from app.admin.router import _client_ip, require_admin
 from app.db.models import User
 from app.db.session import get_db
 from app.groups.models import Group
+from app.jobs.lock import release, try_acquire
 from app.scim_push import engine, guard
 from app.scim_push.models import ScimGroupMap, ScimTarget, ScimUserMap
 
@@ -199,10 +200,8 @@ async def get_target(target_id: str, admin: User = Depends(require_admin), db: A
 @router.put("/targets/{target_id}")
 async def update_target(target_id: str, body: TargetPatch, request: Request,
                         admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    from app.mail.crypto import encrypt_password
     t = await _get(db, target_id)
-    changed: list[str] = []
-    extra: dict = {}
+    locked = False
     new_url = await _validate_url(body.base_url) if body.base_url is not None else t.base_url
     if new_url != t.base_url:
         # 저장된 토큰은 저장 당시의 서버(출처)로만 전송한다 — 호스트가 변경되면 같은 요청에 새 토큰을 요구한다(감사 126)
@@ -210,9 +209,22 @@ async def update_target(target_id: str, body: TargetPatch, request: Request,
             raise HTTPException(status_code=400, detail=(
                 "기본 주소의 호스트를 변경하려면 해당 서버의 베어러 토큰을 함께 입력하십시오 "
                 "(저장된 토큰은 새 주소로 전송하지 않습니다)"))
-        if await engine.is_running():
-            # 진행 중인 동기화는 이전 서버의 식별자를 기록한다 — 대응표를 비운 뒤에 다시 기록되지 않도록 완료 후 변경하게 한다
+        # 진행 중인 동기화는 이전 서버의 식별자를 기록한다 — 대응표를 비운 뒤에 다시 기록되지 않도록 완료 후 변경하게 한다. 변경하는
+        # 동안에는 같은 잠금을 보유하여 새 동기화의 시작을 막는다(Redis 를 사용할 수 없으면 동기화도 실행되지 않는다)
+        locked = await try_acquire(engine.RUN_LOCK, ttl=60)
+        if not locked and await engine.is_running():
             raise HTTPException(status_code=409, detail="동기화가 진행 중입니다. 완료된 후 기본 주소를 변경하십시오")
+    try:
+        return await _apply_update(db, t, body, new_url, admin, request)
+    finally:
+        if locked:
+            await release(engine.RUN_LOCK)
+
+
+async def _apply_update(db: AsyncSession, t: ScimTarget, body: TargetPatch, new_url: str, admin: User, request: Request) -> dict:
+    from app.mail.crypto import encrypt_password
+    changed: list[str] = []
+    extra: dict = {}
     if body.name is not None and body.name.strip() != t.name:
         t.name = body.name.strip()
         changed.append("name")

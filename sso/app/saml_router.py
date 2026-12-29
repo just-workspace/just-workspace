@@ -70,6 +70,29 @@ def _build(sps: dict[str, ServiceProvider]) -> SamlIdp:
     )
 
 
+def _build_registry(rows: list[dict]) -> SamlIdp:
+    """.env 와 등록부를 합친 IdP. 사용할 수 없는 항목이 있으면 그 항목만 제외한다.
+
+    pysaml2 는 메타데이터 하나가 잘못되어도 IdP 전체를 생성하지 못한다. 이전 등록부를 유지하는 것으로는 부족하다. 재기동하면 등록부의
+    모든 SP 가 로그인할 수 없고, 그 후에 끄거나 변경한 항목이 반영되지 않는다.
+    """
+    env = load_sps(settings.saml_sps_json)
+    try:
+        return _build(merge_registry(env, rows))
+    except Exception:  # noqa: BLE001
+        logger.exception("SP 등록부를 반영하지 못해 문제가 있는 항목을 확인하여 제외함")
+    usable = []
+    for row in rows:
+        try:
+            _build(merge_registry({}, [row]))
+            usable.append(row)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("SP 를 등록부에서 제외함: %s (%s)", row["entity_id"], type(exc).__name__)
+            # 같은 entityID 의 .env 항목은 계속 제외한다. 화면에서 변경하기 전의 설정이 다시 적용되지 않게 한다
+            usable.append({**row, "enabled": False})
+    return _build(merge_registry(env, usable))
+
+
 def get_idp() -> SamlIdp:
     """IdP 인스턴스(최초 사용 시 .env 의 등록부로 생성). 요청 처리에는 관리 화면의 등록부를 포함하는 current_idp 를 사용한다."""
     global _idp
@@ -91,12 +114,11 @@ async def current_idp(db: AsyncSession) -> SamlIdp:
     _state["slo"] = await identity.get_system_setting(db, "sso.saml.slo") == "true"
     _state["mfa_grade"] = await identity.get_system_setting(db, "sso.saml.mfa_authn_context") == "true"
     if _idp is None or rows != _state["rows"]:
-        sps = merge_registry(load_sps(settings.saml_sps_json), rows)
         try:
-            _idp = await run_in_threadpool(_build, sps)
+            _idp = await run_in_threadpool(_build_registry, rows)
             _state["rows"] = rows
-            logger.info("SAML SP 등록부 반영: %d개", len(sps))
-        except Exception:  # noqa: BLE001 — 등록부의 항목 하나 때문에 다른 SP 의 로그인까지 중단하지 않는다
+            logger.info("SAML SP 등록부 반영: %d개", len(_idp.sps))
+        except Exception:  # noqa: BLE001 — .env 의 항목이 잘못되었거나 서명 키를 읽을 수 없다. 이전 등록부로 계속 동작한다
             logger.exception("SP 등록부를 반영하지 못해 이전 등록부를 유지함")
     return get_idp()
 

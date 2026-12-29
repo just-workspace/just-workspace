@@ -104,6 +104,24 @@ def test_broken_row_or_unreadable_registry_does_not_stop_other_sps(client, md, r
     assert _start(client, md, SP_B)[2].status_code == 200
 
 
+def test_row_that_breaks_the_idp_is_excluded_alone(client, md, registry, monkeypatch):
+    """검사를 통과했으나 IdP 를 생성할 수 없는 항목 — 재기동 직후에도 나머지 SP 는 로그인할 수 있고, 이후의 변경도 반영한다."""
+    from app import saml_router
+
+    bad, real = "https://broken.example.test/metadata", saml_router._build
+
+    def build(sps):
+        if bad in sps:
+            raise RuntimeError("metadata")
+        return real(sps)
+
+    monkeypatch.setattr(saml_router, "_build", build)
+    registry["rows"] = [_row(bad), _row(), _row(SP_B, enabled=False)]
+    saml_router._state["checked"] = 0.0
+    assert _start(client, md)[2].status_code == 200 and _start(client, md, SP_A)[2].status_code == 200
+    assert _start(client, md, bad)[2].status_code == 400 and _start(client, md, SP_B)[2].status_code == 400
+
+
 def test_allowed_groups(client, md, registry, monkeypatch):
     import dataclasses
 

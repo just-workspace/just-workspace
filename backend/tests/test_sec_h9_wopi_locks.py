@@ -27,6 +27,14 @@ class _Redis:
 
 
 @pytest.fixture(autouse=True)
+def _no_recheck(monkeypatch):
+    """여기서는 잠금 키 규칙만 본다 — 권한 재검사(_recheck_share_edit, DB 필요)는 test_sec1213_wopi.py 가 본다."""
+    async def _ok(*_a, **_k):
+        return None
+    monkeypatch.setattr(wr, "_recheck_share_edit", _ok)
+
+
+@pytest.fixture(autouse=True)
 def redis(monkeypatch):
     r = _Redis()
 
@@ -94,3 +102,30 @@ def test_legacy_file_id_still_decodes():
     assert wr._decode_file_id_parts(legacy) == (None, PATH)
     data = validate_wopi_token(_tok("alice"))
     assert wr._check_token_file(data, legacy) == PATH
+
+
+async def test_revoked_editor_cannot_disclose_or_release_another_lock(redis, monkeypatch):
+    """SEC-09 — 권한을 잃은 편집 토큰은 남의 잠금 ID 를 보거나 풀 수 없고, 자기 잠금만 정리할 수 있다."""
+    import json
+
+    async def deny(*args):
+        raise HTTPException(403)
+
+    async def compare_delete(script, n, key, uid, lock):
+        data = json.loads(redis.kv[key])
+        if (uid, lock) != (data["user_id"], data["lock_id"]):
+            return 0
+        await redis.delete(key)
+        return 1
+
+    fid = wr._encode_file_id(PATH, "alice")
+    alice, bob = _tok("alice"), _tok("bob", owner="alice")
+    assert (await _op(alice, fid, "LOCK", "L")).status_code == 200
+    monkeypatch.setattr(wr, "_recheck_share_edit", deny)
+    monkeypatch.setattr(redis, "eval", compare_delete, raising=False)
+    assert (await _op(bob, fid, "GET_LOCK")).headers["X-WOPI-Lock"] == ""
+    with pytest.raises(HTTPException) as err:
+        await _op(bob, fid, "UNLOCK", "L")
+    assert err.value.status_code == 403 and redis.kv
+    assert (await _op(alice, fid, "UNLOCK", "L")).status_code == 200
+    assert not redis.kv

@@ -209,6 +209,8 @@ async def _recheck_share_edit(token_data: dict, virtual_path: str, db: AsyncSess
     공유 링크 게스트(guest-…)는 해당 링크를 재검증한다 — 이전에는 생략하여, 편집 링크를 회수·만료시켜도
     이미 발급된 토큰으로 TTL(2시간) 동안 계속 저장할 수 있었다. 링크가 없거나(회수) 만료되었거나
     공동 편집이 비활성화되었거나 다른 파일을 가리키면 거부한다. link_id 가 없는 구 토큰(배포 전 발급)은 그대로 허용한다.
+
+    계정 사용자는 정지(비활성)되었거나 파일 모듈 접근이 제한되었으면 거부한다 — 소유자 본인 토큰도 해당한다.
     """
     editor_id = str(token_data.get("user_id") or "")
     owner_id = token_data.get("owner_id")
@@ -226,13 +228,16 @@ async def _recheck_share_edit(token_data: dict, virtual_path: str, db: AsyncSess
                 or (link.file_path or "").strip("/") != (virtual_path or "").strip("/")):
             raise HTTPException(status_code=403, detail="공유 링크가 회수되었거나 만료되었습니다")
         return
+    editor = await db.get(User, editor_id) if editor_id else None
+    if editor is None or not getattr(editor, "is_active", True):
+        raise HTTPException(status_code=403, detail="계정이 정지되었거나 없습니다")
+    from app.groups.service import user_can_access
+    if not await user_can_access(db, editor_id, "files", editor.is_admin):
+        raise HTTPException(status_code=403, detail="파일 모듈 접근 권한이 없습니다")
     if not owner_id or owner_id == editor_id:
         return
     from app.files import access as acc
-    editor = await db.get(User, editor_id)
-    role = None
-    if editor is not None and getattr(editor, "is_active", True):
-        role, _ = await acc.role_on(db, editor, owner_id, virtual_path)
+    role, _ = await acc.role_on(db, editor, owner_id, virtual_path)
     if not acc.at_least(role, "edit"):
         raise HTTPException(status_code=403, detail="편집 권한이 없습니다")
 
@@ -501,6 +506,17 @@ async def wopi_lock_operations(
     op = x_wopi_override.upper()
     subj = _lock_subject(token_data, virtual_path)
     can_edit = token_data.get("permissions") == "edit"
+    # 잠금 조회·변경은 지금도 편집 권한이 있어야 한다(토큰 발급 뒤 권한 회수·정지·모듈 제한 반영).
+    if can_edit and op in ("LOCK", "REFRESH_LOCK", "GET_LOCK", "UNLOCK"):
+        try:
+            await _recheck_share_edit(token_data, virtual_path, db)
+        except HTTPException as exc:
+            if exc.status_code != 403 or op not in ("GET_LOCK", "UNLOCK"):
+                raise
+            # 권한 회수 뒤에는 자기 잠금만 정리할 수 있다. 충돌 응답에도 잠금 ID 를 싣지 않는다.
+            if op == "UNLOCK" and not await release_lock(subj, x_wopi_lock, user_id=token_data["user_id"]):
+                raise
+            return Response(status_code=200, headers={"X-WOPI-Lock": ""})
 
     if op == "GET_LOCK" and not can_edit:
         # 보기 전용 토큰에는 현재 잠금 id 를 노출하지 않음(타 사용자의 잠금 해제에 악용 가능)

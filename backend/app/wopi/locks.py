@@ -100,10 +100,20 @@ async def refresh_lock(virtual_path: str, lock_id: str) -> bool:
     return True
 
 
-async def release_lock(virtual_path: str, lock_id: str) -> bool:
+async def release_lock(virtual_path: str, lock_id: str, *, user_id: str | None = None) -> bool:
     """Release a lock. Returns True if released."""
     redis = await get_redis()
     key = _lock_key(virtual_path)
+    if user_id is not None:
+        # 소유자·잠금 ID 확인과 삭제 사이에 다른 사용자의 잠금이 들어오지 않도록 한다.
+        return bool(await redis.eval("""
+            local raw = redis.call('GET', KEYS[1])
+            if not raw then return 1 end
+            local ok, lock = pcall(cjson.decode, raw)
+            if not ok or type(lock) ~= 'table' then return 0 end
+            if lock.user_id ~= ARGV[1] or lock.lock_id ~= ARGV[2] then return 0 end
+            return redis.call('DEL', KEYS[1])
+        """, 1, key, user_id, lock_id))
 
     existing = await redis.get(key)
     if not existing:

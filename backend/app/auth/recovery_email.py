@@ -82,12 +82,12 @@ async def reauth_method(db: AsyncSession, user: User) -> str:
     - 비밀번호 확인 수단이 없고 2단계 인증을 사용하는 계정: totp
     - 둘 다 없으면 none — 사용자가 직접 변경할 수 없다(관리자에게 요청)
     """
-    from app.auth.router import is_local_account, local_password_allowed
+    from app.auth.router import local_password_allowed
 
     if await local_password_allowed(db, user):
         if user.password_hash:
             return "password"
-    elif not is_local_account(user):
+    elif user.auth_source == "ldap":
         return "password"            # LDAP 이 활성화된 LDAP 계정 — 디렉터리에 조회한다
     return "totp" if user.totp_secret else "none"
 

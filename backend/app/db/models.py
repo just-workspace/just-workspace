@@ -1731,6 +1731,63 @@ class OAuthSigningKey(Base):
     )
 
 
+class ExternalIdentity(Base):
+    """외부 IdP(OpenID Connect) 계정과 워크스페이스 계정의 연결(app/auth/external_idp.py).
+
+    provider_id 는 관리 화면에 등록한 IdP 의 식별자이고 subject 는 그 IdP 의 고유 ID 이다. 고유 ID 하나는 계정 하나에만 연결되며,
+    계정 하나에는 IdP 마다 하나만 연결된다.
+    """
+
+    __tablename__ = "external_identities"
+    __table_args__ = (
+        UniqueConstraint("provider_id", "subject", name="uq_external_identities_subject"),
+        UniqueConstraint("provider_id", "user_id", name="uq_external_identities_user"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    provider_id: Mapped[str] = mapped_column(String(32))
+    subject: Mapped[str] = mapped_column(String(255))
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SsoApp(Base):
+    """워크스페이스 계정으로 로그인하는 앱의 등록부(app/auth/sso_apps.py). 관리 화면에서 등록하거나 .env 에서 가져온다.
+
+    protocol=oidc 는 OAuth·OIDC 클라이언트, protocol=saml 은 SAML SP 이다. SAML 행은 ws-sso 가 읽기 전용으로 조회한다
+    (sso/app/identity.py). 같은 client_id·entity_id 가 .env 에도 있으면 이 표가 우선하며, 꺼진 행도 .env 의 값을 가린다.
+    """
+
+    __tablename__ = "sso_apps"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    protocol: Mapped[str] = mapped_column(String(8))
+    name: Mapped[str] = mapped_column(String(120))
+    template: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # screen(관리 화면에서 등록) | config(.env 에서 가져옴)
+    source: Mapped[str] = mapped_column(String(16), default="screen")
+    # OIDC — Client Secret 은 SHA-256 해시만 저장한다
+    client_id: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True)
+    client_secret_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    secret_last4: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    secret_issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # SAML
+    entity_id: Mapped[str | None] = mapped_column(String(512), unique=True, nullable=True)
+    # 프로토콜별 설정 JSON. 형식은 .env 의 OAUTH_CLIENTS_JSON·SAML_SPS_JSON 의 항목과 같다
+    config: Mapped[str] = mapped_column(Text, default="{}")
+    # 접근 허용 그룹의 id JSON 배열. 비어 있으면 모든 사용자. "admin" 은 관리자를 의미한다
+    allowed_groups: Mapped[str] = mapped_column(Text, default="[]")
+    created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc)
+    )
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class AppPassword(Base):
     """앱 비밀번호 — 로그인 화면이 없는 프로그램(메일 앱 IMAP/SMTP, CalDAV/CardDAV)용 별도 비밀번호.
 

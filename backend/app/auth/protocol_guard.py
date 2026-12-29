@@ -35,7 +35,8 @@
 6. 계정 비밀번호 허용 판정(account_password_permitted)
    2단계 인증 필수 정책 대상이면서 OTP 앱이 없는 계정은 계정 비밀번호를 받지 않는다. 웹은 등록 화면으로
    이동시키나 메일·LDAP 은 그럴 수 없으므로 앱 비밀번호만 허용한다. Duo 적용 대상도 같다 — 메일·LDAP 은 Duo 를 거칠 수
-   없으므로, 웹 로그인이 Duo 를 요구하는 계정(app/auth/mfa.py)의 계정 비밀번호를 거부한다.
+   없으므로, 웹 로그인이 Duo 를 요구하는 계정(app/auth/mfa.py)의 계정 비밀번호를 거부한다. 웹에서 비밀번호 로그인이 차단된
+   계정(app/auth/external_idp.local_password_state)도 거부한다.
 """
 
 from __future__ import annotations
@@ -177,8 +178,10 @@ async def account_password_permitted(db, pol: dict, user) -> bool:
     '통과'이더라도 OTP 앱이 없는 계정은 거부한다.
     Duo 선택(mode=optional): OTP 앱이 있으면 OTP 로 허용한다. 없으면 본인이 Duo 를 선택한 경우에만 거부한다.
     """
-    from app.auth import duo, security_policy
+    from app.auth import duo, external_idp, security_policy
 
+    if await external_idp.local_password_state(db, user) == "blocked":
+        return False
     if security_policy.totp_setup_required(pol, user):
         return False
     cfg = await duo.get_config(db, reveal=True)

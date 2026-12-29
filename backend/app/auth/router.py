@@ -135,7 +135,7 @@ async def finalize_login(
     request: Request, db: AsyncSession, user: User, *, remember_me: bool, amr: list[str], details: dict | None = None,
     break_glass: bool = False, notice: str | None = None, response: Response | None = None,
 ) -> Response:
-    """1·2차 인증을 마친 사용자에게 세션을 발급한다. 비밀번호·OTP 앱·Duo 로그인이 모두 이 함수로 끝난다.
+    """1·2차 인증을 마친 사용자에게 세션을 발급한다. 비밀번호·외부 IdP·OTP 앱·Duo 로그인이 모두 이 함수로 끝난다.
 
     notice 는 로그인 직후 한 번 표시할 안내(duo_failopen·break_glass)이며 응답 본문에 포함한다.
     """
@@ -368,9 +368,15 @@ def is_local_account(user: User) -> bool:
 
 async def local_password_allowed(db, user: User) -> bool:
     """해당 계정의 로컬 비밀번호 인증 허용 여부. LDAP 계정은 LDAP 이 활성화된 동안에만 차단한다 —
-    LDAP 비활성화 또는 디렉터리 연동 중단 시 LDAP 으로 전환되었던 계정(관리자 포함)이 영구히 잠기지 않게 한다."""
+    LDAP 비활성화 또는 디렉터리 연동 중단 시 LDAP 으로 전환되었던 계정(관리자 포함)이 영구히 잠기지 않게 한다.
+    외부 IdP 가 만든 계정도 연결된 IdP 가 켜져 있는 동안에만 차단한다. IdP 를 끄거나 삭제하면 관리자가 발급한 재설정 링크로
+    로컬 비밀번호를 설정하여 로그인할 수 있다."""
     if is_local_account(user):
         return True
+    if user.auth_source == "oidc":
+        from app.auth import external_idp
+
+        return not any(lk["enabled"] for lk in await external_idp.user_links(db, user.id))
     try:
         from app.auth import ldap_client
 
@@ -400,7 +406,7 @@ async def _try_local_login(db: AsyncSession, username: str, password: str):
 async def _audit_login_failure(db: AsyncSession, username: str, reason: str, ip: str, *, user: User | None = None) -> None:
     """1차 로그인 실패·거부를 감사 기록에 남긴다(최선 노력 — 기록 실패가 로그인 응답을 변경하지 않는다).
 
-    reason: bad_credentials | locked | inactive | email_unverified. 비밀번호는 기록하지 않는다.
+    reason: bad_credentials | locked | inactive | email_unverified | local_login_blocked. 비밀번호는 기록하지 않는다.
     Redis 잠금 카운터는 TTL 경과 시 소멸하고 접속 로그에는 사용자명이 없으므로, 특정 계정을 노린 대입을
     사후에 추적하려면 이 기록이 필요하다.
     """
@@ -414,6 +420,54 @@ async def _audit_login_failure(db: AsyncSession, username: str, reason: str, ip:
         )
     except Exception:  # noqa: BLE001
         logger.exception("[auth] 로그인 실패 감사 기록 실패")
+
+
+async def begin_second_factor(
+    request: Request, db: AsyncSession, user: User, *, remember_me: bool, primary_amr: list[str], details: dict | None = None,
+    break_glass: bool = False,
+) -> tuple[dict, dict | None]:
+    """1차 인증(비밀번호·외부 IdP) 후의 2단계 — (계획, 2단계가 필요하면 화면에 전달할 응답).
+
+    계획은 app/auth/mfa.plan_second_factor 의 결과에 notice(로그인 직후 표시할 안내)를 더한 것이다. failclosed 이면 호출자가
+    로그인을 거부한다. break_glass 는 비밀번호 로그인이 차단되었으나 비상 계정이라 허용한 경우이다.
+    """
+    from app.admin import audit
+    from app.auth import mfa
+
+    ip = _client_ip_or_none(request)
+    plan = await mfa.plan_second_factor(db, user)
+
+    async def _record(action: str) -> None:
+        await audit.log_action(db, user.id, action, "user", user.id, {"username": user.username, "methods": plan["methods"]}, ip)
+
+    if plan["break_glass"]:
+        await _record("auth.duo.break_glass")
+    if break_glass:
+        await _record("auth.local_login.break_glass")
+    plan["break_glass"] = plan["break_glass"] or break_glass
+    if plan["break_glass"]:
+        mfa.notify_break_glass(user, ip)
+    if plan["failclosed"]:
+        await _record("auth.duo.failclosed")
+    if plan["failopen"]:
+        await _record("auth.duo.failopen")
+    plan["notice"] = "break_glass" if plan["break_glass"] else "duo_failopen" if plan["failopen"] else None
+    if not plan["methods"]:
+        return plan, None
+    return plan, {
+        "requires_2fa": True,
+        "temp_token": sign_value({
+            "user_id": user.id,
+            "purpose": "2fa",
+            "remember_me": remember_me,
+            "amr": primary_amr,
+            "details": details or {},
+            "methods": plan["methods"],
+            "break_glass": plan["break_glass"],
+        }),
+        "methods": plan["methods"],
+        "default": plan["default"],
+    }
 
 
 @router.post("/login")
@@ -443,10 +497,23 @@ async def login_post(request: Request, body: LoginRequest, db: AsyncSession = De
             headers={"Retry-After": str(wait)},
         )
 
+    from app.auth import external_idp, mfa
+
     user = None
+    break_glass = False
     for src in order:
         if src == "local":
             user = await _try_local_login(db, body.username, body.password)
+            if user is not None:
+                # 비밀번호가 맞는 경우에만 차단 사유를 알린다. 먼저 알리면 계정의 존재와 비상 계정의 이름을 확인할 수 있다
+                state = await external_idp.local_password_state(db, user)
+                if state == "blocked":
+                    await _audit_login_failure(db, body.username, "local_login_blocked", client, user=user)
+                    return JSONResponse(status_code=403, content={
+                        "detail": "이 계정은 비밀번호로 로그인할 수 없습니다. 외부 계정으로 로그인하십시오.",
+                        "code": "local_login_blocked",
+                    })
+                break_glass = state == "break_glass"
         elif src == "ldap":
             user = await _try_ldap_login(db, body.username, body.password)
         if user is not None:
@@ -476,43 +543,17 @@ async def login_post(request: Request, body: LoginRequest, db: AsyncSession = De
         )
 
     # 2단계 인증(OTP 앱·Duo, app/auth/mfa.py) — 필요하면 세션 대신 임시 토큰을 반환한다
-    from app.admin import audit
-    from app.auth import mfa
-
-    plan = await mfa.plan_second_factor(db, user)
-
-    async def _record(action: str) -> None:
-        await audit.log_action(db, user.id, action, "user", user.id,
-                               {"username": user.username, "methods": plan["methods"]}, client or None)
-
-    if plan["break_glass"]:
-        await _record("auth.duo.break_glass")
-        mfa.notify_break_glass(user, client)
+    plan, challenge = await begin_second_factor(
+        request, db, user, remember_me=body.remember_me, primary_amr=[mfa.AMR_PWD], break_glass=break_glass)
     if plan["failclosed"]:
-        await _record("auth.duo.failclosed")
         return JSONResponse(status_code=503, content={
             "detail": "2단계 인증 서비스(Duo)에 연결할 수 없어 로그인할 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 문의하십시오.",
             "code": "duo_unavailable",
         })
-    if plan["methods"]:
-        return JSONResponse(content={
-            "requires_2fa": True,
-            "temp_token": sign_value({
-                "user_id": user.id,
-                "purpose": "2fa",
-                "remember_me": body.remember_me,
-                "amr": [mfa.AMR_PWD],
-                "methods": plan["methods"],
-                "break_glass": plan["break_glass"],
-            }),
-            "methods": plan["methods"],
-            "default": plan["default"],
-        })
-    if plan["failopen"]:
-        await _record("auth.duo.failopen")
+    if challenge:
+        return JSONResponse(content=challenge)
     return await finalize_login(
-        request, db, user, remember_me=body.remember_me, amr=[mfa.AMR_PWD], break_glass=plan["break_glass"],
-        notice="break_glass" if plan["break_glass"] else "duo_failopen" if plan["failopen"] else None,
+        request, db, user, remember_me=body.remember_me, amr=[mfa.AMR_PWD], break_glass=plan["break_glass"], notice=plan["notice"],
     )
 
 
@@ -1024,7 +1065,11 @@ async def forgot_password(
 
     # LDAP 계정은 비밀번호가 디렉터리에 있다. 여기서 링크를 발급하면 로컬 비밀번호가 새로 생성되어
     # 디렉터리에서 차단해도 로그인할 수 있게 된다(관리자 링크 발급도 동일한 사유로 차단한다).
-    if not user or not user.recovery_email or not await local_password_allowed(db, user):
+    # 비밀번호 로그인이 차단된 계정(비상 계정 제외)에도 발급하지 않는다.
+    from app.auth.external_idp import local_password_state
+
+    if (not user or not user.recovery_email or not await local_password_allowed(db, user)
+            or await local_password_state(db, user) == "blocked"):
         return {"message": success_msg}
 
     # Generate self-managed reset token
@@ -1427,7 +1472,7 @@ async def verify_2fa(
     broke_glass = bool(data.get("break_glass"))
     return await finalize_login(
         request, db, user, remember_me=bool(data.get("remember_me")), amr=mfa.login_amr(data.get("amr"), "totp"),
-        details={"method": second}, break_glass=broke_glass, notice="break_glass" if broke_glass else None,
+        details={"method": second, **(data.get("details") or {})}, break_glass=broke_glass, notice="break_glass" if broke_glass else None,
     )
 
 

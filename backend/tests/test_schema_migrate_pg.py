@@ -557,3 +557,36 @@ async def test_step16_adds_mfa_method_twice(eng):
         assert await scalar(eng, "SELECT totp_secret FROM users WHERE id = 'u1'") == "S"
         async with eng.begin() as conn:
             await conn.execute(text("UPDATE users SET mfa_method = 'duo' WHERE id = 'u1'"))
+
+
+async def test_step17_creates_sso_tables_twice(eng):
+    """단계 17 — 외부 IdP 계정 연결과 SSO 앱 등록부. 다시 적용해도 기존 행을 유지하며, 사용자를 삭제하면 연결도 삭제된다."""
+    await mg.migrate(eng, log=quiet)
+    async with eng.begin() as conn:
+        await conn.execute(text("DROP TABLE external_identities, sso_apps"))
+        await conn.execute(text(
+            "INSERT INTO users (id, username, email_verified, is_admin, is_active, created_at, updated_at) "
+            "VALUES ('u1', 'kim', true, false, true, now(), now())"))
+        await conn.execute(text("INSERT INTO system_settings (key, value, updated_at) VALUES ('auth.order', 'ldap,local', now())"))
+    for round_no in range(2):
+        async with eng.begin() as conn:
+            await conn.execute(text("DELETE FROM schema_migrations WHERE version >= 17"))
+        await mg.migrate(eng, log=quiet)
+        if round_no == 0:
+            async with eng.begin() as conn:
+                await conn.execute(text(
+                    "INSERT INTO external_identities (id, user_id, provider_id, subject, created_at) VALUES ('e1', 'u1', 'corp', 's1', now())"))
+                await conn.execute(text(
+                    "INSERT INTO sso_apps (id, protocol, name, enabled, source, client_id, config, allowed_groups, created_at, updated_at) "
+                    "VALUES ('a1', 'oidc', 'x', true, 'screen', 'c1', '{}', '[]', now(), now())"))
+    assert await scalar(eng, "SELECT count(*) FROM external_identities") == 1
+    assert await scalar(eng, "SELECT client_id FROM sso_apps") == "c1"
+    assert await scalar(eng, "SELECT value FROM system_settings WHERE key = 'auth.order'") == "ldap,local"
+    for sql in ("INSERT INTO external_identities (id, user_id, provider_id, subject, created_at) VALUES ('e2', 'u1', 'corp', 's2', now())",
+                "INSERT INTO external_identities (id, user_id, provider_id, subject, created_at) VALUES ('e3', 'u1', 'corp', 's1', now())"):
+        with pytest.raises(IntegrityError):
+            async with eng.begin() as conn:
+                await conn.execute(text(sql))
+    async with eng.begin() as conn:
+        await conn.execute(text("DELETE FROM users WHERE id = 'u1'"))
+    assert await scalar(eng, "SELECT count(*) FROM external_identities") == 0

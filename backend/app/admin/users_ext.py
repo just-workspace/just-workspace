@@ -190,7 +190,7 @@ NULLIFY_COLUMNS = [("tasks", "assignee_id"), ("calendar_event_attendees", "user_
 KEEP_LOG_COLUMNS = [("access_logs", "user_id"), ("audit_logs", "actor_id")]
 # FK 없이 사용자 id 를 보유한 개인 데이터 — 직접 삭제한다
 EXTRA_DELETE_COLUMNS = [
-    ("group_members", "user_id"), ("user_devices", "user_id"),
+    ("group_members", "user_id"), ("user_devices", "user_id"), ("external_identities", "user_id"),
     ("app_passwords", "user_id"), ("mcp_personal_tokens", "user_id"), ("oauth_consents", "user_id"),
     ("mcp_write_requests", "user_id"), ("mail_filter_rules", "user_id"), ("dash_briefings", "user_id"),
     ("meeting_invite_mail_log", "user_id"),

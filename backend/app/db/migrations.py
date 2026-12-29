@@ -309,6 +309,11 @@ async def _0016_users_mfa_method(conn: AsyncConnection) -> None:
     await add_column(conn, "users", "mfa_method")
 
 
+async def _0017_sso_registry(conn: AsyncConnection) -> None:
+    """외부 IdP 계정 연결과 SSO 앱 등록부. 기존 테이블과 .env 의 클라이언트·SP 는 변경하지 않는다."""
+    await create_tables(conn, "external_identities", "sso_apps")
+
+
 STEPS: tuple[Step, ...] = (
     Step(2, "개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 DB 로", _0002_state_out_of_redis),
     Step(3, "SCIM 내보내기 대상·대응표", _0003_scim_push),
@@ -325,4 +330,5 @@ STEPS: tuple[Step, ...] = (
     Step(14, "감사 기록 해시 체인", _0014_audit_chain),
     Step(15, "격리 브라우저 사용자당 활성 세션 하나", _0015_rbi_active_session_unique),
     Step(16, "users.mfa_method(기본 2단계 수단)", _0016_users_mfa_method),
+    Step(17, "외부 IdP 계정 연결·SSO 앱 등록부", _0017_sso_registry),
 )

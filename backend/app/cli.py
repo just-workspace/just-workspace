@@ -9,7 +9,7 @@ Usage:
     python -m app.cli check-secrets                     # 기동 검사와 동일한 판정(문제 발견 시 종료 코드 1)
     python -m app.cli seed-admin --username admin       # 관리자 계정 생성(비밀번호는 프롬프트로 입력)
     python -m app.cli reset-admin admin [--disable-2fa] # 관리자 임시 비밀번호 발급(1회만 출력)
-    python -m app.cli auth-rescue                       # Duo·재인증 설정 표시. --duo-off·--stepup-off·--unlock <아이디> 로 해제
+    python -m app.cli auth-rescue                       # 로그인 보안 설정 표시. --local-login-on(비밀번호 로그인 차단 해제)·--idp-off·--duo-off·--stepup-off·--unlock <아이디>
     python -m app.cli link-ldap kim --dn "CN=..."       # 기존 계정에 LDAP 항목(DN) 지정(로컬 계정 전환·DN 변경)
     python -m app.cli gitea-links                       # 사용자별 Git(Gitea) 계정 연결 상태(연결되지 않은 같은 이름의 계정 표시)
     python -m app.cli link-gitea kim --login kim-dev    # 기존 계정에 Gitea 계정 지정(--unlink: 해제)
@@ -187,6 +187,7 @@ async def reset_admin(username: str, *, disable_2fa: bool = False) -> str:
     from sqlalchemy import select
 
     from app.auth import two_factor
+    from app.auth.external_idp import local_password_state
     from app.auth.oauth_store import revoke_user_refresh_tokens
     from app.auth.password import hash_password
     from app.db.models import User
@@ -220,6 +221,7 @@ async def reset_admin(username: str, *, disable_2fa: bool = False) -> str:
         await revoke_user_app_credentials(session, user.id)      # 앱 비밀번호(메일·DAV)·MCP 개인 토큰
         await session.commit()
         user_id, source = user.id, (user.auth_source or "local")
+        blocked = await local_password_state(session, user) == "blocked"
 
     # 세션 레지스트리·로그인 잠금은 Redis 에 있음 — 접속 실패 시에도 token_version 으로 이미 무효화됨
     try:
@@ -233,25 +235,41 @@ async def reset_admin(username: str, *, disable_2fa: bool = False) -> str:
         _log(f"[RESET] 세션 레지스트리 정리는 건너뜀({type(e).__name__}) — 기존 세션은 이미 무효입니다")
 
     if source != "local":
-        _log(f"[RESET] 참고: 이 계정은 외부 디렉터리({source}) 계정입니다 — 디렉터리 연동이 활성화되어 있는 동안은 "
-             "로컬 비밀번호로 로그인할 수 없습니다")
+        _log(f"[RESET] 참고: 이 계정은 외부 인증({source}) 계정입니다 — 디렉터리 또는 외부 IdP 가 활성화되어 있는 동안은 "
+             "로컬 비밀번호로 로그인할 수 없습니다(외부 IdP 해제: auth-rescue --idp-off)")
+    elif blocked:
+        _log("[RESET] 참고: 비밀번호 로그인이 차단되어 있어 이 비밀번호로 로그인할 수 없습니다 — 외부 IdP 를 사용할 수 없으면 "
+             "auth-rescue --local-login-on 을 실행하십시오")
     return password
 
 
-async def auth_rescue(*, duo_off: bool = False, stepup_off: bool = False, unlock: str | None = None) -> list[str]:
-    """웹에 로그인할 수 없을 때의 구제 — Duo 해제, 재인증 해제, 2단계 연속 실패의 잠금 해제. 반환값: 표시할 문장.
+async def auth_rescue(*, local_login_on: bool = False, idp_off: bool = False, duo_off: bool = False,
+                      stepup_off: bool = False, unlock: str | None = None) -> list[str]:
+    """웹에 로그인할 수 없을 때의 구제 — 비밀번호 로그인 차단 해제, 외부 IdP·Duo·재인증 해제, 연속 실패의 잠금 해제. 반환값: 표시할 문장.
 
-    인자가 없으면 현재 설정만 표시한다. 다른 워커는 정책을 최대 30초 동안 캐시한다. Duo 의 설정값과 등록 정보는 삭제하지 않는다.
+    인자가 없으면 현재 설정만 표시한다. 다른 워커는 정책을 최대 30초 동안 캐시한다. IdP·Duo 의 설정값과 계정 연결은 삭제하지 않는다.
     """
     from sqlalchemy import select
 
     from app.admin import audit
-    from app.auth import duo, security_policy, stepup
+    from app.auth import duo, external_idp, security_policy, stepup
     from app.db.models import User
     from app.db.session import async_session
+    from app.setup import config_store
 
     out: list[str] = []
     async with async_session() as session:
+        if local_login_on:
+            n = await external_idp.allow_local_password(session)
+            audit.stage_action(session, None, "settings.local_login.update", "settings", "local_login",
+                               {"disabled": False, "idp_blocks_removed": n, "source": "cli"})
+            out.append("비밀번호 로그인의 차단을 해제했습니다(외부 IdP 별 차단 포함). 비밀번호를 모르는 관리자 계정은 reset-admin 으로 "
+                       "임시 비밀번호를 발급하십시오")
+        if idp_off:
+            names = await external_idp.disable_all(session)
+            audit.stage_action(session, None, "settings.idp.update", "settings", "idp", {"disabled": names, "source": "cli"})
+            out.append(f"외부 IdP 를 껐습니다: {', '.join(names) or '사용 중인 IdP 없음'}. 외부 IdP 가 만든 관리자 계정도 reset-admin 으로 발급한 "
+                       "임시 비밀번호로 로그인할 수 있습니다")
         if duo_off:
             await duo.set_config(session, {"enabled": False})
             audit.stage_action(session, None, "settings.duo.update", "settings", "duo", {"enabled": False, "source": "cli"})
@@ -273,8 +291,13 @@ async def auth_rescue(*, duo_off: bool = False, stepup_off: bool = False, unlock
         await session.commit()
         cfg, pol = await duo.get_config(session), await stepup.get_policy(session)
         usable = await duo.usable_break_glass(session, cfg)
+        blocked = await config_store.get_bool(session, external_idp.LOCAL_LOGIN_KEY)
+        idps = [p for p in await external_idp.list_providers(session) if p["enabled"]]
+    out.append(f"비밀번호 로그인: {'차단' if blocked else '허용'}, 외부 IdP: "
+               + (", ".join(p["name"] + ("(연결된 사용자의 비밀번호 로그인 차단)" if p["block_local_password"] else "") for p in idps) or "없음"))
     out.append(f"Duo: {'켜짐' if duo.config_complete(cfg) else '꺼짐'} (방식 {cfg['mode']}, 연결 실패 시 {cfg['failmode']}, "
-               f"사용할 수 있는 비상 계정: {', '.join(usable) or '없음'})")
+               f"비상 계정과 공용)")
+    out.append(f"사용할 수 있는 비상 계정: {', '.join(usable) or '없음'}")
     out.append(f"재인증: {'켜짐' if pol['enabled'] else '꺼짐'} ({pol['window_minutes']}분, 관리 API {'포함' if pol['admin'] else '제외'})")
     return out
 
@@ -502,7 +525,8 @@ def _cmd_reset_admin(args) -> int:
 
 def _cmd_auth_rescue(args) -> int:
     try:
-        lines = asyncio.run(auth_rescue(duo_off=args.duo_off, stepup_off=args.stepup_off, unlock=args.unlock))
+        lines = asyncio.run(auth_rescue(local_login_on=args.local_login_on, idp_off=args.idp_off, duo_off=args.duo_off,
+                                        stepup_off=args.stepup_off, unlock=args.unlock))
     except ResetRefused as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
@@ -799,6 +823,8 @@ def build_parser() -> argparse.ArgumentParser:
     reset.set_defaults(func=_cmd_reset_admin)
 
     ar = sub.add_parser("auth-rescue", help="Duo·재인증 설정을 표시하고, 웹에 로그인할 수 없을 때 해제한다")
+    ar.add_argument("--local-login-on", action="store_true", help="비밀번호 로그인의 차단을 해제한다(외부 IdP 별 차단 포함)")
+    ar.add_argument("--idp-off", action="store_true", help="외부 IdP 를 모두 끄고 비밀번호 로그인의 차단을 해제한다(설정값과 계정 연결은 유지)")
     ar.add_argument("--duo-off", action="store_true", help="Duo 2단계 인증을 끈다(설정값과 등록 정보는 유지)")
     ar.add_argument("--stepup-off", action="store_true", help="재인증을 끈다")
     ar.add_argument("--unlock", metavar="아이디", help="로그인·2단계 인증의 연속 실패 잠금을 해제한다")

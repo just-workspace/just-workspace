@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin import audit
-from app.auth import duo, duo_admin, flow_binding, mfa, security_policy, two_factor
+from app.auth import duo, duo_admin, external_idp, flow_binding, mfa, security_policy, two_factor
 from app.auth import sessions as sess_mod
 from app.auth.admin_guard import require_admin
 from app.auth.deps import get_current_user
@@ -131,6 +131,8 @@ async def duo_start(request: Request, body: DuoStartBody, response: Response, db
             "purpose": "login",
             "remember_me": bool(data.get("remember_me")),
             "amr": data.get("amr") or ["pwd"],
+            "details": data.get("details") or {},
+            "break_glass": bool(data.get("break_glass")),
             "tv": user.token_version,
             "redirect": safe_local_redirect(body.redirect or "/"),
         })
@@ -196,7 +198,8 @@ async def duo_callback(request: Request, db: AsyncSession = Depends(get_db)):
 
     await security_policy.clear_2fa_failures(user.id)
     return await finalize_login(request, db, user, remember_me=bool(data.get("remember_me")),
-                                amr=mfa.login_amr(data["amr"], "duo", mfa.duo_factor_amr(factor)), response=resp)
+                                amr=mfa.login_amr(data["amr"], "duo", mfa.duo_factor_amr(factor)), response=resp,
+                                details={"method": "duo", **(data.get("details") or {})}, break_glass=bool(data.get("break_glass")))
 
 
 # ── 관리: Duo 2단계 ─────────────────────────────────────
@@ -242,7 +245,8 @@ async def admin_put(body: DuoConfigBody, request: Request, admin: User = Depends
         changed = await duo.set_config(db, body.model_dump(exclude_none=True))
         await db.flush()
         after = await duo.get_config(db, reveal=True)
-        reason = await duo.check_enable_safety(db, after)
+        # 비상 계정은 비밀번호 로그인의 차단과 공용이므로 함께 확인한다
+        reason = await duo.check_enable_safety(db, after) or await external_idp.block_problem(db)
     except ValueError as e:
         reason = str(e)
     if reason:

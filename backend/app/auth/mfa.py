@@ -1,7 +1,8 @@
 """2단계 인증의 공통 규칙 — 수단의 선택, 인증 방식(amr·acr), 관리자 알림.
 
 로그인은 두 단계로 구성된다.
-  1차 인증 — 로컬 비밀번호 또는 외부 LDAP. 결과는 amr(["pwd"]).
+  1차 인증 — 로컬 비밀번호 또는 외부 LDAP(amr ["pwd"]), 외부 IdP(amr ["fed", …], app/auth/external_idp.py). 관리자가 IdP 의
+    2단계를 인정하도록 지정했고 IdP 가 2단계의 수행을 알린 로그인은 2차 인증을 거치지 않는다.
   2차 인증 — 수단별 모듈이 검증한다.
       totp      OTP 앱의 6자리 코드(app/auth/router.py /2fa/verify)
       duo       Duo Universal Prompt(app/auth/duo.py, 기본 꺼짐)
@@ -190,15 +191,15 @@ def notify_admins(subject: str, body: str, exclude_user_id: str | None = None) -
 
 
 def notify_break_glass(user, ip: str | None) -> None:
-    """비상 계정이 Duo 를 거치지 않고 로그인했다."""
+    """비상 계정이 Duo 또는 비밀번호 로그인의 차단을 적용받지 않고 로그인했다."""
     from datetime import datetime, timezone
 
     when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     notify_admins(
         "비상 계정 로그인",
-        f"비상 계정 {user.username} 이(가) Duo 2단계 인증을 거치지 않고 로그인했습니다.\n\n"
+        f"비상 계정 {user.username} 이(가) 비밀번호로 로그인했습니다. 비상 계정에는 Duo 2단계 인증과 비밀번호 로그인 차단이 적용되지 않습니다.\n\n"
         f"IP: {ip or '-'}\n시각: {when}\n\n"
-        "예정된 작업이 아니면 관리 › 사용자에서 해당 세션을 종료하고, 감사 기록(auth.duo.break_glass)을 확인한 후 "
+        "예정된 작업이 아니면 관리 › 사용자에서 해당 세션을 종료하고, 감사 기록(auth.duo.break_glass, auth.local_login.break_glass)을 확인한 후 "
         "해당 계정의 비밀번호를 변경하십시오.",
         user.id,
     )

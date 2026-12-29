@@ -4,7 +4,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin import audit
-from app.auth import ldap_client
+from app.auth import external_idp, ldap_client
 from app.auth.admin_guard import require_admin
 from app.auth.sessions import client_ip
 from app.auth.stepup import require_recent_mfa_for
@@ -52,6 +52,9 @@ async def put_ldap(
     changed = body.model_dump(exclude_none=True)
     try:
         await ldap_client.set_config(db, changed)
+        await db.flush()
+        if problem := await external_idp.block_problem(db):      # LDAP 이 유일한 로그인 수단일 수 있다
+            raise ValueError(problem)
     except ValueError as e:
         await db.rollback()
         raise HTTPException(status_code=400, detail=str(e))

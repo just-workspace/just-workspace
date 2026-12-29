@@ -12,7 +12,7 @@
   session  웹 로그인 세션이 아닌 인증(데스크톱 앱의 OAuth 토큰). 재인증을 기록할 세션이 없으므로 허용하지 않는다
 
 수단은 user_methods 가 결정한다. 등록된 2단계 수단이 있으면 그 수단(또는 복구 코드)만 허용하고, 2단계 수단이 없는 계정은 비밀번호를
-다시 확인한다. 따라서 OTP 앱을 사용하지 않는 설치에서도 동작한다. Duo 에 연결할 수 없으면 로그인과 같은 규칙(OTP 앱 → 장애 시
+다시 확인한다. 사용할 수 있는 비밀번호도 없으면 연결된 외부 IdP 에 다시 로그인한다(app/auth/idp_router.py). 따라서 OTP 앱을 사용하지 않는 설치에서도 동작한다. Duo 에 연결할 수 없으면 로그인과 같은 규칙(OTP 앱 → 장애 시
 정책)을 적용한다.
 
 판정 기준은 세션 레코드(Redis)의 mfa_at(2단계 인증)과 reauth_at(비밀번호 재확인)이다. 2단계 재인증에 성공하면 같은 세션의 쿠키를
@@ -107,7 +107,8 @@ def current_sid(request: Request) -> str | None:
 async def user_methods(db, user) -> dict:
     """이 사용자가 지금 사용할 수 있는 재인증 수단.
 
-    methods  duo, duo_push(푸시·패스코드), totp, recovery, password 중 사용할 수 있는 것
+    methods  duo, duo_push(푸시·패스코드), totp, recovery, password, idp 중 사용할 수 있는 것
+    idps     methods 에 idp 가 있을 때 사용할 수 있는 외부 IdP
     has_mfa  2단계 수단이 등록되어 있거나 적용되는 계정인지 여부
     """
     cfg = await duo.get_config(db, reveal=True)
@@ -120,21 +121,27 @@ async def user_methods(db, user) -> dict:
             methods.append("duo_push")
     if user.totp_secret and not (duo_ok and cfg["mode"] == "required"):
         methods.append("totp")
+    idps: list[dict] = []
     if not methods and (not in_scope or cfg["failmode"] == "open"):
-        if user.auth_source == "ldap" or user.password_hash:
+        from app.auth import external_idp
+
+        if user.auth_source == "ldap" or (user.password_hash and await external_idp.local_password_state(db, user) != "blocked"):
             methods.append("password")
+        elif idps := [{"id": lk["provider_id"], "name": lk["name"]}
+                      for lk in await external_idp.user_links(db, user.id) if lk["enabled"]]:
+            methods.append("idp")
     elif two_factor.remaining(user):
         methods.append("recovery")
-    return {"methods": methods, "has_mfa": in_scope or bool(user.totp_secret), "duo_down": in_scope and not duo_ok}
+    return {"methods": methods, "idps": idps, "has_mfa": in_scope or bool(user.totp_secret), "duo_down": in_scope and not duo_ok}
 
 
 async def _fresh(db, user, rec, pol: dict) -> bool:
     if mfa.mfa_fresh(rec, pol["window_minutes"]):
         return True
     at = int(rec.get("reauth_at") or 0) if isinstance(rec, dict) else 0
-    # 비밀번호 재확인은 2단계 수단을 사용할 수 없는 동안에만 유효하다
+    # 비밀번호 재확인과 IdP 재로그인은 2단계 수단을 사용할 수 없는 동안에만 유효하다
     return bool(at) and time.time() - at <= pol["window_minutes"] * 60 \
-        and "password" in (await user_methods(db, user))["methods"]
+        and not {"password", "idp"}.isdisjoint((await user_methods(db, user))["methods"])
 
 
 async def require_recent_mfa_for(request: Request, db, user, *, admin_scope: bool = False) -> None:
@@ -162,8 +169,8 @@ async def record(request: Request, db, user, sid: str, method: str, amr_add: lis
                  details: dict | None = None) -> bool:
     """본인 확인의 성공을 세션에 기록한다 — 세션 레코드 갱신, 쿠키 재서명, 감사 기록. 세션이 폐기·만료되었으면 False.
 
-    method 는 실제로 사용한 수단이다(password·totp·recovery·duo·duo_push·duo_passcode). amr_add 가 비어 있으면 2단계가 아닌
-    비밀번호 재확인이다.
+    method 는 실제로 사용한 수단이다(password·idp·totp·recovery·duo·duo_push·duo_passcode). amr_add 가 비어 있으면 2단계가 아닌
+    재확인(비밀번호, 2단계를 인정하지 않는 IdP)이다.
     """
     from app.auth.router import session_cookie_payload, set_session_cookie
 
@@ -249,6 +256,7 @@ async def status(request: Request, user: User = Depends(get_current_user), db: A
         "fresh": fresh,
         "fresh_until": at + pol["window_minutes"] * 60 if at else None,
         "methods": m["methods"],
+        "idps": m["idps"],
         "duo_down": m["duo_down"],
         "locked_seconds": await security_policy.check_2fa_lock(user.id),
         "remaining_attempts": await security_policy.remaining_2fa_attempts(user.id),

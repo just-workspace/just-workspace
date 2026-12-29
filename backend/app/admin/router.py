@@ -489,8 +489,11 @@ async def admin_password_reset_link(
         raise HTTPException(status_code=404, detail="사용자를 찾을 수 없습니다")
     # 컬럼 도입 이전에 생성된 계정은 auth_source 가 NULL 이다 — 로컬 계정으로 간주한다.
     # (기존에는 NULL != "local" 이어서 오래된 로컬 계정이 전부 "외부 인증"으로 차단되었다)
-    if (user.auth_source or "local") != "local":
-        raise HTTPException(status_code=400, detail="외부 인증(LDAP) 사용자는 여기서 재설정할 수 없습니다")
+    from app.auth.router import local_password_allowed
+
+    # 외부 IdP 가 만든 계정은 연결된 IdP 가 꺼지거나 삭제된 경우에만 로컬 비밀번호를 설정할 수 있다
+    if user.auth_source == "ldap" or not await local_password_allowed(db, user):
+        raise HTTPException(status_code=400, detail="외부 인증(LDAP·외부 IdP) 사용자는 여기서 재설정할 수 없습니다")
 
     token = secrets.token_urlsafe(32)
     user.password_reset_token = _token_digest(token)

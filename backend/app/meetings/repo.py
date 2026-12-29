@@ -172,7 +172,7 @@ async def _resolve_invitees(db: AsyncSession, existing: list[MeetingInvitee], it
         if not uid and (not email or email.lower() in have_emails):
             continue
         # 디렉터리에 메일 주소가 없는 계정의 자리표시 주소(app/auth/router.py)로는 발송하지 않는다
-        mail_to = None if (uid and email and email.lower().endswith("@ldap.local")) else email
+        mail_to = None if (uid and email and email.lower().endswith(("@ldap.local", ".idp.local"))) else email
         out.append({"user_id": uid, "email": email, "name": name, "mail_to": mail_to, "cal_username": cal_username})
         if uid:
             have_users.add(uid)

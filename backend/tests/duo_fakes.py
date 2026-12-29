@@ -236,7 +236,7 @@ async def set_settings(values: dict) -> None:
         await s.commit()
 
 
-async def clear_settings(prefixes=("auth.duo.", "auth.duo_admin.", "auth.stepup.")) -> None:
+async def clear_settings(prefixes=("auth.duo.", "auth.duo_admin.", "auth.stepup.", "auth.idp.", "auth.local_login_disabled")) -> None:
     from sqlalchemy import delete, or_
 
     from app.db.models import SystemSetting

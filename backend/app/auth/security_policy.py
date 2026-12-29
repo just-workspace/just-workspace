@@ -194,9 +194,10 @@ def mfa_setup_required(pol: dict, user, amr: list[str] | None = None) -> bool:
     """이 세션에 OTP 앱 등록을 강제해야 하는지 여부. amr 은 세션의 인증 방식이다(sessions.session_amr).
 
     Duo 적용 대상은 OTP 앱을 등록하지 않아도 로그인 시 2단계를 거치므로 제외한다. Duo 를 끄면 이전에 Duo 로 로그인한 세션도
-    대상이 된다.
+    대상이 된다. 외부 IdP 의 2단계를 인정한 로그인(amr 에 fed 와 mfa)도 제외한다.
     """
-    return totp_setup_required(pol, user) and not (pol.get("duo_on") and "mfa" in (amr or []))
+    amr = amr or []
+    return totp_setup_required(pol, user) and not ("mfa" in amr and (pol.get("duo_on") or "fed" in amr))
 
 
 def path_blocked(path: str) -> bool:

@@ -77,6 +77,7 @@ def _timeout_value(v) -> str:
 
 
 async def set_config(db, body: dict) -> None:
+    """변경한 항목만 저장한다. 커밋은 호출자가 수행한다."""
     m = {
         "enabled": lambda v: "true" if v else "false",
         "host": str, "port": lambda v: str(int(v)),
@@ -92,7 +93,6 @@ async def set_config(db, body: dict) -> None:
             await _set(db, f"auth.ldap.{k}", conv(body[k]))
     if body.get("bind_password"):
         await _set(db, "auth.ldap.bind_password", encrypt_password(body["bind_password"]))
-    await db.commit()
 
 
 async def is_enabled(db) -> bool:

@@ -912,6 +912,8 @@ class CalendarDB(Base):
     source_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     source_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     source_error: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # CalDAV 변경 카운터 — 이 캘린더의 일정이 추가·변경·삭제·이동되면 1 증가한다(app/dav/ctag.py). getctag 에 포함한다.
+    ctag_seq: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class CalendarEventDB(Base):
@@ -921,6 +923,8 @@ class CalendarEventDB(Base):
         Index("ix_calendar_events_start", "start"),
         Index("ix_calendar_events_range", "calendar_id", "start", "end"),
         Index("ix_calendar_events_parent", "parent_event_id"),
+        # CalDAV 리소스 이름(캘린더 안에서 유일). NULL 은 제약을 받지 않는다
+        Index("ix_calendar_events_dav_name", "calendar_id", "dav_name", unique=True),
     )
 
     id: Mapped[str] = mapped_column(
@@ -958,6 +962,9 @@ class CalendarEventDB(Base):
     recurrence_id: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # 외부(휴대폰·.ics)에서 수신한 일정의 원래 UID. 없으면 id 를 UID 로 사용한다.
     ical_uid: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # CalDAV 리소스 이름(href 파일명에서 .ics 를 제외한 값)이 id(36자)를 초과하는 경우에만 저장한다.
+    # 비어 있으면 href 는 "<id>.ics" 이다. 다른 캘린더로 이동하면 비운다(app/dav/ctag.py).
+    dav_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -1000,12 +1007,15 @@ class AddressBookDB(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
+    # CardDAV 변경 카운터(CalendarDB.ctag_seq 와 같다)
+    ctag_seq: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class ContactDB(Base):
     __tablename__ = "contacts"
     __table_args__ = (
         Index("ix_contacts_address_book_id", "address_book_id"),
+        Index("ix_contacts_dav_name", "address_book_id", "dav_name", unique=True),
     )
 
     id: Mapped[str] = mapped_column(
@@ -1031,6 +1041,8 @@ class ContactDB(Base):
     # 재동기화 시 중복 생성하지 않고 덮어쓰기 위한 키.
     external_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     external_source: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # CardDAV 리소스 이름 — CalendarEventDB.dav_name 과 같다
+    dav_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )

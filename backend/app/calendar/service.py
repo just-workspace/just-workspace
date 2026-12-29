@@ -19,6 +19,10 @@ from app.dav.ical_utils import (
     strip_rrule_prefix,
 )
 from app.db.models import CalendarDB, CalendarEventAttendee, CalendarEventDB, CalendarShareDB, User
+from app.dav import ctag as _dav_ctag
+
+# 일정·연락처를 변경하면 CalDAV/CardDAV getctag 의 변경 카운터를 증가시킨다(app/dav/ctag.py)
+_dav_ctag.install()
 
 
 # ─── Calendar CRUD ───
@@ -1601,6 +1605,7 @@ async def save_ical_bundle(
     bundle: dict,
     event_id: str | None = None,
     keep_uid: bool = True,
+    dav_name: str | None = None,
 ) -> CalendarEventDB:
     """iCalendar 묶음(마스터+회차 예외)을 일정으로 저장한다. CalDAV PUT·.ics 가져오기 공용.
 
@@ -1613,6 +1618,9 @@ async def save_ical_bundle(
         ev = CalendarEventDB(calendar_id=cal_id, title="", start=data["start"], end=data["end"])
         if event_id:
             ev.id = event_id
+        # CalDAV 리소스 이름이 id 길이를 초과하면 별도로 저장한다(app/dav/service.new_resource_ids)
+        if dav_name:
+            ev.dav_name = dav_name[:255]
         db.add(ev)
     _apply_ical_data(ev, data)
     uid = data.get("uid")

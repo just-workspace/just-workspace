@@ -6,6 +6,10 @@ from sqlalchemy import select, and_, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import AddressBookDB, ContactDB
+from app.dav import ctag as _dav_ctag
+
+# 일정·연락처를 변경하면 CalDAV/CardDAV getctag 의 변경 카운터를 증가시킨다(app/dav/ctag.py)
+_dav_ctag.install()
 
 
 # ─── Address Book CRUD ───

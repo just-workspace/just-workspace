@@ -391,12 +391,14 @@ async def test_step11_assigns_owner_only_to_ownerless_channels(eng):
             "INSERT INTO users (id, username, email_verified, is_admin, is_active, created_at, updated_at) VALUES "
             "('u1', 'kim', true, false, true, now(), now()), ('u2', 'lee', true, false, false, now(), now()), "
             "('u3', 'park', true, false, true, now(), now())",
-            "INSERT INTO channels (id, name, type, created_by, created_at) VALUES "
-            "('c1', 'lost', 'public', 'u1', now()), ('c2', 'kept', 'public', 'u1', now()), ('c3', 'dm', 'dm', 'u1', now())",
-            "INSERT INTO channel_members (id, channel_id, user_id, role, joined_at) VALUES "
-            "('m1', 'c1', 'u2', 'admin', now() - interval '3 days'), ('m2', 'c1', 'u3', 'member', now() - interval '1 day'), "
-            "('m3', 'c1', 'u1', 'member', now() - interval '2 days'), ('m4', 'c2', 'u1', 'owner', now()), "
-            "('m5', 'c2', 'u3', 'admin', now()), ('m6', 'c3', 'u1', 'member', now()), ('m7', 'c3', 'u3', 'member', now())",
+            "INSERT INTO channels (id, name, type, created_by, is_archived, created_at, updated_at) "
+            "SELECT id, id, type, 'u1', false, now(), now() FROM (VALUES ('c1', 'public'), ('c2', 'public'), ('c3', 'dm')) "
+            "AS v(id, type)",
+            "INSERT INTO channel_members (id, channel_id, user_id, role, joined_at, muted, pref_desktop, pref_push, "
+            "pref_email, pref_thread_replies) SELECT id, ch, u, role, now() - d * interval '1 day', false, true, true, "
+            "false, true FROM (VALUES ('m1', 'c1', 'u2', 'admin', 3), ('m2', 'c1', 'u3', 'member', 1), "
+            "('m3', 'c1', 'u1', 'member', 2), ('m4', 'c2', 'u1', 'owner', 0), ('m5', 'c2', 'u3', 'admin', 0), "
+            "('m6', 'c3', 'u1', 'member', 0), ('m7', 'c3', 'u3', 'member', 0)) AS v(id, ch, u, role, d)",
         ):
             await conn.execute(text(sql))
     for _ in range(2):
@@ -405,3 +407,41 @@ async def test_step11_assigns_owner_only_to_ownerless_channels(eng):
         result = await mg.migrate(eng, log=quiet)
         assert [v for v, _ in result.applied] == [v for v, _ in mg.all_steps() if v >= 11]
         assert await scalar(eng, "SELECT string_agg(id, ',' ORDER BY id) FROM channel_members WHERE role = 'owner'") == "m3,m4"
+
+
+async def test_step12_13_add_invite_log_and_dav_columns(eng):
+    """단계 12·13 — 기존 일정·연락처는 이름 없이 유지되고, 같은 컬렉션의 같은 리소스 이름만 거부한다."""
+    await mg.migrate(eng, log=quiet)
+    fresh = await indexes(eng)
+    assert {"ix_calendar_events_dav_name", "ix_contacts_dav_name", "ix_meeting_invite_mail_log_user_sent"} <= fresh
+    async with eng.begin() as conn:
+        for sql in (
+            "DROP TABLE meeting_invite_mail_log",
+            "DROP INDEX ix_calendar_events_dav_name",
+            "DROP INDEX ix_contacts_dav_name",
+            "ALTER TABLE calendars DROP COLUMN ctag_seq",
+            "ALTER TABLE address_books DROP COLUMN ctag_seq",
+            "ALTER TABLE calendar_events DROP COLUMN dav_name",
+            "ALTER TABLE contacts DROP COLUMN dav_name",
+            "DELETE FROM schema_migrations WHERE version >= 12",
+            "INSERT INTO users (id, username, email_verified, is_admin, is_active, created_at, updated_at) "
+            "VALUES ('u1', 'kim', true, false, true, now(), now())",
+            "INSERT INTO address_books (id, user_id, name, is_default, created_at) VALUES ('b1', 'u1', '연락처', true, now())",
+            "INSERT INTO contacts (id, address_book_id, full_name, is_favorite, created_at, updated_at) "
+            "VALUES ('k1', 'b1', '김', false, now(), now()), ('k2', 'b1', '이', false, now(), now())",
+        ):
+            await conn.execute(text(sql))
+    result = await mg.migrate(eng, log=quiet)
+    assert [v for v, _ in result.applied] == [v for v, _ in mg.all_steps() if v >= 12]
+    assert await indexes(eng) == fresh
+    async with eng.begin() as conn:
+        await conn.execute(text("DELETE FROM schema_migrations WHERE version >= 12"))
+    await mg.migrate(eng, log=quiet)                         # 다시 실행해도 같은 상태
+    assert await indexes(eng) == fresh
+    assert await scalar(eng, "SELECT count(*) FROM contacts WHERE dav_name IS NULL") == 2
+    assert await scalar(eng, "SELECT ctag_seq FROM address_books WHERE id = 'b1'") == 0
+    async with eng.begin() as conn:
+        await conn.execute(text("UPDATE contacts SET dav_name = 'x' WHERE id = 'k1'"))
+    with pytest.raises(IntegrityError):
+        async with eng.begin() as conn:
+            await conn.execute(text("UPDATE contacts SET dav_name = 'x' WHERE id = 'k2'"))

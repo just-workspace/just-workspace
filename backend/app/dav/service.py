@@ -2,16 +2,21 @@
 
 import hashlib
 import json
+import uuid
 from datetime import datetime
+from urllib.parse import quote
 
-from sqlalchemy import select, func
+from sqlalchemy import and_, or_, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.dav import ctag as _ctag
 from app.dav.ical_utils import event_to_ical
 from app.db.models import (
     CalendarDB, CalendarEventDB,
     AddressBookDB, ContactDB, User,
 )
+
+_ctag.install()
 
 
 # ── Helpers ──
@@ -28,15 +33,26 @@ def compute_etag(row_id: str, updated_at: datetime | None) -> str:
     return hashlib.md5(raw.encode()).hexdigest()
 
 
+def _ctag_value(mx: datetime | None, seq: int | None) -> str:
+    """max(updated_at) + 변경 카운터(app/dav/ctag.py). 카운터가 0 이면 기존 값과 동일하다(업데이트 직후 전체 재동기화 방지)."""
+    if not seq:
+        if mx:
+            return hashlib.md5(f"{mx.isoformat()}:{SERIAL_VERSION}".encode()).hexdigest()
+        return "empty"
+    base = mx.isoformat() if mx else "empty"
+    return hashlib.md5(f"{base}:{seq}:{SERIAL_VERSION}".encode()).hexdigest()
+
+
 async def calendar_ctag(db: AsyncSession, calendar_id: str) -> str:
     result = await db.execute(
         select(func.max(CalendarEventDB.updated_at))
         .where(CalendarEventDB.calendar_id == calendar_id)
     )
     mx = result.scalar()
-    if mx:
-        return hashlib.md5(f"{mx.isoformat()}:{SERIAL_VERSION}".encode()).hexdigest()
-    return "empty"
+    seq = (await db.execute(
+        select(CalendarDB.ctag_seq).where(CalendarDB.id == calendar_id)
+    )).scalar()
+    return _ctag_value(mx, seq)
 
 
 async def addressbook_ctag(db: AsyncSession, book_id: str) -> str:
@@ -45,9 +61,99 @@ async def addressbook_ctag(db: AsyncSession, book_id: str) -> str:
         .where(ContactDB.address_book_id == book_id)
     )
     mx = result.scalar()
-    if mx:
-        return hashlib.md5(f"{mx.isoformat()}:{SERIAL_VERSION}".encode()).hexdigest()
-    return "empty"
+    seq = (await db.execute(
+        select(AddressBookDB.ctag_seq).where(AddressBookDB.id == book_id)
+    )).scalar()
+    return _ctag_value(mx, seq)
+
+
+# ── 리소스 이름(href 파일명) ──
+#
+# 클라이언트가 PUT 으로 새 리소스를 생성할 때 지정한 이름을 그대로 href 로 반환해야 한다(RFC 4791 5.3.2).
+# 이름이 id 컬럼(36자) 이내이면 기존과 같이 id 로 사용하고, 초과하면(원본 UID 를 파일명으로 사용하는 클라이언트 —
+# '...@google.com', Exchange 040000008200E000...) 새 UUID 를 id 로 발급하고 이름은 dav_name 에 저장한다.
+
+ID_MAX = 36
+DAV_NAME_MAX = 255
+# href 에 퍼센트 인코딩 없이 사용할 문자(RFC 3986 pchar 중 하위 구분자·@·:)
+_HREF_SAFE = "@:!$&'()*+,;=-._~"
+
+
+def name_fits_id(name: str) -> bool:
+    return 0 < len(name) <= ID_MAX
+
+
+def href_name(row) -> str:
+    """일정·연락처의 href 파일명(확장자 제외, 퍼센트 인코딩)."""
+    return quote(getattr(row, "dav_name", None) or row.id, safe=_HREF_SAFE)
+
+
+def new_resource_ids(name: str) -> tuple[str, str | None]:
+    """새 리소스의 (id, dav_name)."""
+    if name_fits_id(name):
+        return name, None
+    return str(uuid.uuid4()), name
+
+
+async def find_event_by_name(db: AsyncSession, cal_id: str, name: str) -> CalendarEventDB | None:
+    """href 이름 → 일정. 이 캘린더의 dav_name 을 우선하고, 없으면 id 로 조회한다(다른 캘린더 소속 여부는 호출자가 검사한다)."""
+    if not name:
+        return None
+    if len(name) <= DAV_NAME_MAX:
+        row = (await db.execute(
+            select(CalendarEventDB).where(
+                CalendarEventDB.calendar_id == cal_id, CalendarEventDB.dav_name == name,
+            )
+        )).scalars().first()
+        if row is not None:
+            return row
+    if name_fits_id(name):
+        return await db.get(CalendarEventDB, name)
+    return None
+
+
+async def get_events_by_names(db: AsyncSession, cal_id: str, names: list[str]) -> list[CalendarEventDB]:
+    names = [n for n in names if n]
+    if not names:
+        return []
+    ids = [n for n in names if name_fits_id(n)]
+    dav = [n for n in names if len(n) <= DAV_NAME_MAX]
+    conds = []
+    if ids:
+        conds.append(CalendarEventDB.id.in_(ids))
+    if dav:
+        conds.append(and_(CalendarEventDB.calendar_id == cal_id, CalendarEventDB.dav_name.in_(dav)))
+    res = await db.execute(select(CalendarEventDB).where(or_(*conds)))
+    return list({r.id: r for r in res.scalars().all()}.values())
+
+
+async def find_contact_by_name(db: AsyncSession, book_id: str, name: str) -> ContactDB | None:
+    if not name:
+        return None
+    if len(name) <= DAV_NAME_MAX:
+        row = (await db.execute(
+            select(ContactDB).where(ContactDB.address_book_id == book_id, ContactDB.dav_name == name)
+        )).scalars().first()
+        if row is not None:
+            return row
+    if name_fits_id(name):
+        return await db.get(ContactDB, name)
+    return None
+
+
+async def get_contacts_by_names(db: AsyncSession, book_id: str, names: list[str]) -> list[ContactDB]:
+    names = [n for n in names if n]
+    if not names:
+        return []
+    ids = [n for n in names if name_fits_id(n)]
+    dav = [n for n in names if len(n) <= DAV_NAME_MAX]
+    conds = []
+    if ids:
+        conds.append(ContactDB.id.in_(ids))
+    if dav:
+        conds.append(and_(ContactDB.address_book_id == book_id, ContactDB.dav_name.in_(dav)))
+    res = await db.execute(select(ContactDB).where(or_(*conds)))
+    return list({r.id: r for r in res.scalars().all()}.values())
 
 
 # ── User lookup ──
@@ -110,13 +216,13 @@ async def get_events_by_ids(
 
 
 async def upsert_event(
-    db: AsyncSession, event_id: str, cal_id: str, data: dict,
+    db: AsyncSession, event_id: str, cal_id: str, data: dict, dav_name: str | None = None,
 ) -> CalendarEventDB:
     """CalDAV PUT. data 는 ical_to_event_bundle 결과({"master", "overrides"}) 또는
-    구 형식(마스터 필드 dict)."""
+    구 형식(마스터 필드 dict). dav_name 은 새로 생성하는 행에만 사용한다(new_resource_ids)."""
     from app.calendar.service import save_ical_bundle
     bundle = data if "master" in data else {"master": data, "overrides": []}
-    return await save_ical_bundle(db, cal_id, bundle, event_id=event_id)
+    return await save_ical_bundle(db, cal_id, bundle, event_id=event_id, dav_name=dav_name)
 
 
 async def delete_event(db: AsyncSession, event_id: str) -> bool:
@@ -172,7 +278,7 @@ async def get_contacts_by_ids(
 
 
 async def upsert_contact(
-    db: AsyncSession, contact_id: str, book_id: str, data: dict,
+    db: AsyncSession, contact_id: str, book_id: str, data: dict, dav_name: str | None = None,
 ) -> ContactDB:
     c = await db.get(ContactDB, contact_id)
     if c:
@@ -213,6 +319,7 @@ async def upsert_contact(
             title=data.get("title"),
             groups=json.dumps(data["groups"], ensure_ascii=False) if data.get("groups") else None,
             photo=data.get("photo"),
+            dav_name=dav_name,
         )
         db.add(c)
     await db.commit()

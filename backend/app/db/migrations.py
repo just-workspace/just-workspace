@@ -268,6 +268,17 @@ async def _0012_meeting_invite_mail_log(conn: AsyncConnection) -> None:
     await create_tables(conn, "meeting_invite_mail_log")
 
 
+async def _0013_dav_ctag_and_names(conn: AsyncConnection) -> None:
+    """CalDAV·CardDAV — 컬렉션 변경 카운터(getctag)와 36자를 초과하는 리소스 이름. 기존 행의 값은 변경하지 않는다."""
+    await add_column(conn, "calendars", "ctag_seq")
+    await add_column(conn, "address_books", "ctag_seq")
+    await add_column(conn, "calendar_events", "dav_name")
+    await add_column(conn, "contacts", "dav_name")
+    await run_sql(conn, "CREATE UNIQUE INDEX IF NOT EXISTS ix_calendar_events_dav_name "
+                        "ON calendar_events (calendar_id, dav_name)")
+    await run_sql(conn, "CREATE UNIQUE INDEX IF NOT EXISTS ix_contacts_dav_name ON contacts (address_book_id, dav_name)")
+
+
 STEPS: tuple[Step, ...] = (
     Step(2, "개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 DB 로", _0002_state_out_of_redis),
     Step(3, "SCIM 내보내기 대상·대응표", _0003_scim_push),
@@ -280,4 +291,5 @@ STEPS: tuple[Step, ...] = (
     Step(10, "메일 필터 계정 ID 확장·예약 발송 선점 시각·알림 메일 대기 상태", _0010_mail_filters_schedule_digest),
     Step(11, "소유자 없는 채널의 소유자 지정", _0011_channel_owner_backfill),
     Step(12, "회의 외부 초대 메일 발송 기록", _0012_meeting_invite_mail_log),
+    Step(13, "CalDAV·CardDAV 변경 카운터와 리소스 이름", _0013_dav_ctag_and_names),
 )

@@ -5,6 +5,7 @@ GET, PUT, DELETE for calendar events (.ics) and contacts (.vcf).
 """
 
 import xml.etree.ElementTree as ET
+from urllib.parse import unquote
 
 from starlette.requests import Request
 from starlette.responses import Response
@@ -68,6 +69,35 @@ def _parse_path(path: str) -> dict:
             }
 
     return {"type": "unknown"}
+
+
+def _href_names(hrefs) -> list[str]:
+    """multiget 의 href 목록 → 리소스 이름(퍼센트 디코딩). 경로가 아닌 값은 버린다.
+
+    경로를 먼저 '/' 로 분리한 뒤 마지막 세그먼트만 디코딩한다. 디코딩을 먼저 하면 이름 안의 %2F 가 경로 구분자가
+    되고, '/dav' 문자열로 접두를 제거하면 '/davis' 같은 사용자명·이름에서 해당 항목이 누락된다.
+    """
+    from urllib.parse import urlsplit
+
+    names = []
+    for h in hrefs:
+        h = (h or "").strip()
+        if "://" in h:
+            try:
+                h = urlsplit(h).path
+            except ValueError:
+                continue
+        segs = [p for p in h.split("/") if p]
+        if len(segs) < 4:
+            continue
+        kind = unquote(segs[-4])
+        ext = {"calendars": ".ics", "addressbooks": ".vcf"}.get(kind)
+        if not ext:
+            continue
+        last = unquote(segs[-1])
+        if last.endswith(ext) and len(last) > len(ext):
+            names.append(last[: -len(ext)])
+    return names
 
 
 def _href(root_path: str, *segments: str) -> str:
@@ -299,12 +329,12 @@ class DavApp:
                 for ev in await svc.get_calendar_events(db, cal.id):
                     add_propstat(
                         ms,
-                        _href_res(rp, "calendars", un, cal.id, f"{ev.id}.ics"),
+                        _href_res(rp, "calendars", un, cal.id, f"{svc.href_name(ev)}.ics"),
                         _prop_event(ev),
                     )
 
         elif rt == "event":
-            ev = await svc.get_event(db, route["rid"])
+            ev = await svc.find_event_by_name(db, route["col"], route["rid"])
             if not ev:
                 return Response(status_code=404)
             cal = await svc.get_calendar(db, ev.calendar_id)
@@ -312,7 +342,7 @@ class DavApp:
                 return Response(status_code=404)
             add_propstat(
                 ms,
-                _href_res(rp, "calendars", un, cal.id, f"{ev.id}.ics"),
+                _href_res(rp, "calendars", un, cal.id, f"{svc.href_name(ev)}.ics"),
                 _prop_event(ev),
             )
 
@@ -342,12 +372,12 @@ class DavApp:
                 for c in await svc.get_book_contacts(db, ab.id):
                     add_propstat(
                         ms,
-                        _href_res(rp, "addressbooks", un, ab.id, f"{c.id}.vcf"),
+                        _href_res(rp, "addressbooks", un, ab.id, f"{svc.href_name(c)}.vcf"),
                         _prop_contact(c),
                     )
 
         elif rt == "contact":
-            c = await svc.get_contact(db, route["rid"])
+            c = await svc.find_contact_by_name(db, route["col"], route["rid"])
             if not c:
                 return Response(status_code=404)
             ab = await svc.get_address_book(db, c.address_book_id)
@@ -355,7 +385,7 @@ class DavApp:
                 return Response(status_code=404)
             add_propstat(
                 ms,
-                _href_res(rp, "addressbooks", un, ab.id, f"{c.id}.vcf"),
+                _href_res(rp, "addressbooks", un, ab.id, f"{svc.href_name(c)}.vcf"),
                 _prop_contact(c),
             )
 
@@ -384,18 +414,14 @@ class DavApp:
 
         # Calendar multiget / query
         if rt == "calendar" and report_tag == C("calendar-multiget"):
-            ids = []
-            for h in hrefs:
-                r = _parse_path(h.split("/dav")[-1] if "/dav" in h else h)
-                if r.get("rid"):
-                    ids.append(r["rid"])
-            events = await svc.get_events_by_ids(db, ids)
+            names = _href_names(hrefs)
+            events = await svc.get_events_by_names(db, route["col"], names)
             for ev in events:
                 cal = await svc.get_calendar(db, ev.calendar_id)
                 if cal and cal.user_id == user.id:
                     add_propstat(
                         ms,
-                        _href_res(rp, "calendars", un, cal.id, f"{ev.id}.ics"),
+                        _href_res(rp, "calendars", un, cal.id, f"{svc.href_name(ev)}.ics"),
                         await _prop_event_with_data(db, ev, cal),
                     )
 
@@ -414,24 +440,20 @@ class DavApp:
                                             it["override_attendees"])
                     add_propstat(
                         ms,
-                        _href_res(rp, "calendars", un, cal.id, f"{ev.id}.ics"),
+                        _href_res(rp, "calendars", un, cal.id, f"{svc.href_name(ev)}.ics"),
                         prop,
                     )
 
         # Addressbook multiget / query
         elif rt == "addressbook" and report_tag == CR("addressbook-multiget"):
-            ids = []
-            for h in hrefs:
-                r = _parse_path(h.split("/dav")[-1] if "/dav" in h else h)
-                if r.get("rid"):
-                    ids.append(r["rid"])
-            contacts = await svc.get_contacts_by_ids(db, ids)
+            names = _href_names(hrefs)
+            contacts = await svc.get_contacts_by_names(db, route["col"], names)
             for c in contacts:
                 ab = await svc.get_address_book(db, c.address_book_id)
                 if ab and ab.user_id == user.id:
                     add_propstat(
                         ms,
-                        _href_res(rp, "addressbooks", un, ab.id, f"{c.id}.vcf"),
+                        _href_res(rp, "addressbooks", un, ab.id, f"{svc.href_name(c)}.vcf"),
                         _prop_contact_with_data(c),
                     )
 
@@ -441,7 +463,7 @@ class DavApp:
                 for c in await svc.get_book_contacts(db, ab.id):
                     add_propstat(
                         ms,
-                        _href_res(rp, "addressbooks", un, ab.id, f"{c.id}.vcf"),
+                        _href_res(rp, "addressbooks", un, ab.id, f"{svc.href_name(c)}.vcf"),
                         _prop_contact_with_data(c),
                     )
         else:
@@ -460,7 +482,7 @@ class DavApp:
         rt = route["type"]
 
         if rt == "event":
-            ev = await svc.get_event(db, route["rid"])
+            ev = await svc.find_event_by_name(db, route["col"], route["rid"])
             if not ev:
                 return Response(status_code=404)
             cal = await svc.get_calendar(db, ev.calendar_id)
@@ -474,7 +496,7 @@ class DavApp:
             )
 
         if rt == "contact":
-            c = await svc.get_contact(db, route["rid"])
+            c = await svc.find_contact_by_name(db, route["col"], route["rid"])
             if not c:
                 return Response(status_code=404)
             ab = await svc.get_address_book(db, c.address_book_id)
@@ -505,9 +527,11 @@ class DavApp:
             data = ical_to_event_bundle(body)
             if not data:
                 return Response(status_code=400)
-            event_id = route["rid"]
+            name = route["rid"]
+            if len(name) > svc.DAV_NAME_MAX:
+                return Response(status_code=414)
             # If-Match / If-None-Match conflict detection
-            existing = await svc.get_event(db, event_id)
+            existing = await svc.find_event_by_name(db, cal.id, name)
             # IDOR 방지 — 다른 캘린더 소속 이벤트를 rid로 덮어쓰기 차단
             if existing and existing.calendar_id != cal.id:
                 return Response(status_code=409)
@@ -517,11 +541,15 @@ class DavApp:
                 cur_etag = f'"{svc.compute_etag(existing.id, existing.updated_at)}"'
                 if if_match != cur_etag:
                     return Response(status_code=412)
-            ev = await svc.upsert_event(db, event_id, cal.id, data)
+            if existing:
+                event_id, dav_name = existing.id, None
+            else:
+                event_id, dav_name = svc.new_resource_ids(name)
+            ev = await svc.upsert_event(db, event_id, cal.id, data, dav_name=dav_name)
             etag = svc.compute_etag(ev.id, ev.updated_at)
             status = 204 if existing else 201
             href = _href_res(
-                rp, "calendars", user.username, cal.id, f"{ev.id}.ics",
+                rp, "calendars", user.username, cal.id, f"{svc.href_name(ev)}.ics",
             )
             return Response(
                 status_code=status,
@@ -535,8 +563,10 @@ class DavApp:
             data = vcard_to_contact_data(body)
             if not data:
                 return Response(status_code=400)
-            contact_id = route["rid"]
-            existing = await svc.get_contact(db, contact_id)
+            name = route["rid"]
+            if len(name) > svc.DAV_NAME_MAX:
+                return Response(status_code=414)
+            existing = await svc.find_contact_by_name(db, ab.id, name)
             # IDOR 방지 — 다른 주소록 소속 연락처를 rid로 덮어쓰기 차단
             if existing and existing.address_book_id != ab.id:
                 return Response(status_code=409)
@@ -546,11 +576,15 @@ class DavApp:
                 cur_etag = f'"{svc.compute_etag(existing.id, existing.updated_at)}"'
                 if if_match != cur_etag:
                     return Response(status_code=412)
-            c = await svc.upsert_contact(db, contact_id, ab.id, data)
+            if existing:
+                contact_id, dav_name = existing.id, None
+            else:
+                contact_id, dav_name = svc.new_resource_ids(name)
+            c = await svc.upsert_contact(db, contact_id, ab.id, data, dav_name=dav_name)
             etag = svc.compute_etag(c.id, c.updated_at)
             status = 204 if existing else 201
             href = _href_res(
-                rp, "addressbooks", user.username, ab.id, f"{c.id}.vcf",
+                rp, "addressbooks", user.username, ab.id, f"{svc.href_name(c)}.vcf",
             )
             return Response(
                 status_code=status,
@@ -565,23 +599,23 @@ class DavApp:
         rt = route["type"]
 
         if rt == "event":
-            ev = await svc.get_event(db, route["rid"])
+            ev = await svc.find_event_by_name(db, route["col"], route["rid"])
             if not ev:
                 return Response(status_code=404)
             cal = await svc.get_calendar(db, ev.calendar_id)
             if not cal or cal.user_id != user.id or cal.source_url:
                 return Response(status_code=403)
-            await svc.delete_event(db, route["rid"])
+            await svc.delete_event(db, ev.id)
             return Response(status_code=204)
 
         if rt == "contact":
-            c = await svc.get_contact(db, route["rid"])
+            c = await svc.find_contact_by_name(db, route["col"], route["rid"])
             if not c:
                 return Response(status_code=404)
             ab = await svc.get_address_book(db, c.address_book_id)
             if not ab or ab.user_id != user.id:
                 return Response(status_code=403)
-            await svc.delete_contact(db, route["rid"])
+            await svc.delete_contact(db, c.id)
             return Response(status_code=204)
 
         return Response(status_code=403)

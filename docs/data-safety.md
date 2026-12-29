@@ -37,7 +37,7 @@ DB 의 버전은 `schema_migrations` 의 최대 `version` 값이다.
 2. `backend/app/db/migrations.py` 의 `STEPS` 끝에 다음 번호의 단계를 추가한다.
 
    ```python
-   async def _0006_user_title(conn):
+   async def _0007_user_title(conn):
        await add_column(conn, "users", "title")     # 모델에 선언된 컬럼을 그대로 더한다
        await run_sql(conn, "CREATE INDEX IF NOT EXISTS ix_users_title ON users(title)")
 
@@ -46,7 +46,8 @@ DB 의 버전은 `schema_migrations` 의 최대 `version` 값이다.
        Step(3, "…", _0003_scim_push),
        Step(4, "…", _0004_ai_connections),
        Step(5, "…", _0005_file_index_indexed_at),
-       Step(6, "users.title 추가", _0006_user_title),
+       Step(6, "…", _0006_thread_channel_cleanup),
+       Step(7, "users.title 추가", _0007_user_title),
    )
    ```
 
@@ -73,6 +74,7 @@ DB 의 버전은 `schema_migrations` 의 최대 `version` 값이다.
 |---|---|
 | 2 | 개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 Redis 에서 DB 로(아래 "Redis 에서 DB 로 옮긴 값") |
 | 3 | AI 연결 레지스트리(`ai_connections`)·대화별 모델(`ai_conversations.model_ref`). 기존 단일 제공자 설정(`ai.provider.*`)을 연결 하나로 이전한다. 기존 설정 키는 유지하므로 이전 버전으로 롤백해도 기존 설정 그대로 동작한다 — [ai.md](ai.md) 5절 |
+| 6 | 루트 메시지와 채널이 다른 스레드 답글·스레드 팔로우 정리(데이터만 변경). 답글은 본문을 보존하고 삭제 처리하며 일반 글로 다시 노출하지 않는다 |
 
 ### 명령
 

@@ -275,11 +275,11 @@ EXPECTED: dict[str, dict[str, int]] = {
     "message.pin": OK4,          # 멤버 전원 고정 가능
     "message.unpin": OK4,
     "reaction.toggle": OK4,
-    "message.edit_own": ALL,     # 탈퇴한 채널의 본인 글도 수정 가능
+    "message.edit_own": OK4,     # 본인 글도 현재 멤버만 수정 가능
     "message.edit_other": NONE,  # owner·admin 도 타인의 글은 수정 불가
-    "message.delete_own": ALL,
+    "message.delete_own": OK4,
     "message.delete_other": NONE,  # owner·admin 도 타인의 글은 삭제 불가
-    "preview.dismiss_own": ALL,
+    "preview.dismiss_own": OK4,
     "preview.dismiss_other": NONE,
     "channel.update": MGR,
     "channel.delete": {"owner": 200, "admin": 403, "member": 403, "none": 403},

@@ -124,11 +124,10 @@ async def upload_attachments(
     if not files or len(files) > MAX_FILES:
         raise _err(400, "too_many_files", "파일은 한 번에 1–10개입니다")
     if parent_id:
-        parent = await db.get(Message, parent_id)
-        if not parent or parent.channel_id != channel_id or parent.is_deleted:
-            raise _err(404, "parent_not_found", "원 메시지를 찾을 수 없습니다")
-        if parent.parent_id:
-            parent_id = parent.parent_id
+        try:
+            parent_id = (await service.thread_root(db, channel_id, parent_id)).id
+        except msg22.ReplyError as e:
+            raise _err(404, e.code, e.message)
     text = (content or "").strip()
     text, silent_prefix = msg22.split_silent(text)
     silent = silent or silent_prefix
@@ -243,7 +242,7 @@ async def start_thread(
     if name is not None:
         m.thread_name = name
     m.thread_activity_at = now
-    await service.ensure_thread_follows(db, m.id, m.channel_id, [user.id], refollow=True)
+    await service.ensure_thread_follows(db, m.id, [user.id], refollow=True)
     await db.commit()
     await db.refresh(m)
     d = await _thread_dict(db, m)

@@ -361,7 +361,8 @@ def _legacy_decision(a: Action, *, member_role, is_sender: bool, is_creator: boo
         case "member":
             return member_role is not None
         case "sender":
-            return is_sender
+            # 본인 글이라도 지금 채널 멤버일 때만(내보내진·나간 사람은 남은 글을 고치거나 지우지 못한다)
+            return is_sender and member_role is not None
         case "manager":
             return member_role in ("owner", "admin")
         case "owner":
@@ -374,9 +375,12 @@ def _legacy_decision(a: Action, *, member_role, is_sender: bool, is_creator: boo
 
 
 def _new_decision(a: Action, perms: int, *, member_role, is_sender: bool, is_creator: bool) -> bool:
+    # 본인 글 경로는 지금도 채널 멤버이고 볼 수 있을 때만. 나간 사람이라도 관리 권한(MANAGE_MESSAGES)
+    # 으로 지우는 길은 남의 글과 같은 규칙으로 아래에서 본다.
+    own_ok = is_sender and member_role is not None and bool(perms & VIEW_CHANNEL)
     if a.sender_only:
-        return is_sender
-    if a.sender_ok and is_sender:
+        return own_ok
+    if a.sender_ok and own_ok:
         return True
     if a.owner_only:
         return member_role == "owner" or bool(perms & ADMINISTRATOR)
@@ -500,7 +504,7 @@ async def allowed(
     from app.chat.policy import get_policy
     pol = await get_policy(db)
     is_admin = bool(getattr(user, "is_admin", False))
-    if a.legacy in ("sender", "always") and mode == "legacy" and not pol["owner_manage_messages"]:
+    if a.legacy == "always" and mode == "legacy" and not pol["owner_manage_messages"]:
         return _legacy_decision(a, member_role=None, is_sender=is_sender, is_creator=False,
                                 policy=pol, is_admin=is_admin)
 

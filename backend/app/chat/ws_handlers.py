@@ -35,17 +35,16 @@ async def _send_message(ctx: SocketContext, data: dict) -> None:
             ctx.reply({"type": "error", "detail": "Not a member"})
             return
         try:
-            await msg22.validate_reply(db, channel_id, parent_id, reply_to_id)
+            msg = await service.create_message(
+                db, channel_id, ctx.user_id, content,
+                message_type=message_type, file_meta=file_meta,
+                parent_id=parent_id, thread_broadcast=also_to_channel,
+                reply_to_id=reply_to_id,
+                flags=msg22.make_flags(silent=silent, reply_ping=bool(reply_to_id and reply_ping)),
+            )
         except msg22.ReplyError as e:
             ctx.reply({"type": "error", "detail": e.message, "code": e.code})
             return
-        msg = await service.create_message(
-            db, channel_id, ctx.user_id, content,
-            message_type=message_type, file_meta=file_meta,
-            parent_id=parent_id, thread_broadcast=also_to_channel,
-            reply_to_id=reply_to_id,
-            flags=msg22.make_flags(silent=silent, reply_ping=bool(reply_to_id and reply_ping)),
-        )
         # 실시간 전달·멘션 알림·DM 푸시 — REST 경로와 동일한 함수(app/chat/notify.py)
         from app.chat.notify import after_message_created
         await after_message_created(db, msg, channel_id, ctx.user_id, content)
@@ -82,40 +81,61 @@ async def _toggle_reaction(ctx: SocketContext, data: dict) -> None:
     })
 
 
+def _typing_allowed(user_id: str, channel_id: str) -> bool:
+    """입력 중 표시는 자주 오므로 DB 대신 이 연결이 구독 중인 채널 집합으로 본다.
+
+    이 집합은 멤버십이 바뀌면 refresh_channels 로 다시 읽히고(내보내기·탈퇴 포함), 채널 이벤트를 받는
+    기준과 같다 — 받을 수 없는 채널에는 입력 중도 넣을 수 없다."""
+    return channel_id in manager.user_channels.get(user_id, ())
+
+
+async def _publish_typing(user_id: str, username: str, channel_id: str) -> None:
+    if not _typing_allowed(user_id, channel_id):
+        return
+    await manager.publish_typing(channel_id, {
+        "type": "typing", "channel_id": channel_id, "user_id": user_id, "username": username,
+    })
+
+
+async def _channel_activity(db, user_id, username, channel_id, msg_type, data):
+    """입력 중·읽음 프레임 — 지금 채널 멤버이고 볼 수 있을 때만 채널에 알린다."""
+    from app.chat import permissions as perms
+
+    if msg_type == "typing":
+        await _publish_typing(user_id, username, channel_id)
+        return
+    role = await service.get_member_role(db, channel_id, user_id)
+    if role is None or not await perms.allowed(db, perms.system_user(user_id), "channel.view", channel_id,
+                                               member_role=role):
+        return
+    message_id = data.get("message_id")
+    if not isinstance(message_id, str) or not message_id:
+        return
+    # 포인터가 실제로 올라간 경우만 알린다(멤버가 아니거나 이미 읽은 위치면 None)
+    seq = await service.mark_read(db, channel_id, user_id, message_id)
+    if seq is None:
+        return
+    u = await db.get(User, user_id)
+    await manager.publish_to_channel(channel_id, {
+        "type": "message_read", "channel_id": channel_id, "user_id": user_id,
+        "username": username, "avatar_url": u.avatar_url if u else None, "message_id": message_id, "seq": seq,
+    })
+    # 본인의 다른 기기·탭의 배지도 함께 해제한다(읽음은 계정 단위)
+    from app.realtime.events import emit_to_user
+    await emit_to_user(user_id, {"type": "channel_read", "channel_id": channel_id, "seq": seq})
+
+
 async def _typing(ctx: SocketContext, data: dict) -> None:
     channel_id = data.get("channel_id")
-    if channel_id:
-        await manager.publish_typing(channel_id, {
-            "type": "typing",
-            "channel_id": channel_id,
-            "user_id": ctx.user_id,
-            "username": ctx.display_name or ctx.username,
-        })
+    if isinstance(channel_id, str) and channel_id:
+        await _publish_typing(ctx.user_id, ctx.display_name or ctx.username, channel_id)
 
 
 async def _mark_read(ctx: SocketContext, data: dict) -> None:
     channel_id = data.get("channel_id")
-    message_id = data.get("message_id")
-    if channel_id and message_id:
+    if isinstance(channel_id, str) and channel_id:
         async with async_session() as db:
-            seq = await service.mark_read(db, channel_id, ctx.user_id, message_id)
-            u = await db.get(User, ctx.user_id)
-            avatar = u.avatar_url if u else None
-        await manager.publish_to_channel(channel_id, {
-            "type": "message_read",
-            "channel_id": channel_id,
-            "user_id": ctx.user_id,
-            "username": ctx.display_name or ctx.username,
-            "avatar_url": avatar,
-            "message_id": message_id,
-            "seq": seq,
-        })
-        if seq is not None:
-            # 본인의 다른 기기·탭의 배지도 함께 해제한다(읽음은 계정 단위)
-            from app.realtime.events import emit_to_user
-            await emit_to_user(ctx.user_id, {
-                "type": "channel_read", "channel_id": channel_id, "seq": seq,
-            })
+            await _channel_activity(db, ctx.user_id, ctx.display_name or ctx.username, channel_id, "mark_read", data)
 
 
 # 프레임 종류(type) → 처리기

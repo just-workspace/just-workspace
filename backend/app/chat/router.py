@@ -265,16 +265,15 @@ async def send_message(
     if not content.strip():
         raise HTTPException(400, {"code": "empty", "message": "보낼 내용이 없습니다"})
     try:
-        await msg22.validate_reply(db, channel_id, body.parent_id, body.reply_to_id)
+        msg = await service.create_message(
+            db, channel_id, user.id, content,
+            message_type=body.message_type, file_meta=body.file_meta,
+            parent_id=body.parent_id, thread_broadcast=body.also_to_channel,
+            reply_to_id=body.reply_to_id,
+            flags=msg22.make_flags(silent=silent, reply_ping=bool(body.reply_to_id and body.reply_ping)),
+        )
     except msg22.ReplyError as e:
         raise HTTPException(400, {"code": e.code, "message": e.message})
-    msg = await service.create_message(
-        db, channel_id, user.id, content,
-        message_type=body.message_type, file_meta=body.file_meta,
-        parent_id=body.parent_id, thread_broadcast=body.also_to_channel,
-        reply_to_id=body.reply_to_id,
-        flags=msg22.make_flags(silent=silent, reply_ping=bool(body.reply_to_id and body.reply_ping)),
-    )
     await _broadcast_message(db, channel_id, user.id, content, msg)
     return msg
 
@@ -366,12 +365,11 @@ async def upload_chat_file(
     if not await perms.allowed(db, user, "file.upload", channel_id):
         raise HTTPException(403, "채널 멤버가 아닙니다")
     if parent_id:
-        from app.db.models import Message as _Msg
-        parent = await db.get(_Msg, parent_id)
-        if not parent or parent.channel_id != channel_id or parent.is_deleted:
-            raise HTTPException(404, "원 메시지를 찾을 수 없습니다")
-        if parent.parent_id:
-            parent_id = parent.parent_id   # 답글의 답글은 동일 스레드로 처리
+        from app.chat import msg22
+        try:
+            parent_id = (await service.thread_root(db, channel_id, parent_id)).id
+        except msg22.ReplyError as e:
+            raise HTTPException(404, e.message)
 
     settings = get_settings()
 

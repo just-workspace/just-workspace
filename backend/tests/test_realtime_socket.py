@@ -156,9 +156,12 @@ async def test_typing_handler_publishes_with_display_name(monkeypatch):
         published.append((channel_id, data))
 
     monkeypatch.setattr(ws_handlers.manager, "publish_typing", _publish_typing)
+    # 입력 중은 이 연결이 구독 중인 채널에만 알린다(멤버가 아닌 채널 c2 는 무시)
+    monkeypatch.setattr(ws_handlers.manager, "user_channels", {"alice": {"c1"}})
     ctx = socket.SocketContext(user_id="alice", username="alice", display_name="Alice", conn=_FakeConn())
     await ws_handlers.HANDLERS["typing"](ctx, {"type": "typing", "channel_id": "c1"})
     await ws_handlers.HANDLERS["typing"](ctx, {"type": "typing"})          # 채널 없음 → no-op
+    await ws_handlers.HANDLERS["typing"](ctx, {"type": "typing", "channel_id": "c2"})
     assert published == [("c1", {"type": "typing", "channel_id": "c1", "user_id": "alice", "username": "Alice"})]
 
     # 내용이 빈 메시지는 송신 연결에만 오류로 응답(DB 접근 전)

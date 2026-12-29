@@ -398,6 +398,16 @@ async def get_member_role(
 
 # ─── Messages ───
 
+async def thread_root(db: AsyncSession, channel_id: str, parent_id: str) -> Message:
+    """답글과 그 원글 모두 같은 채널의 살아 있는 메시지여야 한다."""
+    parent = await db.get(Message, parent_id) if isinstance(parent_id, str) and parent_id else None
+    if parent is not None and not parent.is_deleted and parent.channel_id == channel_id:
+        root = await db.get(Message, parent.parent_id) if parent.parent_id is not None else parent
+        if root is not None and root.channel_id == channel_id and not root.is_deleted and root.parent_id is None:
+            return root
+    raise msg22.ReplyError("parent_not_found", "원 메시지를 찾을 수 없습니다")
+
+
 async def create_message(
     db: AsyncSession,
     channel_id: str,
@@ -413,12 +423,17 @@ async def create_message(
 ) -> dict:
     """메시지 1건 생성. 답글(parent_id)이면 스레드 팔로우도 함께 갱신한다.
 
-    chat22: reply_to_id(인라인 답장 — 호출자가 msg22.validate_reply 로 검증), flags(SILENT·REPLY_PING),
+    chat22: reply_to_id(인라인 답장 — msg22.validate_reply 로 검증), flags(SILENT·REPLY_PING),
     attachments(JSON 배열). 답글 생성 시 루트 스레드의 보관을 해제하고 마지막 활동 시각을 갱신한다.
 
     `thread_broadcast`("채널에도 보내기")는 답글에만 유효하다 — 원 메시지에 지정되면 무시한다.
     답글 작성자는 본인 답글까지 읽은 것으로 처리하며, 루트 작성자는 자동 팔로우된다(단, 팔로우를 해제한 사용자는 유지).
+
+    parent_id 는 같은 채널의 살아 있는 스레드여야 한다(답글의 답글은 그 루트로). 아니면 msg22.ReplyError.
     """
+    root = await thread_root(db, channel_id, parent_id) if parent_id is not None else None
+    parent_id = root.id if root else None
+    await msg22.validate_reply(db, channel_id, parent_id, reply_to_id)
     thread_broadcast = bool(thread_broadcast and parent_id is not None)
     msg = Message(
         id=str(uuid.uuid4()),
@@ -442,8 +457,8 @@ async def create_message(
     ).scalar_one()
     if parent_id is None or thread_broadcast:
         await _bump_channel_last_message(db, channel_id, seq, msg.created_at, content)
-    if parent_id is not None:
-        await _auto_follow_on_reply(db, parent_id, channel_id, sender_id, seq)
+    if root is not None:
+        await _auto_follow_on_reply(db, root, sender_id, seq)
         # 보관된 스레드에 답글이 생성되면 보관 해제(디스코드와 동일)
         await db.execute(
             update(Message).where(Message.id == parent_id)
@@ -461,18 +476,16 @@ async def create_message(
 
 
 async def _auto_follow_on_reply(
-    db: AsyncSession, root_id: str, channel_id: str, sender_id: str | None, reply_seq: int
+    db: AsyncSession, root: Message, sender_id: str | None, reply_seq: int
 ) -> None:
     """답글 생성 시 처리 — 답글 작성자(팔로우를 재활성화하고 읽음 포인터를 이 답글로 설정)·루트 작성자(없으면 추가)."""
-    root_sender = (
-        await db.execute(select(Message.sender_id).where(Message.id == root_id))
-    ).scalar_one_or_none()
+    root_sender = root.sender_id
     if sender_id:
         await ensure_thread_follows(
-            db, root_id, channel_id, [sender_id], refollow=True, read_seq=reply_seq,
+            db, root.id, [sender_id], refollow=True, read_seq=reply_seq,
         )
     if root_sender and root_sender != sender_id:
-        await ensure_thread_follows(db, root_id, channel_id, [root_sender])
+        await ensure_thread_follows(db, root.id, [root_sender])
 
 
 async def _bump_channel_last_message(
@@ -1160,7 +1173,7 @@ async def create_notifications_for_mentions(
 
     # 답글에서 멘션된 사용자는 해당 스레드를 자동 팔로우한다(그룹 멘션은 제외 — 전원 구독은 과도함)
     if msg_dict.get("parent_id") and personal_ids:
-        await ensure_thread_follows(db, msg_dict["parent_id"], channel_id, list(personal_ids))
+        await ensure_thread_follows(db, msg_dict["parent_id"], list(personal_ids))
 
     notifications = []
     role_name_of = dict(role_targets)
@@ -1339,13 +1352,18 @@ async def get_thread_messages(
     """Get replies to a parent message, oldest first.
 
     limit 초과 시 **최신** limit 개를 반환한다 — 이전에는 오래된 것부터 잘라, 답글이 많은 스레드에서 최근 답글이 표시되지 않았다.
+    루트와 같은 채널의 답글만 돌려준다(다른 채널에서 끼워 넣은 글 차단).
     """
+    root = await db.get(Message, parent_id)
+    if root is None:
+        return []
     rows = (
         await db.execute(
             select(Message, User)
             .outerjoin(User, Message.sender_id == User.id)
             .where(
                 Message.parent_id == parent_id,
+                Message.channel_id == root.channel_id,
                 Message.is_deleted == False,  # noqa: E712
             )
             .order_by(Message.seq.desc())
@@ -1638,7 +1656,6 @@ async def get_saved_messages(
 async def ensure_thread_follows(
     db: AsyncSession,
     root_id: str,
-    channel_id: str,
     user_ids: list[str],
     refollow: bool = False,
     read_seq: int | None = None,
@@ -1652,6 +1669,11 @@ async def ensure_thread_follows(
     user_ids = [u for u in dict.fromkeys(user_ids) if u]
     if not user_ids:
         return 0
+    # 채널은 호출자가 넘긴 값이 아니라 루트 메시지에서 정한다(다른 채널 스레드 팔로우 차단)
+    root = await db.get(Message, root_id)
+    if root is None or root.parent_id is not None or root.is_deleted:
+        return 0
+    channel_id = root.channel_id
     existing = {
         tf.user_id: tf
         for tf in (
@@ -1678,6 +1700,7 @@ async def ensure_thread_follows(
             db.add(tf)
             added += 1
             continue
+        tf.channel_id = channel_id
         if refollow and not tf.followed:
             tf.followed = True
         if read_seq is not None and (tf.last_read_seq is None or tf.last_read_seq < read_seq):
@@ -1762,6 +1785,7 @@ def _thread_unread_expr(user_col, last_read_col):
     """팔로우 행 1개에 대한 "미읽음 답글" 조건 — 본인 답글·삭제분 제외, seq > last_read_seq."""
     return and_(
         Message.parent_id == ThreadFollow.root_message_id,
+        Message.channel_id == ThreadFollow.channel_id,
         Message.is_deleted == False,  # noqa: E712
         Message.seq > func.coalesce(last_read_col, 0),
         or_(Message.sender_id.is_(None), Message.sender_id != user_col),
@@ -1775,8 +1799,12 @@ async def get_thread_followers_unread(
 
     새 답글 생성 시 팔로워별로 thread_update 를 송신하는 데 사용한다.
     """
+    from sqlalchemy.orm import aliased
+    root = aliased(Message)
     q = (
         select(ThreadFollow.user_id, func.count(Message.id))
+        .select_from(ThreadFollow)
+        .join(root, and_(root.id == ThreadFollow.root_message_id, root.channel_id == ThreadFollow.channel_id))
         .outerjoin(Message, _thread_unread_expr(ThreadFollow.user_id, ThreadFollow.last_read_seq))
         .where(ThreadFollow.root_message_id == root_id, ThreadFollow.followed == True)  # noqa: E712
         .group_by(ThreadFollow.user_id)
@@ -1840,16 +1868,17 @@ async def get_my_threads(
     """
     # 스레드별 마지막 답글 seq (삭제분 제외)
     last_reply_sq = (
-        select(Message.parent_id.label("root_id"), func.max(Message.seq).label("last_seq"))
+        select(Message.parent_id.label("root_id"), Message.channel_id, func.max(Message.seq).label("last_seq"))
         .where(Message.parent_id.is_not(None), Message.is_deleted == False)  # noqa: E712
-        .group_by(Message.parent_id)
+        .group_by(Message.parent_id, Message.channel_id)
         .subquery()
     )
     rows = (
         await db.execute(
             select(Message, ThreadFollow.last_read_seq, last_reply_sq.c.last_seq)
             .join(ThreadFollow, ThreadFollow.root_message_id == Message.id)
-            .outerjoin(last_reply_sq, last_reply_sq.c.root_id == Message.id)
+            .outerjoin(last_reply_sq, and_(last_reply_sq.c.root_id == Message.id,
+                                           last_reply_sq.c.channel_id == Message.channel_id))
             .where(
                 ThreadFollow.user_id == user_id,
                 ThreadFollow.followed == True,  # noqa: E712

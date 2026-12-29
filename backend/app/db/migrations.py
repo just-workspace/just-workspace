@@ -9,13 +9,13 @@
 단계는 **반복 실행해도 결과가 동일해야 한다.** 신규 설치는 현재 모델로 테이블을 생성한 뒤(기준선) 모든 단계를
 순서대로 거치므로, 단계가 추가하려는 컬럼이 이미 존재할 수 있다. 아래 헬퍼는 전부 이 조건을 충족한다.
 
-    async def _0006_user_title(conn):
+    async def _0007_user_title(conn):
         await add_column(conn, "users", "title")            # 모델에 선언된 컬럼을 그대로 더한다
         await run_sql(conn, "CREATE INDEX IF NOT EXISTS ix_users_title ON users(title)")
 
     STEPS = (
         ...,
-        Step(6, "users.title 추가", _0006_user_title),
+        Step(7, "users.title 추가", _0007_user_title),
     )
 
 - 단계 하나는 한 트랜잭션이다(PostgreSQL 은 DDL 도 롤백한다). 실패하면 해당 단계는 전부 롤백되고
@@ -175,9 +175,27 @@ async def _0005_file_index_indexed_at(conn: AsyncConnection) -> None:
     await run_sql(conn, "CREATE INDEX IF NOT EXISTS ix_file_index_indexed_at_id ON file_index (indexed_at, id)")
 
 
+# 다른 채널 스레드에 잘못 연결된 답글·팔로우 정리(보안 감사 SEC-02). 답글은 본문을 보존하되 삭제 처리하며
+# 일반 글로 다시 노출하지 않는다. SQLite(시험)에서도 같은 문장이 돌도록 표준 SQL 만 쓴다.
+THREAD_CHANNEL_CLEANUP = (
+    "DELETE FROM thread_follows WHERE EXISTS (SELECT 1 FROM messages root "
+    "WHERE root.id = thread_follows.root_message_id AND root.channel_id <> thread_follows.channel_id)",
+    "UPDATE messages SET is_deleted = true, parent_id = NULL, thread_broadcast = false "
+    "WHERE parent_id IS NOT NULL AND EXISTS (SELECT 1 FROM messages root "
+    "WHERE root.id = messages.parent_id AND root.channel_id <> messages.channel_id)",
+)
+
+
+async def _0006_thread_channel_cleanup(conn: AsyncConnection) -> None:
+    """루트와 채널이 다른 답글·스레드 팔로우를 정리한다(데이터 단계, 모델 변경 없음)."""
+    for sql in THREAD_CHANNEL_CLEANUP:
+        await run_sql(conn, sql)
+
+
 STEPS: tuple[Step, ...] = (
     Step(2, "개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 DB 로", _0002_state_out_of_redis),
     Step(3, "SCIM 내보내기 대상·대응표", _0003_scim_push),
     Step(4, "AI 연결 레지스트리·대화별 모델, 기존 단일 제공자 설정을 연결로 이전", _0004_ai_connections),
     Step(5, "file_index 색인 시각 순 인덱스", _0005_file_index_indexed_at),
+    Step(6, "다른 채널 스레드에 연결된 답글·팔로우 정리", _0006_thread_channel_cleanup),
 )

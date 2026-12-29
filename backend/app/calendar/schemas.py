@@ -1,6 +1,6 @@
 """Calendar API schemas."""
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 
 class CalendarInfo(BaseModel):
@@ -73,7 +73,8 @@ class CalendarEvent(BaseModel):
 
 class EventCreate(BaseModel):
     calendar_id: str
-    title: str
+    # calendar_events.title 컬럼 상한(255)
+    title: str = Field(..., max_length=255)
     description: str | None = None
     location: str | None = None
     start: str
@@ -97,7 +98,7 @@ class EventCreate(BaseModel):
 
 class EventUpdate(BaseModel):
     calendar_id: str | None = None
-    title: str | None = None
+    title: str | None = Field(None, max_length=255)
     description: str | None = None
     location: str | None = None
     start: str | None = None

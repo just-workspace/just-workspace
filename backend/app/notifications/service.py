@@ -139,9 +139,10 @@ async def create_notification(
         id=str(uuid.uuid4()),
         user_id=user_id,
         type=ntype,
-        title=title,
+        # 컬럼 상한(title 255·link 500)을 초과하면 커밋이 실패하고 호출자 세션이 롤백 대기 상태로 남는다
+        title=(title or "")[:255],
         body=body,
-        link=link,
+        link=(link or None) and link[:500],
         is_read=not in_app,
         actor_id=actor_id,
         actor_name=(actor_name or None) and actor_name[:255],

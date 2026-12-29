@@ -7,6 +7,7 @@ from dateutil.rrule import rrulestr
 
 from app.calendar import rrule_guard
 from sqlalchemy import and_, or_, select
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dav.ical_utils import normalize_rrule_for_aware, parse_exdates, strip_rrule_prefix
@@ -120,7 +121,14 @@ async def check_and_send_reminders(db: AsyncSession) -> int:
             moved.setdefault(pid, []).append(rid)
 
     for event in events:
-        occ_start = _due_occurrence(event, now, moved.get(event.id))
+        # 앞 일정의 실패로 롤백한 경우 남은 행이 만료되어 있다 — async 세션은 지연 로드를 할 수 없으므로 다시 읽는다
+        if sa_inspect(event).expired_attributes:
+            try:
+                await db.refresh(event)
+            except Exception:
+                continue
+        event_id = event.id   # 실패 후(롤백 대기 상태)에는 속성을 읽을 수 없다
+        occ_start = _due_occurrence(event, now, moved.get(event_id))
         if occ_start is None:
             continue
 
@@ -162,15 +170,21 @@ async def check_and_send_reminders(db: AsyncSession) -> int:
                 body=body,
                 link=link,
             )
+        except Exception as e:
+            logger.error("Failed to send reminder for event %s: %s", event_id, e)
+            # 실패한 트랜잭션을 정리해야 다음 일정을 처리할 수 있다. 앞 일정의 발송 표시는 이미 커밋되어 있다
+            await db.rollback()
+            continue
+        sent_count += 1
+        # 발송 표시는 일정마다 즉시 커밋한다 — 다음 일정의 롤백으로 사라지면 다음 주기에 중복 발송된다
+        try:
             if event.recurrence_rule:
                 event.reminder_last_sent_for = occ_start
             else:
                 event.reminder_sent = True
-            sent_count += 1
+            await db.commit()
         except Exception as e:
-            logger.error("Failed to send reminder for event %s: %s", event.id, e)
-
-    if sent_count > 0:
-        await db.commit()
+            logger.error("Failed to mark reminder sent for event %s: %s", event_id, e)
+            await db.rollback()
 
     return sent_count

@@ -905,7 +905,8 @@ async def get_members_for_notify(db: AsyncSession, channel_id: str) -> list[dict
                    ChannelMember.pref_push, ChannelMember.pref_thread_replies, ChannelMember.muted_until)
             .join(User, User.id == ChannelMember.user_id)
             .join(Channel, Channel.id == ChannelMember.channel_id)
-            .where(ChannelMember.channel_id == channel_id)
+            # 정지된 계정은 멤버십이 남아 있어도 알림·푸시 대상이 아니다
+            .where(ChannelMember.channel_id == channel_id, User.is_active.is_(True))
         )
     ).all()
     return [

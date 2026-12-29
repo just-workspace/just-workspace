@@ -76,7 +76,7 @@ def wired(monkeypatch):
     manager = _FakeManager()
 
     async def _auth(ws):
-        return "alice"
+        return "alice", {"kind": "session", "user_id": "alice", "sid": "", "tv": 0}
 
     async def _false(*a, **k):
         return False

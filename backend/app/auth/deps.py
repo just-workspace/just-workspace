@@ -67,6 +67,12 @@ def unsign_value(token: str, max_age: int = SESSION_MAX_AGE) -> dict | None:
 
 
 async def _user_from_first_party_oauth(db: AsyncSession, token: str) -> User | None:
+    """1st-party OAuth 액세스 토큰 → 사용자(실패 시 None). 판정 규칙은 _first_party_oauth 참고."""
+    got = await _first_party_oauth(db, token)
+    return got[0] if got else None
+
+
+async def _first_party_oauth(db: AsyncSession, token: str) -> tuple[User, dict] | None:
     """OAuth 액세스 토큰을 일반 API 인증으로 허용할지 판정한다.
 
     데스크톱 앱(RFC 8252 네이티브 클라이언트)은 세션 쿠키를 사용하지 않는다. 따라서
@@ -116,7 +122,7 @@ async def _user_from_first_party_oauth(db: AsyncSession, token: str) -> User | N
     # tv 클레임이 없는 구 토큰은 허용한다(만료까지 최대 1시간, 리프레시는 동일 시점에 폐기된다).
     if "tv" in payload and payload.get("tv") != (user.token_version or 0):
         return None
-    return user
+    return user, payload
 
 
 async def get_current_user(
@@ -215,6 +221,17 @@ async def user_from_ws_token(db: AsyncSession, token: str | None) -> User | None
     미등록 상태인 사용자는 거부한다(REST 에서 인증 API 외 경로가 차단되는 것과 동일).
     서명 세션값이 아니면 1st-party OAuth 액세스 토큰(데스크톱 앱)만 허용한다.
     """
+    got = await ws_identity_from_token(db, token)
+    return got[0] if got else None
+
+
+async def ws_identity_from_token(db: AsyncSession, token: str | None) -> tuple[User, dict] | None:
+    """user_from_ws_token 과 동일한 판정 + 접속 신원(연결 중 재검사용, app.realtime.ws_guard).
+
+    신원 사전:
+      {"kind": "session", "user_id", "sid", "tv"}            — 서명 세션값(웹 쿠키·번들 클라이언트)
+      {"kind": "oauth", "user_id", "tv"(없으면 None), "jti", "payload"} — 1st-party OAuth 액세스 토큰(데스크톱 앱)
+    """
     if not token:
         return None
     data = unsign_value(token)
@@ -226,5 +243,11 @@ async def user_from_ws_token(db: AsyncSession, token: str | None) -> User | None
         from app.auth import security_policy
         if security_policy.totp_setup_required(pol, user):
             return None
-        return user
-    return await _user_from_first_party_oauth(db, token)
+        return user, {"kind": "session", "user_id": str(user.id), "sid": sid, "tv": data.get("tv")}
+    got = await _first_party_oauth(db, token)
+    if not got:
+        return None
+    user, payload = got
+    return user, {"kind": "oauth", "user_id": str(user.id),
+                  "tv": payload.get("tv") if "tv" in payload else None,
+                  "jti": payload.get("jti"), "payload": payload}

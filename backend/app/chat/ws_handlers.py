@@ -10,6 +10,12 @@ from app.db.session import async_session
 from app.realtime.socket import SocketContext, manager
 
 
+async def _sender_active(db, user_id: str) -> bool:
+    """전송·반응 직전 확인 — 정지된 계정은 소켓 회수(app/realtime/ws_guard.py)를 기다리지 않고 차단한다."""
+    from sqlalchemy import select
+    return bool(await db.scalar(select(User.is_active).where(User.id == user_id)))
+
+
 async def _send_message(ctx: SocketContext, data: dict) -> None:
     channel_id = data.get("channel_id")
     content = data.get("content", "").strip()
@@ -29,6 +35,9 @@ async def _send_message(ctx: SocketContext, data: dict) -> None:
         return
 
     async with async_session() as db:
+        if not await _sender_active(db, ctx.user_id):
+            ctx.reply({"type": "error", "detail": "Unauthorized", "code": "unauthorized"})
+            return
         from app.chat import permissions as perms
         action = "message.reply" if parent_id else "message.send"
         if not await perms.allowed(db, perms.system_user(ctx.user_id), action, channel_id):
@@ -58,6 +67,9 @@ async def _toggle_reaction(ctx: SocketContext, data: dict) -> None:
         return
 
     async with async_session() as db:
+        if not await _sender_active(db, ctx.user_id):
+            ctx.reply({"type": "error", "detail": "Unauthorized", "code": "unauthorized"})
+            return
         from app.db.models import Message as MsgModel
         msg_obj = await db.get(MsgModel, message_id)
         if not msg_obj:

@@ -75,6 +75,28 @@ async def verify_app_password(db: AsyncSession, user: User, password: str, scope
     return True
 
 
+async def revoke_user_app_credentials(db: AsyncSession, user_id: str) -> dict:
+    """사용자의 비대화형 자격(앱 비밀번호·MCP 개인 토큰)을 전부 폐기한다. 커밋은 호출자가 수행한다.
+
+    비밀번호 재설정·변경, 관리자 강제 로그아웃이 호출한다. token_version·세션·OAuth 리프레시 토큰만 폐기하면
+    세션 탈취 중에 공격자가 발급해 둔 앱 비밀번호로 IMAP·SMTP·DAV 접근이 계속된다.
+    앱 비밀번호는 행을 삭제하고(검증이 행 존재로 판정), MCP 개인 토큰은 revoked_at 을 기록한다(목록·감사용 보존).
+    반환: {"app_passwords": n, "mcp_tokens": m}
+    """
+    from sqlalchemy import delete, update
+
+    from app.db.models import McpPersonalToken
+
+    pw = await db.execute(delete(AppPassword).where(AppPassword.user_id == user_id))
+    pat = await db.execute(
+        update(McpPersonalToken)
+        .where(McpPersonalToken.user_id == user_id, McpPersonalToken.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(timezone.utc))
+        .execution_options(synchronize_session=False)
+    )
+    return {"app_passwords": int(pw.rowcount or 0), "mcp_tokens": int(pat.rowcount or 0)}
+
+
 def _pw_public(row: AppPassword) -> dict:
     return {
         "id": row.id,

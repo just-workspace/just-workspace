@@ -110,6 +110,9 @@ class ProfileUpdateRequest(BaseModel):
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(..., max_length=password_policy.MAX_LENGTH)
     new_password: str = Field(..., max_length=password_policy.MAX_LENGTH)
+    # 앱 비밀번호(메일·DAV)·MCP 개인 토큰도 함께 폐기한다(기본). 정기 변경처럼 탈취 정황이 없는 경우에만
+    # 화면에서 해제하여 메일 앱 재설정을 피할 수 있다.
+    revoke_app_passwords: bool = True
 
     @field_validator("new_password")
     @classmethod

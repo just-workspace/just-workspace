@@ -267,7 +267,7 @@ class SocketContext:
         self.conn.offer(data)
 
 
-async def _authenticate_ws(ws: WebSocket) -> str | None:
+async def _authenticate_ws(ws: WebSocket) -> tuple[str, dict] | None:
     """user_id 를 추출한다. 다음 세 가지 출처를 허용한다.
 
     1. ``ws_session`` 쿠키 — 웹
@@ -282,20 +282,24 @@ async def _authenticate_ws(ws: WebSocket) -> str | None:
     쿼리스트링 토큰은 nginx 액세스 로그에는 기록되지 않으나(``$uri``) error_log ``request:`` 필드에는 평문으로 기록된다 —
     따라서 신규 클라이언트는 프로토콜 헤더로 전송한다(app.auth.ws_auth).
     """
-    from app.auth.ws_auth import authenticate_ws
+    from app.auth.ws_auth import authenticate_ws_identity
     try:
-        user = await authenticate_ws(ws)
+        got = await authenticate_ws_identity(ws)
     except Exception:
         return None
-    return user.id if user else None
+    if not got:
+        return None
+    user, identity = got
+    return str(user.id), identity
 
 
 @router.websocket("/ws/chat")
 async def chat_ws(ws: WebSocket):
-    user_id = await _authenticate_ws(ws)
-    if not user_id:
+    auth = await _authenticate_ws(ws)
+    if not auth:
         await ws.close(code=4001, reason="Unauthorized")
         return
+    user_id, identity = auth
 
     from app.auth.ws_auth import accept_subprotocol
     await ws.accept(subprotocol=accept_subprotocol(ws))
@@ -313,6 +317,15 @@ async def chat_ws(ws: WebSocket):
 
     first = await connection_opened(user_id)
     conn = await manager.connect(user_id, ws, channel_ids)
+
+    # 정지·세션 폐기 후에도 소켓이 유지되지 않도록 한다 — 회수 알림을 받으면 즉시, 아니면 주기적으로 재검사한다
+    from app.realtime import ws_guard
+
+    async def _close_revoked(code: int, reason: str) -> None:
+        await ws.close(code=code, reason=reason)
+
+    guard = await ws_guard.register(identity, _close_revoked)
+    guard_task = asyncio.create_task(ws_guard.watch(guard))
 
     # 첫 연결일 때만 온라인을 통지한다(탭 추가 연결은 상태 변화가 아니다).
     # 실효 상태(online/away/dnd)는 DB 의 UserStatus 로 결정한다 — invisible 이면 타 사용자에게 변화가 없으므로 통지하지 않는다.
@@ -349,6 +362,8 @@ async def chat_ws(ws: WebSocket):
                 # 알 수 없는 종류이거나, 해당 종류를 처리하는 구역이 미설치
                 conn.offer({"type": "error", "detail": f"Unknown type: {msg_type}"})
                 continue
+            # 소켓을 통한 활동도 유휴 로그아웃 기준(last_seen)에 반영한다(ping 은 부재 중에도 오가므로 위에서 제외)
+            await ws_guard.note_activity(guard)
             await handler(ctx, data)
 
     except WebSocketDisconnect:
@@ -356,6 +371,8 @@ async def chat_ws(ws: WebSocket):
     except Exception as e:
         logger.error("WebSocket error for user %s: %s", user_id, e)
     finally:
+        guard_task.cancel()
+        ws_guard.unregister(guard)
         manager.disconnect(user_id, ws)
         # 해당 사용자의 마지막 연결(전체 워커 합산)이 종료될 때만 오프라인 처리
         if await connection_closed(user_id):

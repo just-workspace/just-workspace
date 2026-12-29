@@ -1328,9 +1328,8 @@ class AccessLog(Base):
     browser: Mapped[str | None] = mapped_column(String(100), nullable=True)
     os: Mapped[str | None] = mapped_column(String(100), nullable=True)
     device: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    user_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("users.id"), nullable=True
-    )
+    # FK 없음 — 사용자를 삭제해도 id 를 보존한다(app/admin/users_ext.KEEP_LOG_COLUMNS)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     service: Mapped[str | None] = mapped_column(String(50), nullable=True)
     # 요청 번호(X-Request-ID) — 오류 화면의 "요청 번호"로 해당 행을 조회한다(auto-migrate 가 컬럼 추가)
     request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -1350,9 +1349,8 @@ class AuditLog(Base):
     id: Mapped[str] = mapped_column(
         String(36), primary_key=True, default=lambda: str(uuid.uuid4())
     )
-    actor_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("users.id"), nullable=True
-    )
+    # FK 없음 — 사용자를 삭제하거나 가입 신청을 거절해도 행위자 id 를 보존한다(app/admin/users_ext.KEEP_LOG_COLUMNS)
+    actor_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     action: Mapped[str] = mapped_column(String(100))  # e.g. "user.approve", "module.enable"
     resource_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
     resource_id: Mapped[str | None] = mapped_column(String(36), nullable=True)

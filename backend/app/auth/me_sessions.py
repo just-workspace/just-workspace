@@ -18,6 +18,7 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Request
 from app.auth import sessions as sess_mod
 from app.auth.deps import get_current_user, unsign_value
 from app.db.models import User
+from app.db.session import get_db
 
 router = APIRouter(prefix="/api/auth/me", tags=["auth"])
 
@@ -104,6 +105,20 @@ def session_view(rec: dict, cur: str | None) -> dict:
     }
 
 
+async def _audit_self(db, request: Request, user: User, action: str, details: dict) -> None:
+    """본인 세션 해지 감사(최선 노력). db 없이 직접 호출한 경우(테스트)는 기록하지 않는다."""
+    if not hasattr(db, "execute"):
+        return
+    from app.admin import audit
+
+    try:
+        ip = sess_mod.client_ip(request) or None
+    except Exception:  # noqa: BLE001
+        ip = None
+    await audit.log_action(db, user.id, action, "user", user.id,
+                           {"username": getattr(user, "username", None), **details}, ip)
+
+
 async def _my_sessions(user_id: str) -> list[dict]:
     try:
         return await sess_mod.list_user_sessions(user_id)
@@ -131,6 +146,7 @@ async def revoke_my_session(
     request: Request,
     ws_session: str | None = Cookie(None),
     user: User = Depends(get_current_user),
+    db=Depends(get_db),
 ):
     """본인 세션 하나 종료(해당 기기 로그아웃). 타 사용자의 세션 id 는 미존재로 처리한다(404)."""
     cur = current_sid(request, ws_session)
@@ -139,6 +155,8 @@ async def revoke_my_session(
             ok = await sess_mod.revoke_session(rec["sid"])
             if not ok:
                 raise HTTPException(status_code=503, detail="세션을 끊지 못했습니다")
+            await _audit_self(db, request, user, "session.revoke_self",
+                              {"session": session_id, "was_current": rec["sid"] == cur})
             return {"ok": True, "was_current": rec["sid"] == cur}
     raise HTTPException(status_code=404, detail="세션을 찾을 수 없습니다")
 
@@ -148,6 +166,7 @@ async def revoke_other_sessions(
     request: Request,
     ws_session: str | None = Cookie(None),
     user: User = Depends(get_current_user),
+    db=Depends(get_db),
 ):
     """현재 기기를 제외한 본인의 다른 로그인 전부 종료."""
     cur = current_sid(request, ws_session)
@@ -155,4 +174,5 @@ async def revoke_other_sessions(
     for rec in await _my_sessions(str(user.id)):
         if rec["sid"] != cur and await sess_mod.revoke_session(rec["sid"]):
             n += 1
+    await _audit_self(db, request, user, "session.revoke_others_self", {"revoked": n})
     return {"ok": True, "revoked": n, "kept_current": cur is not None}

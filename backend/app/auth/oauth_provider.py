@@ -799,42 +799,29 @@ async def authorize(
             url=f"/login?redirect={quote(current_url)}", status_code=302
         )
 
-    user = await db.get(User, data["user_id"])
-    if not user or not user.is_active:
-        if silent:
-            return _prompt_error("login_required")
-        return RedirectResponse(
-            url=f"/login?redirect={quote(current_url)}", status_code=302
-        )
+    # 세션 판정은 일반 API 와 동일한 규칙(deps.verify_session_data)을 사용한다 — token_version·sid 레지스트리
+    # (Redis 장애 시 fail-open)·유휴 로그아웃을 한 곳에서 판정한다. 별도로 tv·sid 만 검사하면 유휴 로그아웃으로
+    # 종료되었어야 할 세션이 연동 앱의 인가 코드를 계속 받는다.
+    from app.auth.deps import SessionInvalid, verify_session_data
 
-    # 세션 무효화 검사 — get_current_user 와 동일한 규칙을 적용한다.
-    # 이 검사가 누락되어, 비밀번호 변경이나 강제 로그아웃으로 token_version 을
-    # 증가시켜도 **OAuth 인가는 계속 통과**했다(폐기된 쿠키로 새 토큰 발급 가능).
-    # sid 레지스트리가 Redis 장애 시 fail-open 이라는 점까지 동일하게 적용한다.
-    if data.get("tv") != user.token_version:
-        if silent:
-            return _prompt_error("login_required")
-        return RedirectResponse(
-            url=f"/login?redirect={quote(current_url)}", status_code=302
-        )
-
-    sid = data.get("sid")
-    if not sid:
-        if silent:
-            return _prompt_error("login_required")
-        return RedirectResponse(
-            url=f"/login?redirect={quote(current_url)}", status_code=302
-        )
     try:
-        _rec = await sess_mod.get_session(sid)
-    except Exception:
-        _rec = "__failopen__"
-    if _rec is None:
+        user, sid, _rec, _pol = await verify_session_data(db, data)
+    except SessionInvalid:
         if silent:
             return _prompt_error("login_required")
         return RedirectResponse(
             url=f"/login?redirect={quote(current_url)}", status_code=302
         )
+
+    # 2단계 인증 필수 정책 대상이면서 미등록 상태 — 일반 API 가 403 으로 차단하는 것과 같이 연동 앱에도 인가하지
+    # 않는다. 화면 요청이면 등록 화면(설정 › 보안)으로 이동시킨다.
+    from app.auth import security_policy
+
+    if security_policy.totp_setup_required(_pol, user):
+        if silent:
+            return _prompt_error("interaction_required")
+        return RedirectResponse(url="/settings/security?enroll=1", status_code=302)
+
     auth_time = int(_rec["created"]) if isinstance(_rec, dict) and _rec.get("created") else None
 
     # OIDC Core §3.1.2.1 — prompt=login·max_age: 현재 세션의 인증 시각이 기준보다 이전이면 재로그인을 요구한다.

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pyotp
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -80,7 +80,9 @@ async def _session_response(
     user: User,
     body: dict | None = None,
     max_age: int = SESSION_MAX_AGE_DEFAULT,
-) -> JSONResponse:
+    response: Response | None = None,
+) -> Response:
+    """세션을 발급하고 쿠키를 설정한 응답을 반환한다. response 를 지정하면(리다이렉트 등) 그 응답에 쿠키만 설정한다."""
     from app.auth import sessions as sess_mod
     ip = sess_mod.client_ip(request)
     hostname = await sess_mod.resolve_hostname(ip)
@@ -93,12 +95,13 @@ async def _session_response(
         request.state.login_user_id = user.id
     except Exception:  # noqa: BLE001 — 테스트용 가짜 요청 등 state 가 없는 경우
         pass
-    # 번들 SPA 앱(cross-origin, 쿠키 불가)용: 동일 서명값을 토큰으로도 반환 → Bearer 사용.
-    # 웹(본 서비스 출처에서 온 요청)은 httpOnly 쿠키만 사용 — 본문에 토큰을 포함하지 않는다(스크립트가 세션값을 읽지 못하도록).
-    out = dict(body or {"status": "ok"})
-    if not _is_web_origin(request):
-        out["token"] = session_data
-    response = JSONResponse(content=out)
+    if response is None:
+        # 번들 SPA 앱(cross-origin, 쿠키 불가)용: 동일 서명값을 토큰으로도 반환 → Bearer 사용.
+        # 웹(본 서비스 출처에서 온 요청)은 httpOnly 쿠키만 사용 — 본문에 토큰을 포함하지 않는다(스크립트가 세션값을 읽지 못하도록).
+        out = dict(body or {"status": "ok"})
+        if not _is_web_origin(request):
+            out["token"] = session_data
+        response = JSONResponse(content=out)
     is_https = settings.app_url.startswith("https://")
     response.set_cookie(
         SESSION_COOKIE,
@@ -269,6 +272,23 @@ async def _try_ldap_login(db: AsyncSession, username: str, password: str):
     return user
 
 
+def _client_ip_or_none(request) -> str | None:
+    from app.auth import sessions as _sess_mod
+
+    try:
+        return (_sess_mod.client_ip(request) if request is not None else "") or None
+    except Exception:  # noqa: BLE001 — 테스트용 가짜 요청
+        return None
+
+
+def _stage_self_audit(db: AsyncSession, request, user: User, action: str, details: dict | None = None) -> None:
+    """본인 보안 설정 변경(비밀번호·2단계 인증)·로그인의 감사 행을 호출자의 커밋에 포함한다."""
+    from app.admin import audit
+
+    audit.stage_action(db, user.id, action, "user", user.id,
+                       {"username": user.username, **(details or {})}, _client_ip_or_none(request))
+
+
 def _token_digest(token: str) -> str:
     """이메일 인증·비밀번호 재설정 토큰의 저장형(SHA-256).
 
@@ -331,6 +351,25 @@ async def _try_local_login(db: AsyncSession, username: str, password: str):
     return user
 
 
+async def _audit_login_failure(db: AsyncSession, username: str, reason: str, ip: str, *, user: User | None = None) -> None:
+    """1차 로그인 실패·거부를 감사 기록에 남긴다(최선 노력 — 기록 실패가 로그인 응답을 변경하지 않는다).
+
+    reason: bad_credentials | locked | inactive | email_unverified. 비밀번호는 기록하지 않는다.
+    Redis 잠금 카운터는 TTL 경과 시 소멸하고 접속 로그에는 사용자명이 없으므로, 특정 계정을 노린 대입을
+    사후에 추적하려면 이 기록이 필요하다.
+    """
+    from app.admin import audit
+
+    try:
+        await audit.log_action(
+            db, user.id if user is not None else None, "auth.login.fail", "user",
+            user.id if user is not None else None,
+            {"username": (username or "")[:64], "reason": reason}, ip or None,
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("[auth] 로그인 실패 감사 기록 실패")
+
+
 @router.post("/login")
 @limiter.limit("10/minute")
 async def login_post(request: Request, body: LoginRequest, db: AsyncSession = Depends(get_db)):
@@ -350,6 +389,7 @@ async def login_post(request: Request, body: LoginRequest, db: AsyncSession = De
     client = _sess_mod.client_ip(request)
     wait = await security_policy.check_lockout(pol, body.username, client)
     if wait:
+        await _audit_login_failure(db, body.username, "locked", client)
         mins = max(1, (wait + 59) // 60)
         raise HTTPException(
             status_code=429,
@@ -368,16 +408,19 @@ async def login_post(request: Request, body: LoginRequest, db: AsyncSession = De
 
     if user is None:
         await security_policy.record_failure(pol, body.username, client)
+        await _audit_login_failure(db, body.username, "bad_credentials", client)
         raise HTTPException(status_code=401, detail="사용자명 또는 비밀번호가 올바르지 않습니다")
     await security_policy.clear_failures(body.username)
 
     if not user.is_active:
+        await _audit_login_failure(db, body.username, "inactive", client, user=user)
         raise HTTPException(status_code=403, detail="계정이 비활성 상태입니다. 관리자 승인을 기다려 주십시오.")
 
     # 복구 이메일 인증을 완료해야 로그인할 수 있다. 기존에는 email_verified 를
     # 기록만 하고 어디에서도 확인하지 않아, 인증을 생략해도 로그인이 가능했다.
     # 프런트엔드가 "재발송" 버튼을 표시할 수 있도록 코드를 함께 반환한다.
     if not user.email_verified:
+        await _audit_login_failure(db, body.username, "email_unverified", client, user=user)
         return JSONResponse(
             status_code=403,
             content={
@@ -399,6 +442,8 @@ async def login_post(request: Request, body: LoginRequest, db: AsyncSession = De
         })
 
     user.last_login_at = datetime.now(timezone.utc)
+    # 로그인 성공 기록 — 로그인 시각 갱신과 동일한 커밋
+    _stage_self_audit(db, request, user, "auth.login", {"amr": ["pwd"]})
     await db.commit()
     await security_policy.note_login_device(pol, user, request.headers.get("user-agent", ""), client)
 
@@ -437,11 +482,20 @@ async def me(
 
 
 @router.post("/logout")
-async def logout(ws_session: str | None = Cookie(None)):
-    """Clear session cookie + 레지스트리에서 현재 세션(sid) 제거."""
-    if ws_session:
-        data = unsign_value(ws_session)
-        if data and data.get("sid"):
+async def logout(request: Request, ws_session: str | None = Cookie(None)):
+    """Clear session cookie + 레지스트리에서 현재 세션(sid) 제거.
+
+    쿠키가 없으면 Authorization: Bearer 의 서명 세션값(번들 SPA 앱)을 사용한다 — get_current_user 와 동일한 규칙.
+    쿠키만 읽으면 Bearer 클라이언트가 로그아웃해도 서버 세션이 유효하게 남는다.
+    """
+    token = ws_session
+    if not token:
+        header = request.headers.get("authorization", "")
+        if header.startswith("Bearer "):
+            token = header[7:].strip()
+    if token:
+        data = unsign_value(token)
+        if isinstance(data, dict) and data.get("sid") and not data.get("purpose"):
             from app.auth import sessions as sess_mod
             await sess_mod.revoke_session(data["sid"])
     response = JSONResponse(content={"status": "ok"})
@@ -547,6 +601,12 @@ async def register(request: Request, body: RegisterRequest, db: AsyncSession = D
             await db.rollback()
             raise HTTPException(status_code=400, detail="초대 링크가 만료됐거나 이미 사용되었습니다")
     db.add(user)
+    await db.flush()
+    # 계정 생성 기록 — 생성과 동일한 커밋. 승인 대기(approval) 가입은 승인 시 user.approve 가 별도로 남는다.
+    _stage_self_audit(db, request, user, "user.create", {
+        "source": "invite" if invite is not None else ("register_open" if is_active else "register_pending"),
+        **({"invite_id": invite.id} if invite is not None else {}),
+    })
     await db.commit()
 
     # ── 초대 링크 가입: 초대를 소모하고 즉시 승인(관리자가 이미 해당 사용자를 지정함) ──
@@ -557,6 +617,10 @@ async def register(request: Request, body: RegisterRequest, db: AsyncSession = D
         if invite.group_id:
             from app.groups.models import GroupMember
             db.add(GroupMember(group_id=invite.group_id, user_id=user.id))
+            from app.admin import audit as _audit
+            _audit.stage_action(db, invite.invited_by, "group.member_add", "group", invite.group_id,
+                                {"user_id": user.id, "username": user.username, "source": "invite"},
+                                _client_ip_or_none(request))
         # 초대받은 주소를 그대로 복구 이메일로 사용한 경우 해당 주소는 확인된 것으로 간주한다
         if invite.email and invite.email.strip().lower() == body.recovery_email:
             user.email_verified = True
@@ -837,6 +901,12 @@ async def change_password(
     user.token_version = (user.token_version or 0) + 1
     # 데스크톱 앱·MCP 커넥터의 리프레시 토큰도 함께 폐기한다(웹 세션만 종료하면 해당 경로는 유효한 상태로 남는다)
     await revoke_user_refresh_tokens(db, user.id)
+    # 앱 비밀번호(메일·DAV)·MCP 개인 토큰 — 기본은 함께 폐기한다(세션 탈취 중 발급된 자격이 남지 않도록)
+    revoked = {"app_passwords": 0, "mcp_tokens": 0}
+    if body.revoke_app_passwords:
+        from app.auth.me_security import revoke_user_app_credentials
+        revoked = await revoke_user_app_credentials(db, user.id)
+    _stage_self_audit(db, request, user, "auth.password.change", revoked)
     await db.commit()
     try:
         from app.auth import sessions as _sess
@@ -855,7 +925,9 @@ async def change_password(
     # 세션 재발급 — 위에서 token_version 을 증가시켜 기존 쿠키를 전부 무효화했으므로
     # 현재 기기에는 새 세션을 발급한다(OWASP: 비밀번호 변경 후 세션 ID 재생성).
     return await _session_response(
-        request, user, {"message": "비밀번호가 변경되었습니다. 다른 기기의 세션은 모두 로그아웃되었습니다"}
+        request, user, {"message": "비밀번호가 변경되었습니다. 다른 기기의 세션은 모두 로그아웃되었습니다",
+                        "app_passwords_revoked": revoked["app_passwords"],
+                        "mcp_tokens_revoked": revoked["mcp_tokens"]}
     )
 
 
@@ -926,6 +998,10 @@ async def reset_password(request: Request, body: ResetPasswordRequest, db: Async
     # 재설정은 "비밀번호를 잊었다/탈취당했다" 정황이므로 전 세션을 종료한다.
     user.token_version = (user.token_version or 0) + 1
     await revoke_user_refresh_tokens(db, user.id)
+    # 앱 비밀번호(메일·DAV)·MCP 개인 토큰도 폐기한다 — 탈취 기간에 공격자가 발급해 둔 자격이 남지 않도록
+    from app.auth.me_security import revoke_user_app_credentials
+    revoked = await revoke_user_app_credentials(db, user.id)
+    _stage_self_audit(db, request, user, "auth.password.reset", revoked)
     await db.commit()
     try:
         from app.auth import sessions as _sess
@@ -1031,25 +1107,9 @@ async def _link_login(request: Request, token: str, redirect: str, db: AsyncSess
     # (앱 로그아웃은 웹 쿠키를 삭제하지 않는다), 전환을 차단하면 앱은 B 계정인데 화면은 이전 사용자 A 로 열린다.
     # 토큰은 30초·1회용이며 이동 주소는 위에서 앱 내부 경로로 제한했다.
 
-    from app.auth import sessions as sess_mod
-    ip = sess_mod.client_ip(request)
-    hostname = await sess_mod.resolve_hostname(ip)
-    sid = await sess_mod.create_session(
-        user.id, ip, hostname, request.headers.get("user-agent", ""), SESSION_MAX_AGE_DEFAULT
-    )
-    session_data = sign_value({"user_id": user.id, "tv": user.token_version, "sid": sid})
-    is_https = settings.app_url.startswith("https://")
-
+    # 세션 수명은 관리자 정책(auth.session_hours)을 따르고, 발급·서명은 일반 로그인과 동일한 _session_response 가 수행한다.
     response = RedirectResponse(url=safe_redirect, status_code=303)
-    response.set_cookie(
-        SESSION_COOKIE,
-        session_data,
-        httponly=True,
-        secure=is_https,
-        samesite="lax",
-        max_age=SESSION_MAX_AGE_DEFAULT,
-        path="/",
-    )
+    await _session_response(request, user, max_age=await get_session_max_age_default(db), response=response)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
@@ -1070,6 +1130,11 @@ async def link_login_post(request: Request, db: AsyncSession = Depends(get_db)):
     return await _link_login(request, str(form.get("token") or ""), str(form.get("redirect") or "/"), db)
 
 
+# 구형 GET 링크 로그인이 허용하는 Sec-Fetch-Site 값. 데스크톱 앱(loadURL)이 시작한 이동은 "none" 이다.
+# 다른 사이트(하위 도메인 포함)가 사용자의 브라우저를 이 주소로 보낸 이동은 "cross-site"·"same-site" 로 수신된다.
+_LINK_LOGIN_GET_FETCH_SITES = ("none", "same-origin")
+
+
 @router.get("/link-login")
 async def link_login(
     request: Request,
@@ -1077,8 +1142,17 @@ async def link_login(
     redirect: str = Query("/"),
     db: AsyncSession = Depends(get_db),
 ):
-    """링크 로그인(구형) — 토큰이 쿼리에 포함된다. POST 를 사용하는 데스크톱 앱 버전이 보급되면 제거한다."""
-    logger.info("[auth] 구형 GET 링크 로그인 사용(데스크톱 구버전)")
+    """링크 로그인(구형) — 토큰이 쿼리에 포함된다. POST 를 사용하는 데스크톱 앱 버전이 보급되면 제거한다.
+
+    다른 사이트가 사용자의 브라우저를 이 주소로 최상위 이동시키면 공격자 계정으로 로그인시키는 로그인 CSRF 가 되므로,
+    브라우저가 부착하는 Fetch Metadata(Sec-Fetch-Site)가 다른 사이트에서 시작한 이동이면 토큰을 소비하지 않고 거부한다.
+    헤더가 없는 요청(Fetch Metadata 미지원 브라우저, https 가 아닌 설치)은 데스크톱 구버전 호환을 위해 허용한다.
+    """
+    site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if site and site not in _LINK_LOGIN_GET_FETCH_SITES:
+        logger.warning("[auth] 구형 GET 링크 로그인 거부(Sec-Fetch-Site=%s)", site)
+        raise HTTPException(status_code=403, detail="허용되지 않은 요청입니다")
+    logger.info("[auth] 구형 GET 링크 로그인 사용(데스크톱 구버전, Sec-Fetch-Site=%s)", site or "-")
     return await _link_login(request, token, redirect, db)
 
 
@@ -1153,6 +1227,7 @@ async def setup_2fa(
 @router.post("/2fa/enable")
 async def enable_2fa(
     body: TwoFactorEnableRequest,
+    request: Request = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1170,6 +1245,7 @@ async def enable_2fa(
     # 복구 코드 10개 — 평문은 본 응답에서 1회만 반환한다(저장은 HMAC 해시)
     from app.auth import two_factor
     codes = two_factor.issue_new_codes(user)
+    _stage_self_audit(db, request, user, "auth.2fa.enable", {"method": "totp"})
     await db.commit()
     return {"message": "2단계 인증이 활성화되었습니다", "recovery_codes": codes}
 
@@ -1194,12 +1270,16 @@ async def disable_2fa(
 
     code = (body.code or "").strip()
     totp = pyotp.TOTP(user.totp_secret)
-    if not totp.verify(code.replace(" ", ""), valid_window=1) and not two_factor.consume(user, code):
-        await security_policy.record_2fa_failure(user.id)
-        raise HTTPException(status_code=400, detail="인증 코드가 올바르지 않습니다")
+    used = "totp"
+    if not totp.verify(code.replace(" ", ""), valid_window=1):
+        if not two_factor.consume(user, code):
+            await security_policy.record_2fa_failure(user.id)
+            raise HTTPException(status_code=400, detail="인증 코드가 올바르지 않습니다")
+        used = "recovery"
     await security_policy.clear_2fa_failures(user.id)
     user.totp_secret = None
     two_factor.clear_codes(user)
+    _stage_self_audit(db, request, user, "auth.2fa.disable", {"verified_with": used})
     await db.commit()
     return {"message": "2단계 인증이 비활성화되었습니다"}
 
@@ -1235,15 +1315,18 @@ async def verify_2fa(
         )
 
     totp = pyotp.TOTP(user.totp_secret)
+    second = "otp"
     if not totp.verify((body.code or "").replace(" ", ""), valid_window=1):
         # 인증 앱 분실 시 — 복구 코드(xxxx-xxxx)를 1회 사용할 수 있다
         from app.auth import two_factor
         if not two_factor.consume(user, body.code):
             await security_policy.record_2fa_failure(user.id)
             raise HTTPException(status_code=401, detail="인증 코드가 올바르지 않습니다")
+        second = "recovery"
     await security_policy.clear_2fa_failures(user.id)
 
     user.last_login_at = datetime.now(timezone.utc)
+    _stage_self_audit(db, request, user, "auth.login", {"amr": ["pwd", second]})
     await db.commit()
     from app.auth import sessions as _sess_mod
     await security_policy.note_login_device(

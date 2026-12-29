@@ -84,17 +84,27 @@ def origin_allowed(ws: WebSocket) -> bool:
     return origin in allowed
 
 
-async def authenticate_ws(ws: WebSocket, db=None) -> User | None:
-    from app.auth.deps import user_from_ws_token
-
+def _ws_token(ws: WebSocket) -> str | None:
     cookie = ws.cookies.get("ws_session")
     if cookie and not origin_allowed(ws):
         cookie = None
-    token = cookie or token_from_protocol(ws) or ws.query_params.get("token")
+    return cookie or token_from_protocol(ws) or ws.query_params.get("token")
+
+
+async def authenticate_ws(ws: WebSocket, db=None) -> User | None:
+    got = await authenticate_ws_identity(ws, db)
+    return got[0] if got else None
+
+
+async def authenticate_ws_identity(ws: WebSocket, db=None) -> tuple[User, dict] | None:
+    """authenticate_ws 와 동일한 판정 + 접속 신원(sid·tv 등). 연결 중에는 app.realtime.ws_guard 가 재검사한다."""
+    from app.auth.deps import ws_identity_from_token
+
+    token = _ws_token(ws)
     if not token:
         return None
     if db is not None:
-        return await user_from_ws_token(db, token)
+        return await ws_identity_from_token(db, token)
     from app.db.session import async_session
     async with async_session() as session:
-        return await user_from_ws_token(session, token)
+        return await ws_identity_from_token(session, token)

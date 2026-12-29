@@ -892,3 +892,92 @@ async def test_link_login_post_requires_header_and_is_one_time(env):
     r = await c.post("/api/auth/link-login", data={"token": tok2, "redirect": "//evil.example"},
                      headers={"x-jw-link-login": "1"})
     assert r.headers["location"] == "/"
+
+
+# ── 구형 GET 링크 로그인 출처 제한·세션 수명 정책·Bearer 로그아웃·인가 세션 판정 ──
+
+
+async def test_link_login_get_blocks_cross_site_and_session_follows_policy(env):
+    """구형 GET 링크 로그인은 배포된 데스크톱(0.5.6 이하) 호환을 위해 남기되, 다른 사이트에서 시작한 이동
+    (Sec-Fetch-Site: cross-site·same-site)은 로그인 CSRF 경로라 거부한다. 세션은 관리자 세션 시간을 따른다."""
+    from app.auth import deps as _deps
+    from app.auth.deps import unsign_value
+    from app.db.models import SystemSetting
+
+    uid = await _user()
+    _, cookie = await _login(uid)
+    c = env["client"]
+    tok = (await c.post("/api/auth/link-token", cookies={"ws_session": cookie})).json()["token"]
+    for site in ("cross-site", "same-site"):
+        r = await c.get("/api/auth/link-login", params={"token": tok, "redirect": "/mail"},
+                        headers={"sec-fetch-site": site})
+        assert r.status_code == 403
+    assert f"link_token:{tok}" in env["redis"].kv              # 거부된 시도로 토큰이 소비되지 않는다
+    # 데스크톱 앱 loadURL 이 시작한 이동(Sec-Fetch-Site: none)은 받는다
+    r = await c.get("/api/auth/link-login", params={"token": tok, "redirect": "/mail"},
+                    headers={"sec-fetch-site": "none"})
+    assert r.status_code == 303 and r.headers["location"] == "/mail"
+    assert "ws_session=" in r.headers.get("set-cookie", "")
+    tok = (await c.post("/api/auth/link-token", cookies={"ws_session": cookie})).json()["token"]
+
+    async with async_session() as db:
+        await db.merge(SystemSetting(key="auth.session_hours", value="1"))
+        await db.commit()
+    _deps._session_cache.clear()
+    try:
+        r = await c.post("/api/auth/link-login", data={"token": tok, "redirect": "/mail"},
+                         headers={"x-jw-link-login": "1"})
+        assert r.status_code == 303
+        sc = r.headers.get("set-cookie", "")
+        assert "Max-Age=3600" in sc                              # 8시간 고정이 아니라 정책값(1시간)
+        val = sc.split("ws_session=", 1)[1].split(";", 1)[0].strip('"')
+        data = unsign_value(val)
+        assert data["user_id"] == uid and data["sid"]                # 일반 로그인과 동일한 서명 형식
+    finally:
+        async with async_session() as db:
+            row = await db.get(SystemSetting, "auth.session_hours")
+            if row is not None:
+                await db.delete(row)
+                await db.commit()
+        _deps._session_cache.clear()
+
+
+async def test_logout_with_bearer_revokes_server_session(env):
+    uid = await _user()
+    sid, token = await _login(uid)
+    assert sess_mod._SESS + sid in env["redis"].kv
+    r = await env["client"].post("/api/auth/logout", headers={"authorization": f"Bearer {token}"})
+    assert r.status_code == 200
+    assert sess_mod._SESS + sid not in env["redis"].kv
+
+
+async def test_authorize_applies_idle_logout_and_2fa_enrollment(env, monkeypatch):
+    """/oauth/authorize 도 일반 API 와 동일하게 유휴 로그아웃과 2단계 등록 강제를 적용한다."""
+    from app.auth import security_policy
+
+    pol = {**security_policy.DEFAULTS}
+
+    async def _pol(db=None):
+        return pol
+
+    monkeypatch.setattr(security_policy, "get_policy_cached", _pol)
+    uid = await _user()
+    sid, cookie = await _login(uid)
+    _, ch = _pkce()
+    params = {"response_type": "code", "client_id": "netlab", "redirect_uri": LAB_CB, "scope": "openid", "state": "s",
+              "code_challenge": ch, "code_challenge_method": "S256"}
+
+    async def _authorize(**kw):
+        r = await env["client"].get("/oauth/authorize", params={**params, **kw}, cookies={"ws_session": cookie})
+        return r.headers["location"]
+
+    assert "code=" in await _authorize()
+    pol["require_2fa"] = "all"
+    assert await _authorize() == "/settings/security?enroll=1"
+    assert "error=interaction_required" in await _authorize(prompt="none")
+    pol.update(require_2fa="off", idle_timeout_minutes=15)
+    rec = json.loads(env["redis"].kv[sess_mod._SESS + sid])
+    rec["last_seen"] -= 3600
+    env["redis"].kv[sess_mod._SESS + sid] = json.dumps(rec)
+    assert (await _authorize()).startswith("/login?redirect=")
+    assert sess_mod._SESS + sid not in env["redis"].kv

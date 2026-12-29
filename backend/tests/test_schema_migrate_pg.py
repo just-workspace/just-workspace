@@ -301,3 +301,28 @@ async def test_steps_after_2_create_file_index_order_index_on_a_version_2_databa
     result = await mg.migrate(eng, log=quiet)
     assert [v for v, _ in result.applied] == list(range(3, sv.SCHEMA_VERSION + 1))
     assert await indexes(eng) == fresh_indexes
+
+
+async def test_step8_drops_log_foreign_keys_and_keeps_rows(eng):
+    """단계 8 — 외래 키가 있는 기존 설치에서 제약만 제거되고, 사용자를 삭제해도 기록의 행위자가 남는다."""
+    await mg.migrate(eng, log=quiet)
+    fk = ("SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND confrelid = 'users'::regclass "
+          "AND conrelid IN ('audit_logs'::regclass, 'access_logs'::regclass)")
+    assert await scalar(eng, fk) == 0                       # 신규 설치는 모델에 외래 키가 없다
+    async with eng.begin() as conn:
+        for sql in (
+            "ALTER TABLE audit_logs ADD CONSTRAINT audit_logs_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES users(id)",
+            'ALTER TABLE access_logs ADD CONSTRAINT "Odd name" FOREIGN KEY (user_id) REFERENCES users(id)',
+            "DELETE FROM schema_migrations WHERE version >= 8",
+            "INSERT INTO users (id, username, email_verified, is_admin, is_active, created_at, updated_at) "
+            "VALUES ('u1', 'kim', true, false, true, now(), now())",
+            "INSERT INTO audit_logs (id, actor_id, action, created_at) VALUES ('a1', 'u1', 'auth.login', now())",
+        ):
+            await conn.execute(text(sql))
+    assert await scalar(eng, fk) == 2
+    result = await mg.migrate(eng, log=quiet)
+    assert [v for v, _ in result.applied] == [v for v, _ in mg.all_steps() if v >= 8]
+    assert await scalar(eng, fk) == 0
+    async with eng.begin() as conn:
+        await conn.execute(text("DELETE FROM users WHERE id = 'u1'"))
+    assert await scalar(eng, "SELECT actor_id FROM audit_logs WHERE id = 'a1'") == "u1"

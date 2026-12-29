@@ -21,11 +21,11 @@ router = APIRouter(tags=["wiki-collab"])
 relay = Relay("wiki:collab")
 
 
-async def _auth_ws(ws: WebSocket) -> User | None:
-    """REST 와 동일한 세션 검증(2단계 임시 토큰·폐기된 세션 거부, Origin 확인)."""
-    from app.auth.ws_auth import authenticate_ws
+async def _auth_ws(ws: WebSocket) -> tuple[User, dict] | None:
+    """REST 와 동일한 세션 검증(2단계 임시 토큰·폐기된 세션 거부, Origin 확인). (사용자, 접속 신원)."""
+    from app.auth.ws_auth import authenticate_ws_identity
     try:
-        return await authenticate_ws(ws)
+        return await authenticate_ws_identity(ws)
     except Exception:
         return None
 
@@ -133,10 +133,11 @@ async def _watch_access(ws: WebSocket, user_id: str, page_id: str, state: dict) 
 
 @router.websocket("/ws/wiki/collab")
 async def wiki_collab_ws(ws: WebSocket, page_id: str = Query(...)):
-    user = await _auth_ws(ws)
-    if not user:
+    auth = await _auth_ws(ws)
+    if not auth:
         await ws.close(code=4001, reason="Unauthorized")
         return
+    user, identity = auth
     access = await _page_access(user, page_id)
     if access is None:
         await ws.close(code=4003, reason="Forbidden")
@@ -152,11 +153,22 @@ async def wiki_collab_ws(ws: WebSocket, page_id: str = Query(...)):
 
     state = {"access": access}
     watcher = asyncio.create_task(_watch_access(ws, str(user.id), page_id, state))
+    # 세션 폐기(비밀번호 변경·강제 로그아웃·다른 기기 로그아웃) 시 회수 알림 또는 주기 재검사로 4001 종료
+    from app.realtime import ws_guard
+
+    async def _close_revoked(code: int, reason: str) -> None:
+        await ws.close(code=code, reason=reason)
+
+    guard = await ws_guard.register(identity, _close_revoked)
+    guard_task = asyncio.create_task(ws_guard.watch(guard))
     try:
         while True:
             data = await ws.receive_bytes()
             if not frame_allowed(state["access"], data):
                 continue
+            if data[0] == MSG_UPDATE:
+                # 문서 변경은 사용자 활동 — 유휴 로그아웃 기준(last_seen)에 반영한다(프레즌스·동기화 요청은 제외)
+                await ws_guard.note_activity(guard)
             await relay.publish(page_id, member, data)
     except WebSocketDisconnect:
         pass
@@ -164,6 +176,8 @@ async def wiki_collab_ws(ws: WebSocket, page_id: str = Query(...)):
         logger.debug("wiki collab error: %s", e)
     finally:
         watcher.cancel()
+        guard_task.cancel()
+        ws_guard.unregister(guard)
         relay.leave(page_id, member)
         logger.info(
             "wiki collab: %s left %s (local clients=%d)",

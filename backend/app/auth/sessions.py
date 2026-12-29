@@ -27,13 +27,38 @@ _REVOKED = "revoked:"         # 개별 폐기 표식 — 늦게 도착한 갱신
 _REVOKED_TTL = 120
 _USESS = "usess:"
 _TOUCH_INTERVAL = 60          # last_seen 갱신 최소 간격(초) — 매 요청 쓰기 방지
-_USET_TTL = 86400 * 31        # 사용자 sid Set 보존 기간
+_USET_TTL = 86400 * 31        # 사용자 sid Set 최소 보존 기간 — 실제로는 그 Set 의 어떤 세션보다 오래 유지되도록 연장한다(_extend_uset)
 
 
 def _bcl():
     """app.auth.backchannel — 지연 import(본 모듈의 경량 유지 목적)."""
     from app.auth import backchannel
     return backchannel
+
+
+async def _close_sockets(user_id: str | None = None, sid: str | None = None, everyone: bool = False) -> None:
+    """폐기된 세션·사용자의 열린 WebSocket(실시간 소켓·위키 공동편집)을 모든 워커에서 닫는다(app/realtime/ws_guard.py)."""
+    try:
+        from app.realtime import ws_guard
+        await ws_guard.publish_revoke(user_id=user_id, sid=sid, everyone=everyone)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[sessions] 소켓 회수 알림 실패: %s", e)
+
+
+async def _extend_uset(r, user_id: str, ttl: int) -> None:
+    """usess:{user_id} 의 TTL 을 max(_USET_TTL, ttl) 이상으로 연장한다(단축하지 않는다).
+
+    세션 레코드(sess:{sid})는 활동마다 TTL 이 연장되나(touch_session) Set 은 로그인 시에만 연장하면, 31일 넘게
+    새 로그인 없이 사용되는 세션이 Set 에서 누락되어 기기 목록과 "다른 기기 모두 로그아웃"의 대상에서 빠진다.
+    """
+    want = max(_USET_TTL, int(ttl or 0))
+    key = _USESS + user_id
+    try:
+        left = int(await r.ttl(key))
+    except Exception:  # noqa: BLE001
+        left = -1
+    if left < want:         # -2: 키 없음 · -1: 만료 미설정도 포함
+        await r.expire(key, want)
 
 
 def client_ip(request: Request) -> str:
@@ -89,7 +114,7 @@ async def create_session(user_id: str, ip: str, hostname: str, ua: str, ttl: int
         r = await get_redis()
         await r.setex(_SESS + sid, ttl, json.dumps(rec))
         await r.sadd(_USESS + user_id, sid)
-        await r.expire(_USESS + user_id, _USET_TTL)
+        await _extend_uset(r, user_id, ttl)
     except Exception as e:
         logger.warning("[sessions] create failed (fail-open): %s", e)
     return sid
@@ -118,7 +143,13 @@ async def touch_session(sid: str, rec: dict, ip: str) -> None:
         # 폐기·만료 뒤에는 레코드를 다시 만들지 않는다(SET XX — 키가 있을 때만 갱신)
         if await r.get(_REVOKED + sid):
             return
-        await r.set(_SESS + sid, json.dumps(rec), ex=ttl, xx=True)
+        if not await r.set(_SESS + sid, json.dumps(rec), ex=ttl, xx=True):
+            return
+        uid = rec.get("user_id")
+        if uid:
+            # 활동이 이어지는 세션이 sid Set 보다 오래 유지되지 않도록 Set 도 함께 연장한다
+            await r.sadd(_USESS + uid, sid)
+            await _extend_uset(r, uid, ttl)
     except Exception as e:
         logger.debug("[sessions] touch failed: %s", e)
 
@@ -139,6 +170,7 @@ async def revoke_session(sid: str) -> bool:
         rec, ok = None, False
     # OIDC Back-Channel Logout — 해당 세션으로 로그인한 외부 RP 에도 통지한다(비동기, 실패 무시).
     await _bcl().on_session_revoked(sid, (rec or {}).get("user_id"))
+    await _close_sockets(user_id=(rec or {}).get("user_id"), sid=sid)
     return ok
 
 
@@ -155,6 +187,7 @@ async def revoke_user_sessions(user_id: str) -> int:
         logger.warning("[sessions] revoke_user failed: %s", e)
         n = 0
     await _bcl().on_user_revoked(user_id)
+    await _close_sockets(user_id=user_id)
     return n
 
 
@@ -172,6 +205,7 @@ async def revoke_all_sessions() -> int:
         logger.warning("[sessions] revoke_all failed: %s", e)
         n = 0
     await _bcl().on_all_revoked()
+    await _close_sockets(everyone=True)
     return n
 
 

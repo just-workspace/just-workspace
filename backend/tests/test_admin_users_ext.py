@@ -187,6 +187,33 @@ async def test_delete_transfers_shared_and_clears_assignee(db):
 
 
 @pytest.mark.asyncio
+async def test_deleted_actor_stays_identifiable_and_credentials_are_removed(db):
+    """사용자를 삭제하거나 가입 신청을 거절해도 감사·접속 기록의 행위자가 남는다. 비대화형 자격은 함께 삭제한다."""
+    from app.admin import audit
+    from app.admin import router as admin_router
+    from app.db.models import AccessLog, AppPassword, AuditLog
+
+    # 외래 키가 있으면 PostgreSQL 에서 거절(행 삭제)이 실패한다
+    assert not AuditLog.__table__.c.actor_id.foreign_keys and not AccessLog.__table__.c.user_id.foreign_keys
+    admin = await _admin(db)
+    db.add(User(id="pend", username="pend", email="p@x", password_hash="x", is_active=False))
+    db.add(AppPassword(user_id="kim", name="m", scopes="mail", token_hash="h"))
+    db.add(AccessLog(id="al", ip_address="1.2.3.4", method="GET", path="/", status_code=200, response_time_ms=1,
+                     user_id="kim"))
+    await audit.log_action(db, "kim", "auth.login", "user", "kim")
+    await audit.log_action(db, "pend", "user.create", "user", "pend")
+    await ux.delete_user("kim", _Req(), confirm="kim", admin=admin, db=db)
+    await admin_router.reject_user("pend", _Req(), admin=admin, db=db)
+    logs, _ = await audit.get_audit_logs(db)
+    by_actor = {x["actor_id"]: x for x in logs}
+    assert by_actor["kim"]["actor_username"] == "kim" and by_actor["kim"]["actor_deleted"]
+    assert by_actor["pend"]["actor_username"] == "pend"
+    assert not by_actor["admin"]["actor_deleted"]
+    assert (await db.execute(select(AccessLog.user_id).where(AccessLog.id == "al"))).scalar_one() == "kim"
+    assert (await db.execute(select(AppPassword))).first() is None
+
+
+@pytest.mark.asyncio
 async def test_invites_create_list_revoke(db, monkeypatch):
     admin = await _admin(db)
     sent = []

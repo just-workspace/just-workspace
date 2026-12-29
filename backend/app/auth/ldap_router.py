@@ -30,6 +30,7 @@ class LdapConfig(BaseModel):
     attr_email: str | None = None
     attr_name: str | None = None
     auto_provision: bool | None = None
+    deprovision: bool | None = None   # 디렉터리에서 삭제·비활성화된 계정의 주기 정지(기본 비활성)
 
 
 class LdapTest(BaseModel):
@@ -69,3 +70,23 @@ async def test_ldap(body: LdapTest, user: User = Depends(get_current_user), db: 
     if not attrs:
         return {"ok": False, "message": "인증 실패 — 설정/자격증명 확인"}
     return {"ok": True, "dn": attrs.get("dn"), "email": attrs.get("email"), "name": attrs.get("name")}
+
+
+class LdapSync(BaseModel):
+    dry_run: bool = True    # 기본은 미리보기 — 실제 정지는 dry_run=false 로 명시
+    force: bool = False     # 정지 대상 상한(app/auth/ldap_sync.py)을 초과해도 진행
+
+
+@router.post("/sync")
+async def sync_ldap(
+    body: LdapSync,
+    request: Request = None,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """디렉터리에서 삭제·비활성화된 LDAP 계정 대조(관리자). 자동 대조(auth.ldap.deprovision)와 동일한 규칙."""
+    _admin(user)
+    from app.auth import ldap_sync
+
+    ip = (client_ip(request) or None) if request is not None else None
+    return await ldap_sync.reconcile(db, dry_run=body.dry_run, force=body.force, actor_id=user.id, ip=ip)

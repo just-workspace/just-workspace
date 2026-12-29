@@ -181,6 +181,23 @@ async def unsubscribe(
     return {"ok": True}
 
 
+async def _recipient_active(user_id: str) -> bool:
+    """푸시 수신자가 존재하고 활성 상태인지 여부. 조회 실패 시 전송하지 않는 쪽으로 판정한다."""
+    from app.db.session import async_session
+    try:
+        async with async_session() as db:
+            return bool(await db.scalar(select(User.is_active).where(User.id == user_id)))
+    except Exception as e:  # noqa: BLE001
+        logger.debug("푸시 수신자 확인 실패(%s): %s", user_id, e)
+        return False
+
+
+async def drop_user_subscriptions(db: AsyncSession, user_id: str) -> int:
+    """사용자의 브라우저 웹푸시 구독을 전부 삭제한다(정지 처리). 커밋은 호출자가 수행한다. 반환: 삭제 수."""
+    res = await db.execute(delete(PushSubModel).where(PushSubModel.user_id == user_id))
+    return int(res.rowcount or 0)
+
+
 def _is_gone(exc: Exception) -> bool:
     """푸시 서버가 "이 구독은 없다" 로 응답했는지 여부(404 Not Found · 410 Gone)."""
     status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -196,6 +213,10 @@ async def send_push(user_id: str, title: str, body: str, url: str | None = None,
     """
     from app.db.session import async_session
 
+    # 정지·삭제된 계정에는 전송하지 않는다 — 채널 멤버십·브라우저 구독이 남아 있으면 정지된 사용자의 기기에
+    # 대화 본문이 계속 표시된다. 시험 푸시도 예외로 두지 않는다.
+    if not await _recipient_active(user_id):
+        return 0
     if not bypass_dnd:
         from app.notifications.dnd import schedule_blocks
         if await schedule_blocks(user_id):

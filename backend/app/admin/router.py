@@ -121,12 +121,17 @@ async def logout_user_sessions(
         raise HTTPException(status_code=404, detail="사용자를 찾을 수 없습니다")
     u.token_version = (u.token_version or 0) + 1
     tokens = await revoke_user_refresh_tokens(db, user_id)
+    # 앱 비밀번호(메일·DAV)·MCP 개인 토큰도 폐기한다 — 남겨 두면 강제 로그아웃 뒤에도 IMAP·DAV 접근이 계속된다
+    from app.auth.me_security import revoke_user_app_credentials
+    creds = await revoke_user_app_credentials(db, user_id)
     await db.commit()
     await sess_mod.revoke_user_sessions(user_id)
     logger.warning("[admin] %s forced logout user=%s", admin.username, u.username)
     await audit.log_action(
         db, admin.id, "session.logout_user", "user", u.id,
-        {"username": u.username, "oauth_tokens_revoked": tokens}, _client_ip(request),
+        {"username": u.username, "oauth_tokens_revoked": tokens,
+         "app_passwords_revoked": creds["app_passwords"], "mcp_tokens_revoked": creds["mcp_tokens"]},
+        _client_ip(request),
     )
     return {"status": "ok"}
 
@@ -577,6 +582,9 @@ async def deactivate_user_endpoint(
     user.token_version = (user.token_version or 0) + 1
     from app.auth.oauth_store import revoke_user_refresh_tokens
     await revoke_user_refresh_tokens(db, user.id)
+    # 브라우저 웹푸시 구독도 삭제한다 — 남겨 두면 정지된 사용자의 기기에 채팅·알림 본문이 계속 전송된다
+    from app.push.router import drop_user_subscriptions
+    await drop_user_subscriptions(db, user.id)
     await db.commit()
     try:
         from app.auth import sessions as sess_mod

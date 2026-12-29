@@ -189,6 +189,8 @@ async def reset_admin(username: str, *, disable_2fa: bool = False) -> str:
             _log("[RESET] 2단계 인증을 해제했습니다 — 로그인한 후 다시 등록하십시오")
         user.token_version = (user.token_version or 0) + 1
         await revoke_user_refresh_tokens(session, user.id)
+        from app.auth.me_security import revoke_user_app_credentials
+        await revoke_user_app_credentials(session, user.id)      # 앱 비밀번호(메일·DAV)·MCP 개인 토큰
         await session.commit()
         user_id, source = user.id, (user.auth_source or "local")
 

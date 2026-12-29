@@ -77,6 +77,7 @@ DB 의 버전은 `schema_migrations` 의 최대 `version` 값이다.
 | 3 | AI 연결 레지스트리(`ai_connections`)·대화별 모델(`ai_conversations.model_ref`). 기존 단일 제공자 설정(`ai.provider.*`)을 연결 하나로 이전한다. 기존 설정 키는 유지하므로 이전 버전으로 롤백해도 기존 설정 그대로 동작한다 — [ai.md](ai.md) 5절 |
 | 6 | 루트 메시지와 채널이 다른 스레드 답글·스레드 팔로우 정리(데이터만 변경). 답글은 본문을 보존하고 삭제 처리하며 일반 글로 다시 노출하지 않는다 |
 | 7 | `mail_drafts.account_id` 를 VARCHAR(64)로 확장 — 내장 사서함 계정의 초안 저장 실패 수정 |
+| 8 | `audit_logs.actor_id`·`access_logs.user_id` 의 `users` 외래 키 제거 — 사용자를 삭제해도 행위자 id 를 보존한다(행은 변경하지 않는다) |
 
 ### 명령
 

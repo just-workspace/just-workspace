@@ -105,6 +105,8 @@ async def bulk_users(
                 user.token_version = (user.token_version or 0) + 1   # 열린 세션도 종료
                 from app.auth.oauth_store import revoke_user_refresh_tokens
                 await revoke_user_refresh_tokens(db, user.id)        # 데스크톱 앱·MCP 커넥터 포함
+                from app.push.router import drop_user_subscriptions
+                await drop_user_subscriptions(db, user.id)           # 브라우저 웹푸시 구독
                 await db.commit()
                 try:
                     from app.auth import sessions as sess_mod
@@ -121,6 +123,8 @@ async def bulk_users(
                     GroupMember.group_id == group.id, GroupMember.user_id == uid))).first()
                 if not exists:
                     db.add(GroupMember(group_id=group.id, user_id=uid))
+                    audit.stage_action(db, admin.id, "group.member_add", "group", group.id,
+                                       {"user_id": uid, "source": "bulk"}, _client_ip(request))
                     await db.commit()
                 results.append({"id": uid, "ok": True, "group_id": group.id, "already": bool(exists)})
         except ValueError as e:
@@ -154,7 +158,7 @@ async def bulk_users(
 #      transfer_to(인수 사용자) 가 지정되면 해당 사용자에게 이전한다. 미지정 상태에서 해당 데이터가 있으면 409 로
 #      목록을 반환하고 중단한다(게시글·댓글은 DB 규칙상 삭제 시 함께 삭제되므로 이전하지 않으면 소실된다).
 #   3. 개인 데이터(작업·알림·캘린더·연락처·채팅 멤버십·기기·푸시 구독·메일 서명·공유 링크 등)는 삭제.
-#   4. 타 사용자가 생성한 작업의 담당자였으면 담당자만 NULL 처리한다. 접속·감사 로그는 보존하고 사용자 칸만 NULL 처리한다.
+#   4. 타 사용자가 생성한 작업의 담당자였으면 담당자만 NULL 처리한다. 접속·감사 로그는 행위자 id 를 포함하여 그대로 보존한다.
 #   5. 디스크의 개인 파일(storage/users/<id>)·메일 사서함·Git 계정은 **삭제하지 않는다** — 복원 불가이므로
 #      관리자가 확인 후 직접 정리한다. 응답에 경로를 포함한다.
 
@@ -162,7 +166,7 @@ POLICY = [
     "자기 자신·마지막 활성 관리자는 삭제할 수 없습니다",
     "공동 콘텐츠(채널·위키·게시글/댓글)는 transfer_to 사용자에게 인계합니다(없으면 중단)",
     "개인 데이터(작업·알림·일정·연락처·채팅 멤버십·기기·푸시 구독 등)는 삭제됩니다",
-    "타인의 작업 담당자였으면 담당만 비우고, 접속·감사 로그는 사용자 칸만 비웁니다",
+    "타인의 작업 담당자였으면 담당만 비우고, 접속·감사 로그는 행위자를 포함해 그대로 보존합니다",
     "개인 파일 폴더·메일 사서함·Git 계정은 삭제하지 않습니다 — 관리자가 직접 정리",
 ]
 
@@ -176,9 +180,14 @@ TRANSFER_COLUMNS = [
     ("post_comments", "author_id"),
 ]
 # 사용자 칸만 NULL 처리할 기록(nullable)
-NULLIFY_COLUMNS = [("access_logs", "user_id"), ("audit_logs", "actor_id"), ("tasks", "assignee_id")]
+NULLIFY_COLUMNS = [("tasks", "assignee_id")]
+# 행위자 id 를 그대로 보존하는 기록(FK 없음) — 비우면 삭제된 사용자의 행위를 식별할 수 없다
+KEEP_LOG_COLUMNS = [("access_logs", "user_id"), ("audit_logs", "actor_id")]
 # FK 없이 사용자 id 를 보유한 개인 데이터 — 직접 삭제한다
-EXTRA_DELETE_COLUMNS = [("group_members", "user_id"), ("user_devices", "user_id")]
+EXTRA_DELETE_COLUMNS = [
+    ("group_members", "user_id"), ("user_devices", "user_id"),
+    ("app_passwords", "user_id"), ("mcp_personal_tokens", "user_id"), ("oauth_consents", "user_id"),
+]
 
 
 def _user_fk_columns() -> list[tuple[str, str, str | None, bool]]:
@@ -379,6 +388,9 @@ async def reset_user_2fa(
     two_factor.clear_codes(user)
     if user.id != admin.id:
         user.token_version = (user.token_version or 0) + 1
+        # 데스크톱 앱·MCP 커넥터의 리프레시 토큰도 같은 커밋에서 폐기한다(웹 세션만 종료하면 해당 경로가 남는다)
+        from app.auth.oauth_store import revoke_user_refresh_tokens
+        await revoke_user_refresh_tokens(db, user.id)
     await db.commit()
     if user.id != admin.id:
         try:

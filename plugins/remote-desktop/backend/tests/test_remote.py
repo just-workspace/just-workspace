@@ -1045,8 +1045,9 @@ async def test_user_delete_hooks(db_session, _env):
 
 
 @pytest.mark.skipif(not _PG, reason="실제 행 잠금은 PostgreSQL 에서만 재현된다")
-async def test_pg_concurrent_connect_one_pending(db_session, monkeypatch):
-    """두 접속 요청이 겹쳐도(첫 요청이 커밋 전에 머무는 동안 둘째가 들어와도) pending 은 하나뿐이다."""
+@pytest.mark.parametrize("other,expected", [(ADMIN, [201, 409]), (ALICE, [201, 201])])
+async def test_pg_concurrent_connect_one_pending(db_session, monkeypatch, other, expected):
+    """두 접속 요청이 겹쳐도 pending 은 하나이다. 다른 요청자는 거부되고, 같은 요청자의 나중 요청은 앞의 요청을 대체한다."""
     import asyncio
     dev, _ = await _register(db_session)
     orig = rr._audit
@@ -1061,10 +1062,12 @@ async def test_pg_concurrent_connect_one_pending(db_session, monkeypatch):
 
     async def second():
         await first.wait()
-        return await _req(ALICE, db_session, "POST", f"/api/remote/devices/{dev['id']}/connect")
+        return await _req(other, db_session, "POST", f"/api/remote/devices/{dev['id']}/connect")
     r1, r2 = await asyncio.gather(_req(ALICE, db_session, "POST", f"/api/remote/devices/{dev['id']}/connect"), second())
-    assert sorted([r1.status_code, r2.status_code]) == [201, 409], (r1.text, r2.text)
+    assert [r1.status_code, r2.status_code] == expected, (r1.text, r2.text)
     db_session.expire_all()
+    if other is ALICE:
+        assert (await db_session.get(RemoteSession, r1.json()["session"]["id"])).end_reason == "replaced"
     n = await db_session.scalar(rr.select(rr.func.count()).select_from(RemoteSession).where(
         RemoteSession.device_id == dev["id"], RemoteSession.status == "pending"))
     assert n == 1

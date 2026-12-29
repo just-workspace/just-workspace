@@ -77,11 +77,14 @@ describe('t(키, 기본 문구) 폴백 · 언어 전환 재렌더', () => {
     try {
       await act(async () => { await setLocale('en') })
       expect(result.current.locale).toBe('en')
+      // 플러그인 번들과 화면 읽기 프로그램은 <html lang> 으로 언어를 판정한다
+      expect(document.documentElement.lang).toBe('en')
       expect(result.current.t('hello', { name: 'A' })).toBe('Hello A')
       expect(result.current.t('no.such.key', 'Default text')).toBe('Default text')
     } finally {
       await act(async () => { await setLocale('ko') })
     }
     expect(result.current.locale).toBe('ko')
+    expect(document.documentElement.lang).toBe('ko')
   })
 })

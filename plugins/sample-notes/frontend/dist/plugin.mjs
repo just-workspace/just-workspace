@@ -1,79 +1,42 @@
-const { Fragment: e, computed: t, createCommentVNode: n, createElementBlock: r, createElementVNode: i, createTextVNode: ee, defineComponent: a, inject: o, normalizeClass: s, onBeforeUnmount: c, onMounted: l, openBlock: u, ref: d, renderList: f, toDisplayString: p, unref: m, vModelText: h, watch: g, withDirectives: _ } = window.__VUE__;
+const { Fragment: e, computed: t, createCommentVNode: n, createElementBlock: r, createElementVNode: i, createTextVNode: a, defineComponent: o, inject: s, normalizeClass: c, onBeforeUnmount: l, onMounted: u, openBlock: d, ref: f, renderList: p, toDisplayString: m, unref: ee, vModelText: h, watch: g, withDirectives: _ } = window.__VUE__;
 //#region sample-notes/frontend/page.vue?vue&type=script&setup=true&lang.ts
-var te = {
+var v = {
 	key: 0,
 	class: "h-full flex"
-}, ne = { class: "w-64 border-r flex flex-col bg-card" }, re = { class: "p-3 border-b flex items-center justify-between" }, ie = { class: "font-semibold text-sm" }, ae = [
+}, te = {
+	class: "w-64 shrink-0 border-r flex flex-col bg-card",
+	style: { "max-width": "40vw" }
+}, ne = { class: "p-3 border-b flex items-center justify-between" }, re = { class: "font-semibold text-sm" }, ie = [
 	"disabled",
 	"title",
 	"aria-label"
-], oe = { class: "flex-1 overflow-auto" }, se = {
+], ae = { class: "flex-1 overflow-auto" }, oe = {
 	key: 0,
 	class: "p-4 text-center text-sm text-muted-foreground"
-}, ce = {
+}, se = {
 	key: 1,
 	class: "p-4 text-center text-sm",
 	role: "alert"
-}, le = { class: "text-destructive" }, ue = {
+}, ce = { class: "text-destructive" }, le = {
 	key: 2,
 	class: "p-4 text-center text-sm text-muted-foreground"
-}, de = ["onClick"], fe = { class: "font-medium truncate" }, pe = ["title"], me = { class: "text-xs text-muted-foreground mt-0.5 truncate" }, he = { class: "flex-1 flex flex-col" }, ge = ["role"], _e = { class: "flex-1" }, ve = {
+}, ue = ["onClick"], de = { class: "font-medium truncate" }, fe = ["title"], pe = { class: "text-xs text-muted-foreground mt-0.5 truncate" }, me = { class: "flex-1 min-w-0 flex flex-col" }, he = ["role"], ge = { class: "flex-1" }, _e = {
 	key: 1,
 	class: "px-3 py-2 border-b text-sm flex flex-wrap items-center gap-2 bg-accent",
 	role: "alert"
-}, ye = { class: "flex-1" }, be = ["disabled"], xe = {
+}, ve = { class: "flex-1" }, ye = ["disabled"], be = {
 	key: 2,
 	class: "flex-1 flex flex-col"
-}, Se = { class: "p-3 border-b flex items-center gap-2" }, Ce = ["placeholder"], we = ["disabled"], Te = ["disabled"], Ee = ["placeholder"], De = {
+}, xe = { class: "p-3 border-b flex items-center gap-2" }, Se = ["placeholder"], Ce = ["disabled"], we = ["disabled"], Te = ["placeholder"], Ee = {
 	key: 3,
 	class: "flex-1 flex items-center justify-center text-muted-foreground"
-}, v = { class: "text-center" }, y = { class: "text-sm" }, b = 255, x = 6048e5, S = /* @__PURE__ */ a({
+}, y = { class: "text-center" }, b = { class: "text-sm" }, x = 255, S = 6048e5, C = /* @__PURE__ */ o({
 	__name: "page",
-	setup(a) {
-		let S = o("pluginApi"), C = S.user, w = S.$fetch, T = d([]), E = d(!1), D = d(!1), O = d(""), k = d(!1), A = d(""), j = d(""), M = d(null), N = d(""), P = d(""), F = d(null), I = d(null), L = t(() => T.value.find((e) => e.id === M.value) || null), R = t(() => {
-			let e = L.value;
-			return e ? !e.updated_at || N.value !== e.title || P.value !== e.content : !1;
-		}), Oe = (document.documentElement.lang || "ko").toLowerCase().startsWith("en") ? {
-			title: "Notes",
-			new: "New note",
-			loading: "Loading...",
-			retry: "Try again",
-			empty: "No notes",
-			unsaved: "Not saved",
-			noTitle: "(Untitled)",
-			noContent: "(Empty)",
-			close: "Close",
-			conflict: "This note was changed elsewhere. Load the latest version or overwrite it with your edits.",
-			takeServer: "Load latest",
-			overwrite: "Overwrite with my edits",
-			titlePh: "Title",
-			saveAsNew: "Save as new note",
-			saving: "Saving...",
-			save: "Save",
-			saved: "Saved",
-			remove: "Delete",
-			contentPh: "Enter text...",
-			pick: "Select a note or create a new one",
-			done: "Saved.",
-			doneNew: "Saved as a new note.",
-			restored: "Unsaved edits were restored. Review and save them.",
-			restoredDeleted: "Edits of a note deleted on the server were restored. Save it as a new note to keep it.",
-			askDiscard: "You have unsaved edits. Discard them and continue?",
-			askTake: "Discard your edits and load the latest version?",
-			askDelete: "Delete this note?",
-			"act.list": "load notes",
-			"act.create": "create the note",
-			"act.save": "save",
-			"act.delete": "delete the note",
-			"e.401": "Could not {a}: your sign-in has expired. Your edits are kept in this browser and restored after you sign in again.",
-			"e.403": "Could not {a}: you do not have permission.",
-			"e.404": "Could not {a}: the note was already deleted.",
-			"e.409": "Could not {a}: the note was changed elsewhere first.",
-			"e.422": "Could not {a}: the text is too long or contains invalid characters.",
-			"e.429": "Could not {a}: too many requests. Try again later.",
-			"e.5xx": "Could not {a} because of a server error. Try again later.",
-			"e.net": "Could not {a} because of a network error. Check your connection and try again."
-		} : {
+	setup(o) {
+		let C = s("pluginApi"), w = C.user, T = C.$fetch, E = f([]), D = f(!1), O = f(!1), k = f(""), A = f(!1), j = f(""), M = f(""), N = f(null), P = f(""), F = f(""), I = f(null), L = f(null), R = t(() => E.value.find((e) => e.id === N.value) || null), z = t(() => {
+			let e = R.value;
+			return e ? !e.updated_at || P.value !== e.title || F.value !== e.content : !1;
+		}), De = {
 			title: "메모",
 			new: "새 메모",
 			loading: "로딩 중...",
@@ -113,190 +76,230 @@ var te = {
 			"e.429": "요청이 너무 많아 {a}하지 못했습니다. 잠시 후 다시 시도하십시오.",
 			"e.5xx": "서버 오류로 {a}하지 못했습니다. 잠시 후 다시 시도하십시오.",
 			"e.net": "네트워크 오류로 {a}하지 못했습니다. 연결을 확인한 후 다시 시도하십시오."
-		}, z = (e, t = "") => (Oe[e] ?? e).replace("{a}", t);
-		function B(e) {
+		}, Oe = {
+			title: "Notes",
+			new: "New note",
+			loading: "Loading...",
+			retry: "Try again",
+			empty: "No notes",
+			unsaved: "Not saved",
+			noTitle: "(Untitled)",
+			noContent: "(Empty)",
+			close: "Close",
+			conflict: "This note was changed elsewhere. Load the latest version or overwrite it with your edits.",
+			takeServer: "Load latest",
+			overwrite: "Overwrite with my edits",
+			titlePh: "Title",
+			saveAsNew: "Save as new note",
+			saving: "Saving...",
+			save: "Save",
+			saved: "Saved",
+			remove: "Delete",
+			contentPh: "Enter text...",
+			pick: "Select a note or create a new one",
+			done: "Saved.",
+			doneNew: "Saved as a new note.",
+			restored: "Unsaved edits were restored. Review and save them.",
+			restoredDeleted: "Edits of a note deleted on the server were restored. Save it as a new note to keep it.",
+			askDiscard: "You have unsaved edits. Discard them and continue?",
+			askTake: "Discard your edits and load the latest version?",
+			askDelete: "Delete this note?",
+			"act.list": "load notes",
+			"act.create": "create the note",
+			"act.save": "save",
+			"act.delete": "delete the note",
+			"e.401": "Could not {a}: your sign-in has expired. Your edits are kept in this browser and restored after you sign in again.",
+			"e.403": "Could not {a}: you do not have permission.",
+			"e.404": "Could not {a}: the note was already deleted.",
+			"e.409": "Could not {a}: the note was changed elsewhere first.",
+			"e.422": "Could not {a}: the text is too long or contains invalid characters.",
+			"e.429": "Could not {a}: too many requests. Try again later.",
+			"e.5xx": "Could not {a} because of a server error. Try again later.",
+			"e.net": "Could not {a} because of a network error. Check your connection and try again."
+		}, B = (e, t = "") => (((document.documentElement.lang || "ko").toLowerCase().startsWith("en") ? Oe : De)[e] ?? e).replace("{a}", t);
+		function V(e) {
 			return e?.statusCode ?? e?.status ?? e?.response?.status;
 		}
-		function V(e) {
+		function H(e) {
 			let t = e?.data?.detail;
 			return typeof t == "string" ? t : t && typeof t.message == "string" ? t.message : "";
 		}
-		function H(e, t) {
-			let n = B(e), r = z(`act.${t}`);
-			return n === 401 ? z("e.401", r) : n === 403 ? V(e) || z("e.403", r) : n === 404 ? z("e.404", r) : n === 409 ? V(e) || z("e.409", r) : z(n === 413 || n === 422 ? "e.422" : n === 429 ? "e.429" : n && n >= 500 ? "e.5xx" : "e.net", r);
-		}
-		function U() {
-			let e = C.value?.id;
-			return e ? `sample-notes:draft:${e}` : null;
+		function U(e, t) {
+			let n = V(e), r = B(`act.${t}`);
+			return n === 401 ? B("e.401", r) : n === 403 ? H(e) || B("e.403", r) : n === 404 ? B("e.404", r) : n === 409 ? H(e) || B("e.409", r) : B(n === 413 || n === 422 ? "e.422" : n === 429 ? "e.429" : n && n >= 500 ? "e.5xx" : "e.net", r);
 		}
 		function W() {
-			let e = U();
+			let e = w.value?.id;
+			return e ? `sample-notes:draft:${e}` : null;
+		}
+		function G() {
+			let e = W();
 			if (e) try {
-				R.value && M.value ? localStorage.setItem(e, JSON.stringify({
-					id: M.value,
-					title: N.value,
-					content: P.value,
-					base: F.value,
+				z.value && N.value ? localStorage.setItem(e, JSON.stringify({
+					id: N.value,
+					title: P.value,
+					content: F.value,
+					base: I.value,
 					saved_at: Date.now()
 				})) : localStorage.removeItem(e);
 			} catch {}
 		}
 		function ke() {
-			let e = U();
+			let e = W();
 			if (!e) return null;
 			try {
 				let t = localStorage.getItem(e);
 				if (!t) return null;
 				let n = JSON.parse(t);
-				return !n || typeof n.id != "string" || !n.saved_at || Date.now() - n.saved_at > x ? (localStorage.removeItem(e), null) : n;
+				return !n || typeof n.id != "string" || !n.saved_at || Date.now() - n.saved_at > S ? (localStorage.removeItem(e), null) : n;
 			} catch {
 				return null;
 			}
 		}
-		let G = null;
-		g([N, P], () => {
-			G && clearTimeout(G), G = setTimeout(W, 400);
+		let K = null;
+		g([P, F], () => {
+			K && clearTimeout(K), K = setTimeout(G, 400);
 		});
-		async function K() {
-			E.value = !0, O.value = "";
+		async function q() {
+			D.value = !0, k.value = "";
 			try {
-				let e = await w("/api/plugins/notes");
-				T.value = e.notes, D.value = !0, Ae();
+				let e = await T("/api/plugins/notes");
+				E.value = e.notes, O.value = !0, Ae();
 			} catch (e) {
-				O.value = H(e, "list");
+				k.value = U(e, "list");
 			} finally {
-				E.value = !1;
+				D.value = !1;
 			}
 		}
 		function Ae() {
-			if (M.value) return;
+			if (N.value) return;
 			let e = ke();
 			if (!e) return;
-			let t = T.value.find((t) => t.id === e.id);
-			t ? t.title === e.title && t.content === e.content ? W() : (M.value = t.id, N.value = e.title, P.value = e.content, F.value = e.base ?? t.updated_at, j.value = z("restored")) : (T.value.unshift({
+			let t = E.value.find((t) => t.id === e.id);
+			t ? t.title === e.title && t.content === e.content ? G() : (N.value = t.id, P.value = e.title, F.value = e.content, I.value = e.base ?? t.updated_at, M.value = B("restored")) : (E.value.unshift({
 				id: e.id,
 				title: e.title,
 				content: e.content,
 				created_at: "",
 				updated_at: ""
-			}), M.value = e.id, N.value = e.title, P.value = e.content, F.value = null, j.value = z("restoredDeleted"));
+			}), N.value = e.id, P.value = e.title, F.value = e.content, I.value = null, M.value = B("restoredDeleted"));
 		}
-		function q() {
-			return !R.value || confirm(z("askDiscard"));
+		function J() {
+			return !z.value || confirm(B("askDiscard"));
 		}
-		function J(e) {
-			M.value = e.id, N.value = e.title, P.value = e.content, F.value = e.updated_at, I.value = null, A.value = "", j.value = "";
+		function Y(e) {
+			N.value = e.id, P.value = e.title, F.value = e.content, I.value = e.updated_at, L.value = null, j.value = "", M.value = "";
 		}
 		function je(e) {
-			e.id !== M.value && q() && J(e);
+			e.id !== N.value && J() && Y(e);
 		}
-		async function Y() {
-			if (q()) {
-				k.value = !0, A.value = "";
+		async function Me() {
+			if (J()) {
+				A.value = !0, j.value = "";
 				try {
-					let e = await w("/api/plugins/notes", {
+					let e = await T("/api/plugins/notes", {
 						method: "POST",
 						body: {
-							title: z("new"),
+							title: B("new"),
 							content: ""
 						}
 					});
-					T.value.unshift(e), J(e);
+					E.value.unshift(e), Y(e);
 				} catch (e) {
-					A.value = H(e, "create");
+					j.value = U(e, "create");
 				} finally {
-					k.value = !1;
+					A.value = !1;
 				}
 			}
 		}
 		function X(e) {
-			let t = T.value.findIndex((t) => t.id === e.id);
-			t >= 0 ? T.value[t] = e : T.value.unshift(e);
+			let t = E.value.findIndex((t) => t.id === e.id);
+			t >= 0 ? E.value[t] = e : E.value.unshift(e);
 		}
 		function Z(e) {
-			T.value = T.value.filter((t) => t.id !== e);
+			E.value = E.value.filter((t) => t.id !== e);
 		}
 		async function Q(e = !1) {
-			if (!M.value) return;
-			let t = M.value;
-			k.value = !0, A.value = "", j.value = "";
+			if (!N.value) return;
+			let t = N.value;
+			A.value = !0, j.value = "", M.value = "";
 			try {
 				let n = {
-					title: N.value,
-					content: P.value
-				}, r = e && I.value ? I.value.updated_at : F.value;
+					title: P.value,
+					content: F.value
+				}, r = e && L.value ? L.value.updated_at : I.value;
 				r && (n.base_updated_at = r);
-				let i = await w(`/api/plugins/notes/${t}`, {
+				let i = await T(`/api/plugins/notes/${t}`, {
 					method: "PATCH",
 					body: n
 				});
-				X(i), M.value === t && (F.value = i.updated_at), I.value = null, j.value = z("done"), W();
+				X(i), N.value === t && (I.value = i.updated_at), L.value = null, M.value = B("done"), G();
 			} catch (e) {
-				let n = B(e);
-				n === 409 && e?.data?.detail?.current ? I.value = e.data.detail.current : n === 404 && (Z(t), T.value.unshift({
+				let n = V(e);
+				n === 409 && e?.data?.detail?.current ? L.value = e.data.detail.current : n === 404 && (Z(t), E.value.unshift({
 					id: t,
-					title: N.value,
-					content: P.value,
+					title: P.value,
+					content: F.value,
 					created_at: "",
 					updated_at: ""
-				}), F.value = null), A.value = H(e, "save"), W();
+				}), I.value = null), j.value = U(e, "save"), G();
 			} finally {
-				k.value = !1;
+				A.value = !1;
 			}
 		}
-		async function Me() {
-			let e = M.value;
-			k.value = !0, A.value = "";
+		async function Ne() {
+			let e = N.value;
+			A.value = !0, j.value = "";
 			try {
-				let t = await w("/api/plugins/notes", {
+				let t = await T("/api/plugins/notes", {
 					method: "POST",
 					body: {
-						title: N.value,
-						content: P.value
+						title: P.value,
+						content: F.value
 					}
 				});
-				e && Z(e), T.value.unshift(t), J(t), j.value = z("doneNew"), W();
+				e && Z(e), E.value.unshift(t), Y(t), M.value = B("doneNew"), G();
 			} catch (e) {
-				A.value = H(e, "save");
+				j.value = U(e, "save");
 			} finally {
-				k.value = !1;
+				A.value = !1;
 			}
 		}
-		function Ne() {
-			I.value && confirm(z("askTake")) && (X(I.value), J(I.value), W());
+		function Pe() {
+			L.value && confirm(B("askTake")) && (X(L.value), Y(L.value), G());
 		}
-		async function Pe(e) {
-			if (confirm(z("askDelete"))) {
-				A.value = "";
+		async function Fe(e) {
+			if (confirm(B("askDelete"))) {
+				j.value = "";
 				try {
-					await w(`/api/plugins/notes/${e}`, { method: "DELETE" });
+					await T(`/api/plugins/notes/${e}`, { method: "DELETE" });
 				} catch (e) {
-					if (B(e) !== 404) {
-						A.value = H(e, "delete");
+					if (V(e) !== 404) {
+						j.value = U(e, "delete");
 						return;
 					}
 				}
-				Z(e), M.value === e && (M.value = null, N.value = "", P.value = "", F.value = null, I.value = null, W());
+				Z(e), N.value === e && (N.value = null, P.value = "", F.value = "", I.value = null, L.value = null, G());
 			}
 		}
 		function $(e) {
-			R.value && (W(), e.preventDefault(), e.returnValue = "");
+			z.value && (G(), e.preventDefault(), e.returnValue = "");
 		}
-		return l(() => {
+		return u(() => {
 			window.addEventListener("beforeunload", $);
-		}), c(() => {
-			window.removeEventListener("beforeunload", $), G && clearTimeout(G), W();
-		}), g(C, (e) => {
-			e && !D.value && !E.value && K();
-		}, { immediate: !0 }), (t, a) => m(C) ? (u(), r("div", te, [
+		}), l(() => {
+			window.removeEventListener("beforeunload", $), K && clearTimeout(K), G();
+		}), g(w, (e) => {
+			e && !O.value && !D.value && q();
+		}, { immediate: !0 }), (t, o) => ee(w) ? (d(), r("div", v, [
 			n(" 사이드바: 메모 목록 "),
-			i("div", ne, [i("div", re, [i("h2", ie, p(z("title")), 1), i("button", {
-				onClick: Y,
-				disabled: k.value,
-				title: z("new"),
-				"aria-label": z("new"),
+			i("div", te, [i("div", ne, [i("h2", re, m(B("title")), 1), i("button", {
+				onClick: Me,
+				disabled: A.value,
+				title: B("new"),
+				"aria-label": B("new"),
 				class: "w-7 h-7 rounded-md flex items-center justify-center hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
-			}, [...a[6] ||= [i("svg", {
+			}, [...o[6] ||= [i("svg", {
 				xmlns: "http://www.w3.org/2000/svg",
 				viewBox: "0 0 24 24",
 				fill: "none",
@@ -315,70 +318,70 @@ var te = {
 				y1: "12",
 				x2: "19",
 				y2: "12"
-			})], -1)]], 8, ae)]), i("div", oe, [E.value ? (u(), r("div", se, p(z("loading")), 1)) : O.value ? (u(), r("div", ce, [i("p", le, p(O.value), 1), i("button", {
-				onClick: K,
+			})], -1)]], 8, ie)]), i("div", ae, [D.value ? (d(), r("div", oe, m(B("loading")), 1)) : k.value ? (d(), r("div", se, [i("p", ce, m(k.value), 1), i("button", {
+				onClick: q,
 				class: "mt-2 px-3 py-1 text-xs font-medium rounded-md border hover:bg-accent transition-colors"
-			}, p(z("retry")), 1)])) : T.value.length === 0 ? (u(), r("div", ue, p(z("empty")), 1)) : (u(!0), r(e, { key: 3 }, f(T.value, (e) => (u(), r("button", {
+			}, m(B("retry")), 1)])) : E.value.length === 0 ? (d(), r("div", le, m(B("empty")), 1)) : (d(!0), r(e, { key: 3 }, p(E.value, (e) => (d(), r("button", {
 				key: e.id,
 				onClick: (t) => je(e),
-				class: s(["w-full text-left px-3 py-2.5 border-b text-sm transition-colors", M.value === e.id ? "bg-accent" : "hover:bg-accent/50"])
-			}, [i("div", fe, [M.value === e.id && R.value ? (u(), r("span", {
+				class: c(["w-full text-left px-3 py-2.5 border-b text-sm transition-colors", N.value === e.id ? "bg-accent" : "hover:bg-accent/50"])
+			}, [i("div", de, [N.value === e.id && z.value ? (d(), r("span", {
 				key: 0,
 				class: "text-primary",
-				title: z("unsaved")
-			}, "● ", 8, pe)) : n("v-if", !0), ee(p(e.title || z("noTitle")), 1)]), i("div", me, p(e.content?.substring(0, 50) || z("noContent")), 1)], 10, de))), 128))])]),
+				title: B("unsaved")
+			}, "● ", 8, fe)) : n("v-if", !0), a(m(e.title || B("noTitle")), 1)]), i("div", pe, m(e.content?.substring(0, 50) || B("noContent")), 1)], 10, ue))), 128))])]),
 			n(" 편집기 "),
-			i("div", he, [
-				A.value || j.value ? (u(), r("div", {
+			i("div", me, [
+				j.value || M.value ? (d(), r("div", {
 					key: 0,
-					class: s(["px-3 py-2 border-b text-sm flex items-center gap-2", A.value ? "text-destructive" : "text-muted-foreground"]),
-					role: A.value ? "alert" : "status"
-				}, [i("span", _e, p(A.value || j.value), 1), A.value ? (u(), r("button", {
+					class: c(["px-3 py-2 border-b text-sm flex items-center gap-2", j.value ? "text-destructive" : "text-muted-foreground"]),
+					role: j.value ? "alert" : "status"
+				}, [i("span", ge, m(j.value || M.value), 1), j.value ? (d(), r("button", {
 					key: 0,
-					onClick: a[0] ||= (e) => A.value = "",
+					onClick: o[0] ||= (e) => j.value = "",
 					class: "text-xs underline"
-				}, p(z("close")), 1)) : n("v-if", !0)], 10, ge)) : n("v-if", !0),
-				I.value ? (u(), r("div", ve, [
-					i("span", ye, p(z("conflict")), 1),
+				}, m(B("close")), 1)) : n("v-if", !0)], 10, he)) : n("v-if", !0),
+				L.value ? (d(), r("div", _e, [
+					i("span", ve, m(B("conflict")), 1),
 					i("button", {
-						onClick: Ne,
+						onClick: Pe,
 						class: "px-2 py-1 text-xs rounded-md border hover:bg-background"
-					}, p(z("takeServer")), 1),
+					}, m(B("takeServer")), 1),
 					i("button", {
-						onClick: a[1] ||= (e) => Q(!0),
-						disabled: k.value,
+						onClick: o[1] ||= (e) => Q(!0),
+						disabled: A.value,
 						class: "px-2 py-1 text-xs rounded-md border hover:bg-background"
-					}, p(z("overwrite")), 9, be)
+					}, m(B("overwrite")), 9, ye)
 				])) : n("v-if", !0),
-				L.value ? (u(), r("div", xe, [i("div", Se, [
+				R.value ? (d(), r("div", be, [i("div", xe, [
 					_(i("input", {
 						autocomplete: "off",
-						"onUpdate:modelValue": a[2] ||= (e) => N.value = e,
-						maxlength: b,
-						placeholder: z("titlePh"),
-						class: "flex-1 bg-transparent border-none text-lg font-semibold focus:outline-none"
-					}, null, 8, Ce), [[h, N.value]]),
-					L.value.updated_at ? (u(), r("button", {
+						"onUpdate:modelValue": o[2] ||= (e) => P.value = e,
+						maxlength: x,
+						placeholder: B("titlePh"),
+						class: "flex-1 min-w-0 bg-transparent border-none text-lg font-semibold focus:outline-none"
+					}, null, 8, Se), [[h, P.value]]),
+					R.value.updated_at ? (d(), r("button", {
 						key: 1,
-						onClick: a[3] ||= (e) => Q(),
-						disabled: k.value,
-						class: "px-3 py-1.5 text-sm font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
-					}, p(k.value ? z("saving") : R.value ? z("save") : z("saved")), 9, Te)) : (u(), r("button", {
+						onClick: o[3] ||= (e) => Q(),
+						disabled: A.value,
+						class: "shrink-0 whitespace-nowrap px-3 py-1.5 text-sm font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
+					}, m(A.value ? B("saving") : z.value ? B("save") : B("saved")), 9, we)) : (d(), r("button", {
 						key: 0,
-						onClick: Me,
-						disabled: k.value,
-						class: "px-3 py-1.5 text-sm font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
-					}, p(z("saveAsNew")), 9, we)),
+						onClick: Ne,
+						disabled: A.value,
+						class: "shrink-0 whitespace-nowrap px-3 py-1.5 text-sm font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
+					}, m(B("saveAsNew")), 9, Ce)),
 					i("button", {
-						onClick: a[4] ||= (e) => Pe(L.value.id),
-						class: "px-3 py-1.5 text-sm font-medium rounded-md border hover:bg-destructive hover:text-destructive-foreground transition-colors"
-					}, p(z("remove")), 1)
+						onClick: o[4] ||= (e) => Fe(R.value.id),
+						class: "shrink-0 whitespace-nowrap px-3 py-1.5 text-sm font-medium rounded-md border hover:bg-destructive hover:text-destructive-foreground transition-colors"
+					}, m(B("remove")), 1)
 				]), _(i("textarea", {
 					autocomplete: "off",
-					"onUpdate:modelValue": a[5] ||= (e) => P.value = e,
-					placeholder: z("contentPh"),
+					"onUpdate:modelValue": o[5] ||= (e) => F.value = e,
+					placeholder: B("contentPh"),
 					class: "flex-1 p-4 bg-transparent resize-none focus:outline-none text-sm leading-relaxed"
-				}, null, 8, Ee), [[h, P.value]])])) : (u(), r("div", De, [i("div", v, [a[7] ||= i("svg", {
+				}, null, 8, Te), [[h, F.value]])])) : (d(), r("div", Ee, [i("div", y, [o[7] ||= i("svg", {
 					xmlns: "http://www.w3.org/2000/svg",
 					viewBox: "0 0 24 24",
 					fill: "none",
@@ -387,10 +390,10 @@ var te = {
 					"stroke-linecap": "round",
 					"stroke-linejoin": "round",
 					class: "h-12 w-12 mx-auto mb-3 opacity-40"
-				}, [i("path", { d: "M12 20h9 M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" })], -1), i("p", y, p(z("pick")), 1)])]))
+				}, [i("path", { d: "M12 20h9 M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" })], -1), i("p", b, m(B("pick")), 1)])]))
 			])
 		])) : n("v-if", !0);
 	}
 });
 //#endregion
-export { S as default };
+export { C as default };

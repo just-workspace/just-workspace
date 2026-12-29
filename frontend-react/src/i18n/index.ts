@@ -73,6 +73,11 @@ export function setMessages(code: string, msgs: Messages) {
   if (i18next.isInitialized) i18next.addResourceBundle(code, 'translation', msgs, true, true)
 }
 
+/** 표시 언어를 <html lang> 에도 반영한다 — 화면 읽기 프로그램과 플러그인 번들이 이 값으로 언어를 판정한다 */
+function applyDocumentLang(code: string) {
+  if (typeof document !== 'undefined') document.documentElement.lang = code
+}
+
 let initPromise: Promise<void> | null = null
 /** 앱 시작 시 1회 호출(main.tsx). 현재 언어 메시지 수신 후 완료. */
 export function initI18n(code = detectLocale()): Promise<void> {
@@ -88,6 +93,7 @@ export function initI18n(code = detectLocale()): Promise<void> {
     await ensureMessages(code)
     if (messages[code]) i18next.addResourceBundle(code, 'translation', messages[code], true, true)
     writeCookie(LOCALE_COOKIE, code)
+    applyDocumentLang(code)
   })()
   return initPromise
 }
@@ -167,6 +173,7 @@ export async function setLocale(code: string): Promise<void> {
   if (!LOCALES.some(l => l.code === code)) return
   await ensureMessages(code)
   writeCookie(LOCALE_COOKIE, code)
+  applyDocumentLang(code)
   await i18next.changeLanguage(code)
 }
 

@@ -129,8 +129,10 @@ const EN: Record<string, string> = {
   'e.5xx': 'Could not {a} because of a server error. Try again later.',
   'e.net': 'Could not {a} because of a network error. Check your connection and try again.',
 }
-const dict = (document.documentElement.lang || 'ko').toLowerCase().startsWith('en') ? EN : KO
-const t = (key: string, a = '') => (dict[key] ?? key).replace('{a}', a)
+const t = (key: string, a = '') => {
+  const dict = (document.documentElement.lang || 'ko').toLowerCase().startsWith('en') ? EN : KO
+  return (dict[key] ?? key).replace('{a}', a)
+}
 
 // ─── 오류 문구 ───
 
@@ -423,7 +425,7 @@ watch(user, (v) => {
 <template>
   <div v-if="user" class="h-full flex">
     <!-- 사이드바: 메모 목록 -->
-    <div class="w-64 border-r flex flex-col bg-card">
+    <div class="w-64 shrink-0 border-r flex flex-col bg-card" style="max-width: 40vw">
       <div class="p-3 border-b flex items-center justify-between">
         <h2 class="font-semibold text-sm">{{ t('title') }}</h2>
         <button
@@ -477,7 +479,7 @@ watch(user, (v) => {
     </div>
 
     <!-- 편집기 -->
-    <div class="flex-1 flex flex-col">
+    <div class="flex-1 min-w-0 flex flex-col">
       <div v-if="error || notice" class="px-3 py-2 border-b text-sm flex items-center gap-2"
            :class="error ? 'text-destructive' : 'text-muted-foreground'"
            :role="error ? 'alert' : 'status'">
@@ -495,13 +497,13 @@ watch(user, (v) => {
             v-model="editTitle"
             :maxlength="TITLE_MAX"
             :placeholder="t('titlePh')"
-            class="flex-1 bg-transparent border-none text-lg font-semibold focus:outline-none"
+            class="flex-1 min-w-0 bg-transparent border-none text-lg font-semibold focus:outline-none"
           />
           <button
             v-if="!selectedNote.updated_at"
             @click="saveAsNew"
             :disabled="saving"
-            class="px-3 py-1.5 text-sm font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
+            class="shrink-0 whitespace-nowrap px-3 py-1.5 text-sm font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
           >
             {{ t('saveAsNew') }}
           </button>
@@ -509,13 +511,13 @@ watch(user, (v) => {
             v-else
             @click="saveNote()"
             :disabled="saving"
-            class="px-3 py-1.5 text-sm font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
+            class="shrink-0 whitespace-nowrap px-3 py-1.5 text-sm font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
           >
             {{ saving ? t('saving') : (dirty ? t('save') : t('saved')) }}
           </button>
           <button
             @click="deleteNote(selectedNote!.id)"
-            class="px-3 py-1.5 text-sm font-medium rounded-md border hover:bg-destructive hover:text-destructive-foreground transition-colors"
+            class="shrink-0 whitespace-nowrap px-3 py-1.5 text-sm font-medium rounded-md border hover:bg-destructive hover:text-destructive-foreground transition-colors"
           >
             {{ t('remove') }}
           </button>

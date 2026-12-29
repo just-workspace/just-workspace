@@ -2702,6 +2702,7 @@
       "savedToDrafts": "임시보관함에 저장했습니다",
       "savedToDraftsNoAttachments": "임시보관함에 저장했습니다 — 첨부 파일은 임시 저장되지 않으니 보낼 때 다시 첨부하십시오",
       "draftSaveFailed": "임시 저장에 실패했습니다",
+      "closeWithoutSaving": "저장하지 않고 닫기",
       "discardConfirm": "작성 중인 내용을 버리시겠습니까? 임시 보관 메일도 삭제됩니다.",
       "discardTitle": "메일 버리기",
       "inlineReply": "인라인 답장",

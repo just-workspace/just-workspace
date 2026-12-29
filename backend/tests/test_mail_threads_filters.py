@@ -328,6 +328,20 @@ def test_insert_signature_single_and_before_quote():
 
 
 @pytest.mark.asyncio
+async def test_draft_builtin_account_id(db_session):
+    user = await _seed_user(db_session, "00000000-0000-4000-8000-000000000001")
+    account_id = f"builtin-{user.id}"
+    # SQLite 는 VARCHAR 길이를 강제하지 않으므로 모델 선언도 확인한다.
+    assert MailDraft.__table__.c.account_id.type.length == 64
+    saved = await mail_router.save_draft(
+        body=DraftSave(account_id=account_id, body_text="본문"), user=user, db=db_session,
+    )
+    draft = await mail_router.get_draft(draft_id=saved.id, user=user, db=db_session)
+    assert draft.account_id == account_id
+    assert draft.body_text == "본문"
+
+
+@pytest.mark.asyncio
 async def test_draft_response_has_clean_body(db_session):
     user = await _seed_user(db_session)
     db_session.add(MailSignature(user_id=user.id, name="기본", html_content="<p>홍길동</p>"))

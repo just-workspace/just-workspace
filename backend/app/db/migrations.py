@@ -9,13 +9,13 @@
 단계는 **반복 실행해도 결과가 동일해야 한다.** 신규 설치는 현재 모델로 테이블을 생성한 뒤(기준선) 모든 단계를
 순서대로 거치므로, 단계가 추가하려는 컬럼이 이미 존재할 수 있다. 아래 헬퍼는 전부 이 조건을 충족한다.
 
-    async def _0007_user_title(conn):
+    async def _0008_user_title(conn):
         await add_column(conn, "users", "title")            # 모델에 선언된 컬럼을 그대로 더한다
         await run_sql(conn, "CREATE INDEX IF NOT EXISTS ix_users_title ON users(title)")
 
     STEPS = (
         ...,
-        Step(7, "users.title 추가", _0007_user_title),
+        Step(8, "users.title 추가", _0008_user_title),
     )
 
 - 단계 하나는 한 트랜잭션이다(PostgreSQL 은 DDL 도 롤백한다). 실패하면 해당 단계는 전부 롤백되고
@@ -192,10 +192,23 @@ async def _0006_thread_channel_cleanup(conn: AsyncConnection) -> None:
         await run_sql(conn, sql)
 
 
+async def _0007_mail_drafts_account_id(conn: AsyncConnection) -> None:
+    """mail_drafts.account_id 를 VARCHAR(64)로 — 내장 사서함 계정 ID('builtin-<UUID>', 44자)의 초안 저장이
+    길이 초과로 실패하던 결함. 이미 64 이상이면 그대로 둔다(신규 설치는 모델 선언으로 64)."""
+    await run_sql(conn, (
+        "DO $$ BEGIN "
+        "IF (SELECT character_maximum_length FROM information_schema.columns "
+        "WHERE table_schema = current_schema() AND table_name = 'mail_drafts' AND column_name = 'account_id') < 64 THEN "
+        "ALTER TABLE mail_drafts ALTER COLUMN account_id TYPE VARCHAR(64); "
+        "END IF; END $$"
+    ))
+
+
 STEPS: tuple[Step, ...] = (
     Step(2, "개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 DB 로", _0002_state_out_of_redis),
     Step(3, "SCIM 내보내기 대상·대응표", _0003_scim_push),
     Step(4, "AI 연결 레지스트리·대화별 모델, 기존 단일 제공자 설정을 연결로 이전", _0004_ai_connections),
     Step(5, "file_index 색인 시각 순 인덱스", _0005_file_index_indexed_at),
     Step(6, "다른 채널 스레드에 연결된 답글·팔로우 정리", _0006_thread_channel_cleanup),
+    Step(7, "mail_drafts.account_id VARCHAR(64)", _0007_mail_drafts_account_id),
 )

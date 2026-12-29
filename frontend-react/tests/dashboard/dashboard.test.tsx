@@ -27,6 +27,7 @@ const { DashboardToday } = await import('~/components/dashboard/DashboardToday')
 const { DashboardGitActivity } = await import('~/components/dashboard/DashboardGitActivity')
 const { DashboardFocus } = await import('~/components/dashboard/DashboardFocus')
 const { DashboardContinue, fileKind } = await import('~/components/dashboard/DashboardContinue')
+const { DashboardLater } = await import('~/components/dashboard/DashboardLater')
 const { DashboardStart, loadStart, startStore, visibleItems } = await import('~/components/dashboard/DashboardStart')
 const { briefChips, issueText } = await import('~/components/dashboard/DashboardBriefing')
 const { DashboardHome, dashPadding } = await import('~/components/dashboard/DashboardHome')
@@ -219,6 +220,40 @@ describe('이어서 하기', () => {
     expect(fileKind('a.jwdoc')).toMatchObject({ kind: 'doc', label: 'a', icon: 'file-text' })
     expect(fileKind('b.xlsx')).toMatchObject({ kind: 'file', icon: 'file-sheet', cls: 'text-success' })
     expect(fileKind('c', true).kind).toBe('folder')
+  })
+})
+
+describe('나중에 볼 것', () => {
+  it('모든 탭이 실패하면 카드 오류로 보고하고 한 탭만 복구해도 그 목록을 표시한다', async () => {
+    api.routes['/api/chat/saved'] = api.routes['/api/chat/threads'] = () => { throw new Error() }
+    const { ui, report } = withCtx(<DashboardLater />)
+    renderIn(ui)
+    await screen.findByText(t('dashboard.d17.later.loadFailed'))
+    expect(report).toHaveBeenLastCalledWith('later', 'error', undefined)
+    api.routes['/api/chat/saved'] = () => ({ items: [{ id: 'm1', content: '저장한 글', channel_id: 'c1', created_at: null }] })
+    fireEvent.click(screen.getByRole('button', { name: t('common.retry') }))
+    await screen.findByText('저장한 글')
+    expect(report).toHaveBeenLastCalledWith('later', 'ready', undefined)
+    fireEvent.click(screen.getByRole('tab', { name: t('dashboard.d17.later.threads') }))
+    expect(screen.getByText(t('dashboard.d17.later.loadFailed'))).toBeTruthy()
+  })
+
+  it('저장 탭 실패와 스레드 빈 목록을 구별하고 재시도까지 모두 비어야 빈 카드로 보고한다', async () => {
+    api.routes['/api/chat/saved'] = () => { throw new Error() }
+    api.routes['/api/chat/threads'] = () => ({ items: [] })
+    const { ui, report } = withCtx(<DashboardLater />)
+    renderIn(ui)
+    await screen.findByText(t('dashboard.d17.later.loadFailed'))
+    expect(report).toHaveBeenLastCalledWith('later', 'ready', undefined)
+    fireEvent.click(screen.getByRole('tab', { name: t('dashboard.d17.later.threads') }))
+    expect(screen.getByText(t('dashboard.d17.later.emptyThreads'))).toBeTruthy()
+    expect(screen.queryByRole('button', { name: t('common.retry') })).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: t('dashboard.d17.later.saved') }))
+    api.routes['/api/chat/saved'] = () => ({ items: [] })
+    fireEvent.click(screen.getByRole('button', { name: t('common.retry') }))
+    await screen.findByText(t('dashboard.d17.later.emptySaved'))
+    expect(report).toHaveBeenLastCalledWith('later', 'empty', undefined)
+    expect(api.calls.map(c => c.url)).toEqual(['/api/chat/saved', '/api/chat/threads', '/api/chat/saved'])
   })
 })
 

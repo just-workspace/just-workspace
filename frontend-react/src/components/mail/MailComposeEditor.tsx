@@ -4,11 +4,11 @@
  *  toolbar="mobile"  : 본문 아래 48 줄 — Aa · B · I · 글머리 · 링크 … toolbarEnd(서명)
  *  toolbar="none"    : 툴바 없음(인라인 답장 — Aa 로 desktop 툴바 표시)
  * v-model:html / v-model:text → html·onUpdateHtml / text·onUpdateText (편집기는 값을 출력만 하며, 입력 값은 initialContent 로 전달).
- * ref: { focus, setContent }
+ * ref: { focus, setContent, getBody }
  * TipTap v3: setContent(content, { emitUpdate }) 시그니처. 플레이스홀더는 @tiptap/extensions.
  */
 import { useEffect, useImperativeHandle, useRef, type ReactNode, type Ref } from 'react'
-import { useEditor, EditorContent } from '@tiptap/react'
+import { useEditor, EditorContent, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
 import { Placeholder } from '@tiptap/extensions'
@@ -29,6 +29,8 @@ export interface MailComposeEditorHandle {
   focus: () => void
   /** 본문 전체 교체(update 이벤트 발생) */
   setContent: (v: string) => void
+  /** 상태 갱신을 기다리지 않고 저장·발송할 본문을 읽는다 */
+  getBody: () => { bodyHtml: string | null; bodyText: string } | undefined
 }
 
 export interface MailComposeEditorProps {
@@ -50,7 +52,7 @@ export interface MailComposeEditorProps {
   toolbarEnd?: ReactNode
   /** 루트에 추가할 클래스 */
   className?: string
-  /** { focus, setContent } */
+  /** { focus, setContent, getBody } */
   ref?: Ref<MailComposeEditorHandle | null>
 }
 
@@ -71,19 +73,33 @@ export function MailComposeEditor({
       Placeholder.configure({ placeholder: () => L.current.placeholder }),
     ],
     content: initialContent || '',
-    onUpdate: ({ editor: e }) => {
-      L.current.onUpdateHtml?.(e.isEmpty ? null : e.getHTML())
-      L.current.onUpdateText?.(e.getText({ blockSeparator: '\n' }))
-    },
+    onUpdate: ({ editor: e }) => publishBody(e),
   }, [])
 
-  // 원문 인용 등 비동기로 지연 도착하는 초기값 — 입력된 내용이 없을 때만 적용(첫 값은 건너뜀)
-  const firstInit = useRef(true)
-  useEffect(() => {
-    if (firstInit.current) { firstInit.current = false; return }
-    if (editor && initialContent && editor.isEmpty) {
-      editor.commands.setContent(initialContent, { emitUpdate: true })
+  // 문서가 그대로면 TipTap 이 지원하지 않는 표·서식까지 원문 그대로 보존한다.
+  const original = useRef({ html: initialContent, doc: editor?.state.doc })
+  function readBody(e: Editor) {
+    const { html, doc } = original.current
+    return {
+      bodyHtml: html && doc === e.state.doc ? html : e.isEmpty ? null : e.getHTML(),
+      bodyText: e.getText({ blockSeparator: '\n' }),
     }
+  }
+  function publishBody(e: Editor) {
+    const body = readBody(e)
+    L.current.onUpdateHtml?.(body.bodyHtml)
+    L.current.onUpdateText?.(body.bodyText)
+  }
+
+  // 생성 시에는 onUpdate 가 오지 않는다. 늦게 온 초기값은 빈 편집기에만 넣는다.
+  useEffect(() => {
+    if (!editor || !initialContent) return
+    if (initialContent !== original.current.html) {
+      if (!editor.isEmpty) return
+      editor.commands.setContent(initialContent, { emitUpdate: false })
+    }
+    original.current = { html: initialContent, doc: editor.state.doc }
+    publishBody(editor)
   }, [initialContent, editor])
 
   function run(fn: (c: any) => any) { const c = editor?.chain().focus(); if (c) fn(c).run() }
@@ -112,6 +128,7 @@ export function MailComposeEditor({
   useImperativeHandle(ref, () => ({
     focus: () => { editor?.commands.focus('end') },
     setContent: (v: string) => { editor?.commands.setContent(v, { emitUpdate: true }) },
+    getBody: () => editor ? readBody(editor) : undefined,
   }), [editor])
 
   // 언마운트 시 편집기 해제는 @tiptap/react useEditor 가 수행

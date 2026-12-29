@@ -1260,7 +1260,8 @@ class MailDraft(Base):
     user_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
-    account_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # 내장 사서함 계정 ID('builtin-<UUID>', 44자)도 저장한다
+    account_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     subject: Mapped[str | None] = mapped_column(String(500), nullable=True)
     to_addresses: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON
     cc_addresses: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON

@@ -2702,6 +2702,7 @@
       "savedToDrafts": "Saved to Drafts",
       "savedToDraftsNoAttachments": "Saved to Drafts — attachments aren't kept in drafts, so attach them again before sending",
       "draftSaveFailed": "Couldn't save the draft",
+      "closeWithoutSaving": "Close without saving",
       "discardConfirm": "Discard this message? The saved draft will be deleted too.",
       "discardTitle": "Discard message",
       "inlineReply": "Inline reply",

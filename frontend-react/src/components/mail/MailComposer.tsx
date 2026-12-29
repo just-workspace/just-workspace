@@ -161,7 +161,7 @@ export function MailComposer({
   onTitleRef.current = onTitle
   useEffect(() => { onTitleRef.current?.(titleText) }, [titleText])
 
-  const dirty = !!(toField.trim() || subject.trim() || bodyText.trim() || attachments.length || largeFiles.length)
+  const dirty = !!(toField.trim() || subject.trim() || bodyHtml || bodyText.trim() || attachments.length || largeFiles.length)
 
   // 타이머·언마운트·비동기 처리기가 최신 값을 읽는 참조
   const cur = useRef({ toField, ccField, bccField, subject, bodyHtml, bodyText, signatureId, draftId, attachments, largeFiles, dirty, ready, fromEmail, mode, accountId, fromName, requestReadReceipt, uploading, scheduleOpen })
@@ -213,16 +213,20 @@ export function MailComposer({
   // ─── 임시 저장 ───
   const autoSaveTimer = useRef<ReturnType<typeof setInterval> | null>(null)
   const lastSaved = useRef('')
-  function snapshot() {
-    const c = cur.current
+  function currentMessage() {
+    // 언마운트 시에는 편집기 ref 가 이미 해제되어 마지막으로 받은 본문을 쓴다.
+    return { ...cur.current, ...editorRef.current?.getBody() }
+  }
+  function snapshot(c: typeof cur.current) {
     return JSON.stringify([c.toField, c.ccField, c.bccField, c.subject, c.bodyHtml, c.bodyText, c.signatureId, c.largeFiles.map(l => l.url)])
   }
 
-  async function saveDraft(): Promise<boolean> {
-    const snap = snapshot()
-    if (snap === lastSaved.current) return true
-    const c = cur.current
-    if (!c.toField.trim() && !c.subject.trim() && !c.bodyText.trim()) return true
+  async function saveDraft(explicit = false): Promise<boolean> {
+    const c = currentMessage()
+    if (!c.ready) return false
+    const snap = snapshot(c)
+    if (!explicit && snap === lastSaved.current) return true
+    if (!c.toField.trim() && !c.subject.trim() && !c.bodyHtml && !c.bodyText.trim()) return true
     try {
       const result = await $fetch<{ id: string }>('/api/mail/drafts', {
         method: 'POST',
@@ -353,7 +357,7 @@ export function MailComposer({
   // ready 직후(다음 렌더 뒤 lastSaved·타이머·포커스)
   useEffect(() => {
     if (!ready) return
-    lastSaved.current = snapshot()
+    lastSaved.current = snapshot(currentMessage())
     autoSaveTimer.current = setInterval(() => { void saveDraft() }, 30000)
     // 플로팅 창만 즉시 입력 가능하도록 포커스 — 인라인 답장은 메일을 열 때마다 포커스를 가져가면 J/K 단축키가 차단됨
     if (variant === 'window') editorRef.current?.focus()
@@ -434,8 +438,8 @@ export function MailComposer({
   /** 발송 중 — state(sending)는 다음 렌더링에서야 갱신되어 Ctrl+Enter 연속 입력을 차단하지 못함 */
   const sendingRef = useRef(false)
   async function send(sendAt: string | null = null) {
-    if (sendingRef.current) return
-    const c = cur.current
+    if (sendingRef.current || !cur.current.ready) return
+    const c = currentMessage()
     // 업로드 중인 첨부가 누락된 채 발송되는 것을 방지
     if (c.uploading) { setError(t('mail.compose.uploadingWait', '첨부를 업로드하는 중입니다. 업로드가 완료된 뒤에 보내십시오.')); setScheduleOpen(false); return }
     const toList = parseAddresses(c.toField)
@@ -494,16 +498,20 @@ export function MailComposer({
 
   // ─── 닫기(= 임시보관함에 저장) · 버리기 ───
   async function close() {
-    finished.current = true
-    if (cur.current.dirty) {
+    if (cur.current.ready && cur.current.dirty) {
+      // 열어 둔 그대로(최초 스냅샷과 같음) 닫으면 저장하지 않는다 — 전달·답장 창을 열었다 닫기만 해도 초안이 쌓이지 않게.
       const ok = await saveDraft()
+      if (!ok && !await confirmBox(t('mail.compose.draftSaveFailed'), {
+        confirmLabel: t('mail.compose.closeWithoutSaving'), danger: true,
+      })) return
       // 초안은 첨부를 포함하지 않음(업로드 blob 은 짧은 TTL 의 임시 보관) — 첨부가 있으면 해당 사실을 안내
       if (ok && cur.current.draftId) {
         if (cur.current.attachments.length) addToast('warning', t('mail.compose.savedToDraftsNoAttachments'))
         else addToast('info', t('mail.compose.savedToDrafts'))
       }
-      else if (!ok) addToast('warning', t('mail.compose.draftSaveFailed'))
     }
+    finished.current = true
+    if (autoSaveTimer.current) { clearInterval(autoSaveTimer.current); autoSaveTimer.current = null }
     cb.current.onClose?.()
   }
   async function discard() {
@@ -532,7 +540,7 @@ export function MailComposer({
     if ((cur.current.mode === 'replyAll') !== all) toggleReplyAll()
     editorRef.current?.focus()
   }
-  useImperativeHandle(ref, () => ({ close, send: () => send(), saveDraft, setReplyAll, focus: () => editorRef.current?.focus() }))
+  useImperativeHandle(ref, () => ({ close, send: () => send(), saveDraft: () => saveDraft(true), setReplyAll, focus: () => editorRef.current?.focus() }))
 
   const accountOptions = accounts.map(a => ({ value: a.id, label: a.email }))
   function closeMenuSoon() { setTimeout(() => { setSendMenu(false) }, 150) }

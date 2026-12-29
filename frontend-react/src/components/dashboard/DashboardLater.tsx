@@ -3,7 +3,8 @@
  * "#채널 · 보낸 사람"(스레드는 "· 안 읽은 답글 n") + 시각. 헤더 개수 = 저장 수(스레드 탭은 안 읽은 스레드 수), "저장 보기 ›".
  * 서버: GET /api/chat/saved · GET /api/chat/threads (모두 본인 항목만). 둘 다 비어 있으면 빈 카드.
  */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { useDashboardTabs } from './useDashboardTabs'
 import { $fetch } from '~/lib/api'
 import { useI18n } from '~/i18n'
 import { UiErrorTile } from '~/components/ui/ErrorTile'
@@ -15,6 +16,11 @@ interface SavedMsg {
 }
 
 type Tab = 'saved' | 'threads'
+const TABS: Tab[] = ['saved', 'threads']
+
+function fetchTab(tab: Tab, limit: number) {
+  return $fetch<{ items: SavedMsg[] }>(`/api/chat/${tab}`, { params: { limit } })
+}
 
 /** 메시지 본문 한 줄(마크다운·줄바꿈 정리) */
 export function oneLine(s: string): string {
@@ -26,40 +32,24 @@ export function DashboardLater() {
   const { maxRows } = useDash()
   const limit = Math.max(3, maxRows - 2)
   const [tab, setTab] = useState<Tab>('saved')
-  const [saved, setSaved] = useState<SavedMsg[] | null>(null)
-  const [threads, setThreads] = useState<SavedMsg[] | null>(null)
-  const [error, setError] = useState(false)
+  const { data, retry, status } = useDashboardTabs(TABS, 20, fetchTab)
+  useCardStatus('later', status)
 
-  async function load() {
-    setError(false)
-    try {
-      const [s, th] = await Promise.all([
-        $fetch<{ items: SavedMsg[] }>('/api/chat/saved', { params: { limit: 20 } }),
-        $fetch<{ items: SavedMsg[] }>('/api/chat/threads', { params: { limit: 20 } }),
-      ])
-      setSaved(s.items || [])
-      setThreads(th.items || [])
-    } catch { setError(true) }
-  }
-  useEffect(() => { void load() }, [])
-  const loaded = saved != null && threads != null
-  useCardStatus('later', error ? 'error' : !loaded ? 'loading' : !saved!.length && !threads!.length ? 'empty' : 'ready')
-
-  const rows = (tab === 'saved' ? saved : threads) ?? []
-  const unreadThreads = (threads ?? []).filter(x => (x.unread_replies ?? 0) > 0).length
+  const rows = data[tab]
+  const unreadThreads = data.threads?.filter(x => (x.unread_replies ?? 0) > 0).length
   const where = (m: SavedMsg) => (m.channel_type === 'dm' ? 'DM' : `#${m.channel_name}`)
   return (
     <DashCard
       cardKey="later"
       title={t('dashboard.d17.later.title')}
-      count={tab === 'saved' ? saved?.length : unreadThreads}
+      count={tab === 'saved' ? rows?.length : unreadThreads}
       scope={{ label: t('dashboard.d17.scope'), value: tab, onChange: v => setTab(v === 'threads' ? 'threads' : 'saved'), items: [
         { value: 'saved', label: t('dashboard.d17.later.saved') }, { value: 'threads', label: t('dashboard.d17.later.threads') },
       ] }}
       link={{ label: t('dashboard.d17.later.link'), to: `/chat?view=${tab}` }}
     >
-      {error ? <UiErrorTile placement="card" title={t('dashboard.d17.later.loadFailed')} className="m-3.5" onRetry={() => { void load() }} />
-        : !loaded ? <DashRowsSkeleton rows={3} />
+      {rows === null ? <UiErrorTile placement="card" title={t('dashboard.d17.later.loadFailed')} className="m-3.5" onRetry={() => retry(tab)} />
+        : !rows ? <DashRowsSkeleton rows={3} />
           : !rows.length ? <DashRows><DashRow icon={tab === 'saved' ? 'bookmark' : 'threads'} title={t(tab === 'saved' ? 'dashboard.d17.later.emptySaved' : 'dashboard.d17.later.emptyThreads')} titleClass="text-muted-foreground" meta=" " /></DashRows>
             : (
               <DashRows>

@@ -2,6 +2,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, fireEvent, waitFor, act, render } from '@testing-library/react'
 import { renderInRouter } from '../ui/helpers'
+import { createRef } from 'react'
+import type { Editor } from '@tiptap/react'
+import type { MailComposerHandle } from '~/components/mail/MailComposer'
 
 const api = vi.hoisted(() => ({
   calls: [] as { url: string; opts: any }[],
@@ -21,6 +24,7 @@ const { mailSignatureStore } = await import('~/composables/useMailSignature')
 const { setUser } = await import('~/composables/useAuth')
 const { MailBody } = await import('~/components/mail/MailBody')
 const { MailComposer } = await import('~/components/mail/MailComposer')
+const { dialogStore } = await import('~/composables/useDialog')
 const { MailList } = await import('~/components/mail/MailList')
 const { MailComposeHost } = await import('~/components/mail/MailComposeHost')
 const { MailRecipientField } = await import('~/components/mail/MailRecipientField')
@@ -101,6 +105,110 @@ describe('MailBody 3경로', () => {
 })
 
 describe('MailComposer', () => {
+  it('전달 창을 아무것도 바꾸지 않고 닫으면 초안을 만들지 않는다', async () => {
+    const onClose = vi.fn()
+    const ref = createRef<MailComposerHandle>()
+    renderInRouter(<MailComposer ref={ref} variant="window" mode="forward" original={detail()} onClose={onClose} />)
+    await screen.findByLabelText('제목')
+    await act(async () => { await ref.current!.close() })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(api.calls.some(c => c.url === '/api/mail/drafts')).toBe(false)
+  })
+
+  it('전달 창에서 본문은 그대로 두고 제목만 고쳐 닫으면 원문 본문이 초안에 남는다', async () => {
+    const ref = createRef<MailComposerHandle>()
+    renderInRouter(<MailComposer ref={ref} variant="window" mode="forward" original={detail()} />)
+    fireEvent.change(await screen.findByLabelText('제목'), { target: { value: '전달 제목' } })
+    await act(async () => { await ref.current!.close() })
+    const body = api.calls.find(c => c.url === '/api/mail/drafts')!.opts.body
+    expect(body.body_html).toContain('<p>안녕하세요</p>')
+    expect(body.body_text).toContain('안녕하세요')
+  })
+
+  it('초안 제목만 고쳐 저장하면 서명을 뺀 기존 본문이 남는다', async () => {
+    const base = api.handler
+    const html = '<p>초안 본문</p>'
+    api.handler = (url, opts) => url === '/api/mail/drafts/d1'
+      ? { subject: '제목', body_html: html + '<p>서명</p>', body_html_without_signature: html }
+      : base(url, opts)
+    const ref = createRef<MailComposerHandle>()
+    renderInRouter(<MailComposer ref={ref} variant="page" mode="draft" draftId="d1" />)
+    fireEvent.change(await screen.findByLabelText('제목'), { target: { value: '새 제목' } })
+    await act(async () => { await ref.current!.close() })
+    expect(api.calls.find(c => c.url === '/api/mail/drafts')!.opts.body).toMatchObject({
+      id: 'd1', subject: '새 제목', body_html: html, body_text: '초안 본문',
+    })
+  })
+
+  it('다시 보내기는 편집하지 않은 원문 HTML 서식과 텍스트를 보존한다', async () => {
+    const html = '<p style="text-align:center">원문</p>'
+    renderInRouter(<MailComposer variant="window" mode="resend" original={detail({ html_body: html })} />)
+    await screen.findByLabelText('제목')
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '보내기' })[0]) })
+    expect(api.calls.find(c => c.url === '/api/mail/send')!.opts.body).toMatchObject({ html_body: html, text_body: '원문' })
+  })
+
+  it.each(['window', 'inline'] as const)('%s AI 초안 답장을 그대로 보내도 본문과 인용이 한 번씩 포함된다', async variant => {
+    renderInRouter(<MailComposer variant={variant} mode="reply" original={detail()} aiDraft="답변입니다" />)
+    await screen.findByText('답변입니다')
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '보내기' })[0]) })
+    const body = api.calls.find(c => c.url === '/api/mail/send')!.opts.body
+    for (const content of [body.html_body, body.text_body]) {
+      expect(content.match(/답변입니다/g)).toHaveLength(1)
+      expect(content.match(/안녕하세요/g)).toHaveLength(1)
+    }
+  })
+
+  it('update 없이 바뀐 현재 본문으로 저장하고, 본문을 비운 뒤 보내면 초기값이 되살아나지 않는다', async () => {
+    const ref = createRef<MailComposerHandle>()
+    renderInRouter(<MailComposer ref={ref} variant="window" mode="resend" original={detail()} />)
+    await screen.findByLabelText('제목')
+    const { editor } = document.querySelector<HTMLElement & { editor: Editor }>('.mail-compose-editor .ProseMirror')!
+    await act(async () => {
+      editor.commands.setContent('<p>수정</p>', { emitUpdate: false })
+      await ref.current!.saveDraft()
+      editor.commands.clearContent(false)
+      await ref.current!.send()
+    })
+    expect(api.calls.find(c => c.url === '/api/mail/drafts')!.opts.body).toMatchObject({ body_html: '<p>수정</p>', body_text: '수정' })
+    expect(api.calls.find(c => c.url === '/api/mail/send')!.opts.body).toMatchObject({ html_body: null, text_body: '' })
+  })
+
+  it.each([true, false])('저장 실패로 닫기를 취소한 뒤 재시도한다 (저장 성공 %s)', async success => {
+    const base = api.handler
+    let fail = true
+    api.handler = (url, opts) => {
+      if (url === '/api/mail/drafts' && fail) throw new Error()
+      if (url === '/api/mail/drafts') return { id: 'd1' }
+      return base(url, opts)
+    }
+    const onClose = vi.fn()
+    const ref = createRef<MailComposerHandle>()
+    renderInRouter(<MailComposer ref={ref} variant="window" mode="new" onClose={onClose} />)
+    fireEvent.change(await screen.findByLabelText('제목'), { target: { value: '저장할 제목' } })
+    const closing = ref.current!.close()
+    await waitFor(() => expect(dialogStore.getState().current).toMatchObject({
+      message: '임시 저장에 실패했습니다', confirmLabel: '저장하지 않고 닫기',
+    }))
+    expect(onClose).not.toHaveBeenCalled()
+    dialogStore.getState().current!.resolve(false)
+    await closing
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByDisplayValue('저장할 제목')).toBeTruthy()
+    fail = !success
+    await act(async () => {
+      const retry = ref.current!.close()
+      if (!success) {
+        await waitFor(() => expect(dialogStore.getState().current).toBeTruthy())
+        dialogStore.getState().current!.resolve(true)
+      }
+      await retry
+    })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(api.calls.filter(c => c.url === '/api/mail/drafts')).toHaveLength(2)
+    expect(api.calls.some(c => c.opts.method === 'DELETE')).toBe(false)
+  })
+
   it('새 메일: to 미리 채움 → 보내기는 POST /api/mail/send(가짜) 에 보내는 본문', async () => {
     const onClose = vi.fn()
     renderInRouter(<MailComposer variant="window" mode="new" to="kim@ext.io" onClose={onClose} />)

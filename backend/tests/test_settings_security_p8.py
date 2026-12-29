@@ -41,6 +41,16 @@ class FakeRedis:
         self.kv[k] = v
         self.ttls[k] = ttl
 
+    async def set(self, k, v, nx=False, ex=None, xx=False, keepttl=False):
+        if (nx and k in self.kv) or (xx and k not in self.kv):
+            return None
+        self.kv[k] = v
+        if ex is not None:
+            self.ttls[k] = ex
+        elif not keepttl:
+            self.ttls.pop(k, None)
+        return True
+
     async def get(self, k):
         return self.kv.get(k)
 

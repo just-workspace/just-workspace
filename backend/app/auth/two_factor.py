@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import security_policy
 from app.auth.deps import get_current_user
 from app.config import get_settings
 from app.db.models import User
@@ -114,6 +115,14 @@ async def two_factor_status(user: User = Depends(get_current_user)):
     }
 
 
+async def raise_if_2fa_locked(user_id: str) -> None:
+    """2단계 검증 잠금 중이면 429. 로그인·메일·LDAP·설정 변경이 같은 계정 단위 실패 예산을 쓴다."""
+    wait = await security_policy.check_2fa_lock(user_id)
+    if wait:
+        raise HTTPException(status_code=429, detail="2단계 인증을 여러 번 실패했습니다. 잠시 뒤 다시 시도하십시오",
+                            headers={"Retry-After": str(wait)})
+
+
 @router.post("/recovery-codes")
 @limiter.limit("5/minute")
 async def regenerate_recovery_codes(
@@ -125,8 +134,11 @@ async def regenerate_recovery_codes(
     """복구 코드 신규 발급 — 인증 앱 코드로 본인 확인 후, 기존 코드는 모두 폐기."""
     if not user.totp_secret:
         raise HTTPException(status_code=400, detail="2단계 인증이 활성화되어 있지 않습니다")
+    await raise_if_2fa_locked(user.id)
     if not pyotp.TOTP(user.totp_secret).verify((body.code or "").strip(), valid_window=1):
+        await security_policy.record_2fa_failure(user.id)
         raise HTTPException(status_code=400, detail="인증 코드가 올바르지 않습니다")
+    await security_policy.clear_2fa_failures(user.id)
     codes = issue_new_codes(user)
     await db.commit()
     return {"recovery_codes": codes, "recovery_remaining": len(codes)}

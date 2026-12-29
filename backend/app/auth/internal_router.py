@@ -29,6 +29,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import Depends
 
+from app.auth import security_policy
 from app.auth.password import verify_and_upgrade
 from app.config import get_settings
 from app.db.models import User
@@ -112,12 +113,17 @@ async def verify_credentials(
         await db.commit()
 
     if user.totp_secret:
+        # 2단계 실패 횟수는 웹 로그인과 같은 계정 단위 예산을 쓴다(OTP 분산 대입 차단)
+        if await security_policy.check_2fa_lock(user.id):
+            return VerifyResponse(ok=False, reason="locked")
         if not otp:
             return VerifyResponse(ok=False, reason="totp_required")
         import pyotp
 
         if not pyotp.TOTP(user.totp_secret).verify(otp, valid_window=1):
+            await security_policy.record_2fa_failure(user.id)
             return VerifyResponse(ok=False, reason="totp_invalid")
+        await security_policy.clear_2fa_failures(user.id)
 
     return VerifyResponse(
         ok=True,
@@ -186,11 +192,16 @@ async def mail_auth(
         await db.commit()
 
     if user.totp_secret:
+        # 2단계 실패 횟수는 웹 로그인과 같은 계정 단위 예산을 쓴다(OTP 분산 대입 차단)
+        if await security_policy.check_2fa_lock(user.id):
+            return fail
         if not otp:
             return fail
         import pyotp
 
         if not pyotp.TOTP(user.totp_secret).verify(otp, valid_window=1):
+            await security_policy.record_2fa_failure(user.id)
             return fail
+        await security_policy.clear_2fa_failures(user.id)
 
     return PlainTextResponse("OK")

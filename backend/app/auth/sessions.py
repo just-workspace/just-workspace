@@ -23,6 +23,8 @@ from app.chat.redis_client import get_redis
 logger = logging.getLogger(__name__)
 
 _SESS = "sess:"
+_REVOKED = "revoked:"         # 개별 폐기 표식 — 늦게 도착한 갱신이 폐기된 세션을 되살리지 못하게 잠시 남긴다
+_REVOKED_TTL = 120
 _USESS = "usess:"
 _TOUCH_INTERVAL = 60          # last_seen 갱신 최소 간격(초) — 매 요청 쓰기 방지
 _USET_TTL = 86400 * 31        # 사용자 sid Set 보존 기간
@@ -97,7 +99,9 @@ async def get_session(sid: str) -> dict | None:
     """세션 레코드 조회. (None=취소/만료).  Redis 장애는 예외로 전파(호출측 fail-open 판단)."""
     r = await get_redis()
     v = await r.get(_SESS + sid)
-    return json.loads(v) if v else None
+    if not v or await r.get(_REVOKED + sid):
+        return None
+    return json.loads(v)
 
 
 async def touch_session(sid: str, rec: dict, ip: str) -> None:
@@ -111,7 +115,10 @@ async def touch_session(sid: str, rec: dict, ip: str) -> None:
             rec["ip"] = ip
         ttl = int(rec.get("ttl") or 86400)
         r = await get_redis()
-        await r.setex(_SESS + sid, ttl, json.dumps(rec))
+        # 폐기·만료 뒤에는 레코드를 다시 만들지 않는다(SET XX — 키가 있을 때만 갱신)
+        if await r.get(_REVOKED + sid):
+            return
+        await r.set(_SESS + sid, json.dumps(rec), ex=ttl, xx=True)
     except Exception as e:
         logger.debug("[sessions] touch failed: %s", e)
 
@@ -124,6 +131,8 @@ async def revoke_session(sid: str) -> bool:
         await r.delete(_SESS + sid)
         if rec and rec.get("user_id"):
             await r.srem(_USESS + rec["user_id"], sid)
+        # 갱신 경합은 SET XX 로 차단한다. 구버전 워커에서 늦게 도착한 기록도 잠시 거부한다.
+        await r.setex(_REVOKED + sid, _REVOKED_TTL, "1")
         ok = True
     except Exception as e:
         logger.warning("[sessions] revoke failed: %s", e)

@@ -1070,6 +1070,7 @@ async def disable_2fa(
         raise HTTPException(status_code=400, detail="2단계 인증이 활성화되어 있지 않습니다")
 
     from app.auth import security_policy, two_factor
+    await two_factor.raise_if_2fa_locked(user.id)
     # 정책 검사를 선행 — 비활성화가 불가한 계정이면 복구 코드를 소모하지 않는다
     if security_policy.totp_required_for(await security_policy.get_policy_cached(db), user):
         raise HTTPException(status_code=400, detail="관리자 정책상 2단계 인증을 비활성화할 수 없습니다")
@@ -1077,7 +1078,9 @@ async def disable_2fa(
     code = (body.code or "").strip()
     totp = pyotp.TOTP(user.totp_secret)
     if not totp.verify(code.replace(" ", ""), valid_window=1) and not two_factor.consume(user, code):
+        await security_policy.record_2fa_failure(user.id)
         raise HTTPException(status_code=400, detail="인증 코드가 올바르지 않습니다")
+    await security_policy.clear_2fa_failures(user.id)
     user.totp_secret = None
     two_factor.clear_codes(user)
     await db.commit()

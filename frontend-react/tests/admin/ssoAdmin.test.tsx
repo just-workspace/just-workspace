@@ -108,6 +108,7 @@ describe('템플릿과 저장 본문', () => {
     for (const d of [ko, en]) {
       for (const id of ['google', 'entra', 'okta', 'duo', 'keycloak', 'oidc']) expect(Object.keys(d.admin.idp.tpl[id]).sort()).toEqual(['docs', 'note', 'paste'])
       for (const id of ['grafana', 'gitea', 'tailscale', 'aws', 'atlassian', 'slack', 'duo', 'oidc', 'saml']) expect(Object.keys(d.admin.sso.tpl[id]).sort()).toEqual(['docs', 'note', 'paste'])
+      for (const k of ['mail_sender_login', 'mail_sender_directory', 'mail_directory_mismatch', 'mail_directory_not_ready', 'mail_accounts_missing', 'mail_accounts_deleted']) expect(Object.keys(d.admin.update.warning[k]).sort(), k).toEqual(['body', 'title'])
       for (const f of T.IDP_FIELDS) expect(d.admin.idp.field[f], f).toBeTruthy()
       for (const c of ['enabled', 'redirect', 'secret', 'acs', 'saml_service', 'access']) for (const s of ['Ok', 'Bad']) expect(d.admin.sso.checks[c + s], c).toBeTruthy()
     }
@@ -149,6 +150,20 @@ describe('외부 IdP', () => {
     await waitFor(() => expect(sent('PUT', '/api/admin/auth/idp/corp')).toHaveLength(2))
     expect(dialog.asked[0].title).toContain('3개')
     expect(sent('PUT', '/api/admin/auth/idp/corp')[1]).toMatchObject({ links: 'reset', template_params: { host: 'new.example.com' } })
+  })
+
+  it('메일함 부여는 계정 생성을 켠 경우에만 선택할 수 있고 변경한 값만 저장한다', async () => {
+    api.routes['PUT /api/admin/auth/idp/corp'] = o => ({ ...PROVIDER, ...o?.body })
+    await edit()
+    const box = () => screen.getByRole('switch', { name: /내장 메일함 부여/ }) as HTMLButtonElement
+    expect(box().getAttribute('aria-checked')).toBe('false')
+    expect(box().disabled).toBe(true)
+    fireEvent.click(screen.getByRole('switch', { name: /첫 로그인 시 계정 생성/ }))
+    fireEvent.click(box())
+    fireEvent.click(screen.getByRole('button', { name: /저장/ }))
+    await waitFor(() => expect(sent('PUT', '/api/admin/auth/idp/corp')).toHaveLength(1))
+    expect(sent('PUT', '/api/admin/auth/idp/corp')[0]).toMatchObject({ jit_mailbox: true })
+    expect(sent('PUT', '/api/admin/auth/idp/corp')[0]).not.toHaveProperty('trust_email')
   })
 
   it('삭제하면 로그인할 수 없게 되는 계정의 수를 알린다', async () => {

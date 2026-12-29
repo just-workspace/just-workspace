@@ -115,8 +115,8 @@ export function AdminIdpForm({ template, provider, redirectFormat, groups, onSav
   const field = (f: IdpField, value: string, onChange: (v: string) => void): ReactNode => (
     <UiInput key={f} label={label(f)} modelValue={value} readonly={!fieldOpen(draft, template, f)} onUpdateModelValue={onChange} mono />
   )
-  const toggle = (key: 'link_by_email' | 'jit' | 'trust_email' | 'block_local_password') => (
-    <UiSwitch modelValue={draft[key]} onUpdateModelValue={v => set(key, v)} label={t(`admin.idp.${key}`)} description={t(`admin.idp.${key}Desc`)} />
+  const toggle = (key: 'link_by_email' | 'jit' | 'jit_mailbox' | 'trust_email' | 'block_local_password', disabled = false) => (
+    <UiSwitch modelValue={draft[key]} disabled={disabled} onUpdateModelValue={v => set(key, v)} label={t(`admin.idp.${key}`)} description={t(`admin.idp.${key}Desc`)} />
   )
   const heading = (s: string) => <h4 className="text-[13px] font-semibold text-foreground">{s}</h4>
   const hint = (s: string) => <p className="text-xs leading-relaxed text-muted-foreground [word-break:keep-all]">{s}</p>
@@ -193,6 +193,7 @@ export function AdminIdpForm({ template, provider, redirectFormat, groups, onSav
           {hint(t('admin.idp.accountsDesc'))}
           {toggle('link_by_email')}
           {toggle('jit')}
+          {toggle('jit_mailbox', !draft.jit)}
           {toggle('trust_email')}
           {draft.trust_email && <UiCallout tone="warning">{t('admin.idp.trust_emailWarn')}</UiCallout>}
           <UiInput label={t('admin.idp.domains')} hint={t('admin.idp.domainsHint')} modelValue={domains} onUpdateModelValue={setDomains} placeholder="example.com, example.org" mono />

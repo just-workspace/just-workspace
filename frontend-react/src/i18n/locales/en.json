@@ -2398,6 +2398,26 @@
           "title": "System mail may be rejected",
           "body": "The sending account ({login}) is not allowed to send as {from}, so invitation and password reset mail is rejected. Either set the From address to the sending account in Admin › Mail delivery, or add MAIL_SYSTEM_LOGINS={logins} to .env and recreate the mail server container. No action is needed if the From address is an alias of the sending account."
         },
+        "mail_sender_directory": {
+          "title": "System mail may be rejected",
+          "body": "The sending account ({login}) is not allowed to send as {from}, so invitation and password reset mail is rejected. In Admin › Mail delivery, set the From address to the sending account or to an address in this server's domain that is not a personal mailbox."
+        },
+        "mail_directory_mismatch": {
+          "title": "The mail directory modes do not match",
+          "body": "The backend runs in {backend} mode and the mail server in {mailserver} mode, so mail to new users may be rejected. Check MAIL_DIRECTORY_MODE in .env and recreate both containers."
+        },
+        "mail_directory_not_ready": {
+          "title": "Mail accounts have not been imported",
+          "body": "Incoming mail is deferred and mail sign-in is unavailable. On the server, run docker exec ws-backend python -m app.cli mail-directory import to review the result, then apply it with --apply."
+        },
+        "mail_accounts_missing": {
+          "title": "{count} user(s) have no account on the mail server",
+          "body": "Mail to these addresses is rejected: {addresses}. On the server, add them with docker exec -it ws-mailserver setup email add <address>. The password is not used, so enter any value."
+        },
+        "mail_accounts_deleted": {
+          "title": "{count} mail account(s) of deleted users remain",
+          "body": "The previous passwords still allow mail sign-in and sending: {addresses}. On the server, run docker exec ws-backend python -m app.cli mail-directory reserve <address> to block sign-in; delivery and stored mail are kept. No action is needed if the mailbox is used as a shared mailbox."
+        },
         "gitea_token_scopes": {
           "title": "The Git admin token is missing scopes",
           "body": "GITEA_TOKEN lacks the {scopes} scope, so Git is limited to read-only access to public repositories for every user. Issue a new token with a Gitea site administrator account and replace it."
@@ -2913,7 +2933,9 @@
       "link_by_email": "Link directory accounts by verified email",
       "link_by_emailDesc": "If the email verified by the IdP matches an LDAP account, link to that account.",
       "jit": "Create an account on first sign-in",
-      "jitDesc": "Create a new account when there is none to link. It is active without approval, and no mailbox is created.",
+      "jitDesc": "Create a new account when there is none to link. It is active without approval.",
+      "jit_mailbox": "Give created accounts a built-in mailbox",
+      "jit_mailboxDesc": "Accounts whose verified email is <username>@<this server's mail domain> get a mailbox at that address. Addresses already in use, addresses of deleted users and administrative addresses are excluded. When off, accounts are created without a mailbox.",
       "trust_email": "Treat emails from this IdP as verified",
       "trust_emailDesc": "Only for company directories that do not report whether an email is verified.",
       "trust_emailWarn": "If users can change their own email at this IdP, they could create or link an account under someone else's address.",

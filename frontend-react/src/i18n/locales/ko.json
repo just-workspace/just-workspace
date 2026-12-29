@@ -2398,6 +2398,26 @@
           "title": "시스템 메일이 거부될 수 있습니다",
           "body": "발송 계정({login})은 보낸이 주소({from})로 발송할 수 없어 초대·비밀번호 재설정 메일이 거부됩니다. 관리 › 메일 발송에서 보낸이 주소를 발송 계정과 같게 변경하거나, .env 에 MAIL_SYSTEM_LOGINS={logins} 를 추가하고 메일 서버 컨테이너를 재생성하십시오. 보낸이 주소가 발송 계정의 별칭이면 조치하지 않아도 됩니다."
         },
+        "mail_sender_directory": {
+          "title": "시스템 메일이 거부될 수 있습니다",
+          "body": "발송 계정({login})은 보낸이 주소({from})로 발송할 수 없어 초대·비밀번호 재설정 메일이 거부됩니다. 관리 › 메일 발송에서 보낸이를 발송 계정의 주소나 개인 메일함이 아닌 이 서버 도메인의 주소로 변경하십시오."
+        },
+        "mail_directory_mismatch": {
+          "title": "메일 디렉터리 방식이 일치하지 않습니다",
+          "body": "backend는 {backend}, 메일 서버는 {mailserver} 방식으로 동작하고 있어 새 사용자의 메일이 거부될 수 있습니다. .env의 MAIL_DIRECTORY_MODE를 확인하고 두 컨테이너를 함께 재생성하십시오."
+        },
+        "mail_directory_not_ready": {
+          "title": "메일 계정을 가져오지 않았습니다",
+          "body": "수신 메일이 보류되고 메일에 로그인할 수 없습니다. 서버에서 docker exec ws-backend python -m app.cli mail-directory import를 실행하여 내용을 확인하고 --apply로 적용하십시오."
+        },
+        "mail_accounts_missing": {
+          "title": "메일 서버에 계정이 없는 사용자가 {count}명 있습니다",
+          "body": "다음 주소로 오는 메일이 거부됩니다: {addresses}. 서버에서 docker exec -it ws-mailserver setup email add <주소>로 등록하십시오. 비밀번호는 사용하지 않으므로 임의의 값을 입력합니다."
+        },
+        "mail_accounts_deleted": {
+          "title": "삭제된 사용자의 메일 계정이 {count}개 남아 있습니다",
+          "body": "이전 비밀번호로 메일에 로그인하고 발송할 수 있습니다: {addresses}. 서버에서 docker exec ws-backend python -m app.cli mail-directory reserve <주소>를 실행하여 로그인을 차단하십시오(수신과 저장된 메일은 유지됩니다). 공용 메일함으로 사용하고 있으면 조치하지 않아도 됩니다."
+        },
         "gitea_token_scopes": {
           "title": "Git 관리 토큰의 범위가 부족합니다",
           "body": "GITEA_TOKEN 에 {scopes} 범위가 없어 모든 사용자의 Git 화면이 공개 저장소 읽기 전용이 됩니다. Gitea 사이트 관리자 계정으로 토큰을 다시 발급하여 교체하십시오."
@@ -2913,7 +2933,9 @@
       "link_by_email": "확인된 이메일로 디렉터리 계정에 연결",
       "link_by_emailDesc": "외부 IdP가 확인한 이메일이 LDAP 계정의 이메일과 같으면 그 계정에 연결합니다.",
       "jit": "첫 로그인 시 계정 생성",
-      "jitDesc": "연결할 계정이 없으면 새 계정을 만듭니다. 관리자의 승인 없이 바로 사용할 수 있으며, 메일함은 만들지 않습니다.",
+      "jitDesc": "연결할 계정이 없으면 새 계정을 만듭니다. 관리자의 승인 없이 바로 사용할 수 있습니다.",
+      "jit_mailbox": "생성한 계정에 내장 메일함 부여",
+      "jit_mailboxDesc": "IdP가 확인한 이메일이 <아이디>@<이 서버의 메일 도메인>인 계정에 그 주소의 메일함을 부여합니다. 이미 사용 중인 주소, 삭제된 사용자의 주소, 관리용 주소는 제외합니다. 끄면 메일함 없이 계정만 만듭니다.",
       "trust_email": "이 IdP의 이메일을 확인된 것으로 처리",
       "trust_emailDesc": "이메일의 확인 여부를 보내지 않는 사내 디렉터리에만 사용합니다.",
       "trust_emailWarn": "사용자가 자신의 이메일을 변경할 수 있는 IdP에서 켜면 다른 사람의 이메일로 계정을 만들거나 연결할 수 있습니다.",

@@ -36,6 +36,8 @@ export interface IdpProvider extends IdpValues {
   allowed_domains: string[]
   group_map: Record<string, string>
   jit: boolean
+  /** 생성한 계정에 내장 사서함 부여(jit 를 켠 경우에만 사용) */
+  jit_mailbox: boolean
   link_by_email: boolean
   trust_email: boolean
   block_local_password: boolean
@@ -68,7 +70,7 @@ export interface IdpTestResult {
 export function newProvider(t: IdpTemplate, redirectFormat: string): IdpProvider {
   return {
     ...t.values, issuer: '', id: t.id, name: '', enabled: true, template: t.id, template_params: {}, overrides: [], client_id: '',
-    has_client_secret: false, allowed_domains: [], group_map: {}, jit: false, link_by_email: false, trust_email: false,
+    has_client_secret: false, allowed_domains: [], group_map: {}, jit: false, jit_mailbox: false, link_by_email: false, trust_email: false,
     block_local_password: false, trust_mfa: false, redirect_uri: redirectFormat.replace('{id}', t.id), linked: 0, idp_only: 0, last_login_at: null,
   }
 }
@@ -89,7 +91,7 @@ export function shownValues(p: IdpProvider, t: IdpTemplate): IdpValues {
 export const splitList = (s: string) => s.split(/[\s,]+/).filter(Boolean)
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-const EDITED = ['name', 'enabled', 'template_params', 'overrides', 'client_id', 'allowed_domains', 'group_map', 'jit', 'link_by_email', 'trust_email', 'block_local_password', 'trust_mfa'] as const
+const EDITED = ['name', 'enabled', 'template_params', 'overrides', 'client_id', 'allowed_domains', 'group_map', 'jit', 'jit_mailbox', 'link_by_email', 'trust_email', 'block_local_password', 'trust_mfa'] as const
 
 /** 저장 본문 — 변경한 필드만 포함한다. orig 가 없으면(추가) 전체 */
 export function idpPayload(orig: IdpProvider | null, draft: IdpProvider, t: IdpTemplate, secret: string): Record<string, unknown> {

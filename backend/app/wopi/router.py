@@ -114,10 +114,12 @@ def _lock_subject(token_data: dict, virtual_path: str) -> str:
 
 
 def _atomic_write(real_path: Path, body: bytes) -> None:
-    """임시 파일에 기록한 뒤 교체한다 — 기록 중 실패해도(디스크 가득·중단) 원본이 잘리지 않는다."""
+    """임시 파일에 기록한 뒤 교체한다 — 기록 중 실패해도(디스크 가득·중단) 원본이 잘리지 않는다.
+
+    상위 폴더는 생성하지 않는다 — 편집 중 삭제된 폴더를 저장이 복원하지 않도록 한다.
+    """
     import os
     import secrets
-    real_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = real_path.parent / f".wopi-{secrets.token_hex(8)}.part"
     try:
         with open(tmp, "wb") as f:
@@ -131,6 +133,105 @@ def _atomic_write(real_path: Path, body: bytes) -> None:
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+# ── 저장 전 버전 스냅샷 ──
+
+KEY_OFFICE_SNAPSHOT_MIN = "files.office_snapshot_interval_min"
+DEFAULT_OFFICE_SNAPSHOT_MIN = 10
+# 편집기 저장이 마지막으로 기록한 내용의 표식(버전 폴더 안, 숫자 이름이 아니므로 버전 목록에 나타나지 않는다).
+# 최소 간격은 편집기가 기록한 내용을 편집기가 다시 덮어쓸 때만 적용한다. 업로드·복원 등 다른 경로로 변경된
+# 내용은 간격과 무관하게 스냅샷을 남긴다.
+OFFICE_PUT_MARK = ".office_put"
+
+
+async def office_snapshot_interval_min(db: AsyncSession) -> int:
+    """편집기 저장 시 이전 버전을 남기는 최소 간격(분). 0 이면 저장마다 남긴다. 관리 › 일반 설정에서 지정한다."""
+    try:
+        from app.admin.settings import get_setting
+        raw = await get_setting(db, KEY_OFFICE_SNAPSHOT_MIN)
+        return max(0, int(raw)) if raw not in (None, "") else DEFAULT_OFFICE_SNAPSHOT_MIN
+    except Exception:  # noqa: BLE001 — 설정을 읽지 못하면 기본값
+        return DEFAULT_OFFICE_SNAPSHOT_MIN
+
+
+def _stat_sig(real_path: Path) -> dict | None:
+    try:
+        st = real_path.stat()
+    except OSError:
+        return None
+    return {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
+
+
+def _last_put_matches(real_path: Path, owner_id: str, rel: str) -> bool:
+    """현재 파일이 편집기 저장이 마지막으로 기록한 내용인지 판정한다."""
+    import json
+
+    from app.files import service as fs
+    try:
+        mark = json.loads((fs._version_dir(owner_id, rel) / OFFICE_PUT_MARK).read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 — 표식이 없거나 손상되었으면 다른 경로로 변경된 것으로 판정한다
+        return False
+    return isinstance(mark, dict) and mark == _stat_sig(real_path)
+
+
+def _mark_office_put(real_path: Path, owner_id: str, rel: str) -> None:
+    """편집기 저장 직후 기록한 내용의 크기·수정 시각을 남긴다."""
+    import json
+
+    from app.files import service as fs
+    sig = _stat_sig(real_path)
+    if not sig:
+        return
+    vdir = fs._version_dir(owner_id, rel)
+    vdir.mkdir(parents=True, exist_ok=True)
+    (vdir / OFFICE_PUT_MARK).write_text(json.dumps(sig), encoding="utf-8")
+
+
+def _snapshot_if_due(real_path: Path, owner_id: str, rel: str, interval_min: int) -> bool:
+    """현재 파일을 스냅샷으로 남긴다. 현재 내용이 편집기 저장의 결과이고 최근 스냅샷이 interval_min 분 이내이면
+    생략한다(자동 저장마다 누적되지 않도록 한다)."""
+    from app.files import service as fs
+    if not real_path.is_file():
+        return False
+    if interval_min > 0 and _last_put_matches(real_path, owner_id, rel):
+        latest = fs.list_versions(owner_id, rel)
+        if latest and (_time.time() * 1000 - int(latest[0]["version"])) < interval_min * 60_000:
+            return False
+    fs.snapshot_version(real_path, owner_id, rel)
+    return True
+
+
+async def _snapshot_before_put(db: AsyncSession, real_path: Path, owner_id: str, virtual_path: str) -> None:
+    """PutFile 이 덮어쓰기 전에 이전 버전을 남긴다. 실패해도 저장은 계속한다.
+
+    버전 관리 대상은 소유자의 my/ 파일이다(shared/ 는 업로드와 마찬가지로 대상이 아니다).
+    """
+    import asyncio
+
+    from app.files import service as fs
+    rel = fs.owner_relpath_from_my(virtual_path or "")
+    if not rel or not owner_id:
+        return
+    try:
+        interval = await office_snapshot_interval_min(db)
+        await asyncio.to_thread(_snapshot_if_due, real_path, owner_id, rel, interval)
+    except Exception:  # noqa: BLE001
+        logger.warning("WOPI 저장 전 버전 스냅샷 실패: %s", virtual_path, exc_info=True)
+
+
+async def _mark_after_put(real_path: Path, owner_id: str, virtual_path: str) -> None:
+    """PutFile 이 기록한 뒤 표식을 남긴다. 실패하면 다음 저장이 스냅샷을 추가로 남길 뿐이다."""
+    import asyncio
+
+    from app.files import service as fs
+    rel = fs.owner_relpath_from_my(virtual_path or "")
+    if not rel or not owner_id:
+        return
+    try:
+        await asyncio.to_thread(_mark_office_put, real_path, owner_id, rel)
+    except Exception:  # noqa: BLE001
+        logger.warning("WOPI 저장 표식 기록 실패: %s", virtual_path, exc_info=True)
 
 
 def _file_hash(file_path: Path) -> str:
@@ -200,46 +301,55 @@ async def _token_owner(token_data: dict, db: AsyncSession) -> User:
     return owner
 
 
-async def _recheck_share_edit(token_data: dict, virtual_path: str, db: AsyncSession) -> None:
-    """공유받은 사용자(계정 있음)가 연 편집 토큰이면 저장 시 권한을 재검증한다.
+async def _recheck_access(token_data: dict, virtual_path: str, db: AsyncSession, need: str = "view") -> None:
+    """WOPI 요청마다 토큰 수령자의 권한을 재검증한다(읽기·쓰기 공통). need 는 "view" 또는 "edit".
 
-    토큰은 열 때 1회 발급되어 TTL 동안 유효하다 — 그 사이 권한이 보기·댓글로 하향되거나 공유가 해제되면
-    저장을 거부한다. 소유자 본인 토큰은 해당 없음.
+    토큰은 열 때 1회 발급되어 TTL(기본 2시간) 동안 유효하고 서버 측 폐기 수단이 없다. CheckFileInfo·GetFile·
+    PutFile·잠금마다 검사하여 공유 해제·권한 하향·정지·링크 회수를 즉시 반영한다.
 
-    공유 링크 게스트(guest-…)는 해당 링크를 재검증한다 — 이전에는 생략하여, 편집 링크를 회수·만료시켜도
-    이미 발급된 토큰으로 TTL(2시간) 동안 계속 저장할 수 있었다. 링크가 없거나(회수) 만료되었거나
-    공동 편집이 비활성화되었거나 다른 파일을 가리키면 거부한다. link_id 가 없는 구 토큰(배포 전 발급)은 그대로 허용한다.
-
-    계정 사용자는 정지(비활성)되었거나 파일 모듈 접근이 제한되었으면 거부한다 — 소유자 본인 토큰도 해당한다.
+    - 공유 링크 게스트(guest-…): 링크가 유효해야 한다(존재·만료 전·동일 파일·생성자 활성). 쓰기는 공동 편집이
+      활성이어야 하고, 읽기는 다운로드가 허용되었거나 공동 편집 링크여야 한다(open_shared 와 동일한 규칙).
+      link_id 가 없는 구 토큰(배포 전 발급)은 그대로 허용한다.
+    - 계정 사용자: 정지되었거나 파일 모듈 접근이 제한되었으면 거부한다. 소유자 본인 토큰도 해당한다.
+      소유자 본인과, "전체 사용자"에서 연 관리자는 통과한다. 공유받은 사용자는 현재 해당 경로에 need 이상의
+      권한이 있어야 한다.
     """
+    from datetime import datetime, timezone
+
+    from app.db.models import ShareLink
+    from app.files import access as acc
+
     editor_id = str(token_data.get("user_id") or "")
     owner_id = token_data.get("owner_id")
     if editor_id.startswith("guest-"):
         link_id = token_data.get("link_id")
         if not link_id:
             return
-        from datetime import datetime, timezone
-        from app.db.models import ShareLink
         link = await db.get(ShareLink, link_id)
         exp = link.expires_at if link is not None else None
         if exp is not None and exp.tzinfo is None:
             exp = exp.replace(tzinfo=timezone.utc)
-        if (link is None or not link.can_edit or (exp is not None and exp < datetime.now(timezone.utc))
-                or (link.file_path or "").strip("/") != (virtual_path or "").strip("/")):
+        from app.files.router import link_creator_active
+        if (link is None or (exp is not None and exp < datetime.now(timezone.utc))
+                or (link.file_path or "").strip("/") != (virtual_path or "").strip("/")
+                or (need == "edit" and not link.can_edit)
+                or not await link_creator_active(db, link)):
             raise HTTPException(status_code=403, detail="공유 링크가 회수되었거나 만료되었습니다")
+        if need == "view" and link.allow_download is False and not link.can_edit:
+            raise HTTPException(status_code=403, detail="이 링크는 다운로드가 제한되어 있습니다")
         return
+
     editor = await db.get(User, editor_id) if editor_id else None
     if editor is None or not getattr(editor, "is_active", True):
         raise HTTPException(status_code=403, detail="계정이 정지되었거나 없습니다")
     from app.groups.service import user_can_access
     if not await user_can_access(db, editor_id, "files", editor.is_admin):
         raise HTTPException(status_code=403, detail="파일 모듈 접근 권한이 없습니다")
-    if not owner_id or owner_id == editor_id:
+    if not owner_id or owner_id == editor_id or getattr(editor, "is_admin", False):
         return
-    from app.files import access as acc
     role, _ = await acc.role_on(db, editor, owner_id, virtual_path)
-    if not acc.at_least(role, "edit"):
-        raise HTTPException(status_code=403, detail="편집 권한이 없습니다")
+    if not acc.at_least(role, need):
+        raise HTTPException(status_code=403, detail="편집 권한이 없습니다" if need == "edit" else "열람 권한이 없습니다")
 
 
 def _get_token_data(access_token: str = Query(...)) -> dict:
@@ -287,6 +397,13 @@ async def open_editor(
         seg = token_path.split("/", 2)
         if len(seg) == 3 and await db.get(User, seg[1]) is not None:
             owner_id, token_path = seg[1], "my/" + seg[2]
+            if owner_id != user.id:
+                # 관리자가 다른 사용자의 개인 영역 문서를 여는 행위는 감사에 기록한다(files/download_audit.py)
+                from types import SimpleNamespace
+
+                from app.files import download_audit
+                await download_audit.record_admin_access(
+                    db, user, SimpleNamespace(vp=req.path.strip("/"), owner_id=owner_id), "office_open")
 
     filename = real_path.name
     editor = _select_editor(filename, req.editor)
@@ -379,6 +496,7 @@ async def wopi_check_file_info(
     virtual_path = _check_token_file(token_data, file_id)
 
     user = await _token_owner(token_data, db)
+    await _recheck_access(token_data, virtual_path, db, "view")
 
     try:
         real_path = resolve_path(virtual_path, user)
@@ -416,6 +534,7 @@ async def wopi_get_file(
     virtual_path = _check_token_file(token_data, file_id)
 
     user = await _token_owner(token_data, db)
+    await _recheck_access(token_data, virtual_path, db, "view")
 
     try:
         real_path = resolve_path(virtual_path, user)
@@ -451,12 +570,17 @@ async def wopi_put_file(
         raise HTTPException(status_code=403, detail="Read-only token")
 
     user = await _token_owner(token_data, db)
-    await _recheck_share_edit(token_data, virtual_path, db)
+    await _recheck_access(token_data, virtual_path, db, "edit")
 
     try:
         real_path = resolve_path(virtual_path, user)
     except (PathSecurityError, AccessDeniedError):
         raise HTTPException(status_code=403, detail="Access denied")
+
+    # 편집 중 파일이 삭제·이동·이름 변경되어 기존 경로에 없으면 저장하지 않는다. 기존 경로에 다시 생성하면
+    # 삭제한 문서가 복원되고, 이동한 문서에는 최신 편집이 누락된다.
+    if not real_path.is_file():
+        raise HTTPException(status_code=404, detail="문서가 삭제되었거나 이동되었습니다")
 
     # Check lock
     current_lock = await get_current_lock_id(_lock_subject(token_data, virtual_path))
@@ -469,7 +593,9 @@ async def wopi_put_file(
 
     # Stream body to file
     body = await request.body()
+    await _snapshot_before_put(db, real_path, user.id, virtual_path)
     _atomic_write(real_path, body)
+    await _mark_after_put(real_path, user.id, virtual_path)
 
     # Invalidate file listing cache
     from app.files.service import invalidate_cache
@@ -509,7 +635,7 @@ async def wopi_lock_operations(
     # 잠금 조회·변경은 지금도 편집 권한이 있어야 한다(토큰 발급 뒤 권한 회수·정지·모듈 제한 반영).
     if can_edit and op in ("LOCK", "REFRESH_LOCK", "GET_LOCK", "UNLOCK"):
         try:
-            await _recheck_share_edit(token_data, virtual_path, db)
+            await _recheck_access(token_data, virtual_path, db, "edit")
         except HTTPException as exc:
             if exc.status_code != 403 or op not in ("GET_LOCK", "UNLOCK"):
                 raise

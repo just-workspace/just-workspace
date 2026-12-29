@@ -110,6 +110,10 @@ async def _link_from_token(token: str, db: AsyncSession) -> ShareLink:
         exp = exp.replace(tzinfo=timezone.utc)
     if exp and exp < datetime.now(timezone.utc):
         raise HTTPException(status_code=410, detail="만료된 링크입니다")
+    # 생성자가 정지되면 링크도 차단한다 — 공개 다운로드(files.router.load_public_link)와 동일한 판정
+    from app.files.router import link_creator_active
+    if not await link_creator_active(db, link):
+        raise HTTPException(status_code=404, detail="링크를 찾을 수 없습니다")
     return link
 
 
@@ -143,6 +147,20 @@ async def open_shared(token: str, body: SharedOpenRequest, request: Request = No
         raise HTTPException(status_code=404, detail="문서가 삭제되었거나 이동되었습니다")
     if not await _check_editor_available("onlyoffice"):
         raise HTTPException(status_code=503, detail="편집기를 지금 사용할 수 없습니다")
+
+    # 횟수 제한이 있는 보기 링크는 편집기로 여는 것도 다운로드 1회로 집계한다 — 발급한 토큰으로 WOPI GetFile 이 원본 전체를
+    # 반환하므로 검사만 하면 횟수가 남은 동안 무제한으로 받을 수 있다. 공동 편집 링크는 여러 번 여는 것이 정상 용도이므로
+    # 집계하지 않는다(검사만 한다).
+    if link.max_downloads and not link.can_edit:
+        from sqlalchemy import update as _sa_update
+        res = await db.execute(
+            _sa_update(ShareLink)
+            .where(ShareLink.id == link.id, ShareLink.download_count < link.max_downloads)
+            .values(download_count=ShareLink.download_count + 1)
+        )
+        await db.commit()
+        if res.rowcount == 0:
+            raise HTTPException(status_code=410, detail="다운로드 횟수를 초과했습니다")
 
     # 이름이 중복되어도 OnlyOffice 협업 표시에서 구분되도록 id 를 별도로 부여.
     guest_id = secrets.token_hex(4)

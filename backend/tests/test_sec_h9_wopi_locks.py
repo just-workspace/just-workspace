@@ -28,10 +28,10 @@ class _Redis:
 
 @pytest.fixture(autouse=True)
 def _no_recheck(monkeypatch):
-    """여기서는 잠금 키 규칙만 본다 — 권한 재검사(_recheck_share_edit, DB 필요)는 test_sec1213_wopi.py 가 본다."""
+    """여기서는 잠금 키 규칙만 본다 — 권한 재검사(_recheck_access, DB 필요)는 test_audit1211_files.py·test_sec1213_wopi.py 가 본다."""
     async def _ok(*_a, **_k):
         return None
-    monkeypatch.setattr(wr, "_recheck_share_edit", _ok)
+    monkeypatch.setattr(wr, "_recheck_access", _ok)
 
 
 @pytest.fixture(autouse=True)
@@ -121,7 +121,7 @@ async def test_revoked_editor_cannot_disclose_or_release_another_lock(redis, mon
     fid = wr._encode_file_id(PATH, "alice")
     alice, bob = _tok("alice"), _tok("bob", owner="alice")
     assert (await _op(alice, fid, "LOCK", "L")).status_code == 200
-    monkeypatch.setattr(wr, "_recheck_share_edit", deny)
+    monkeypatch.setattr(wr, "_recheck_access", deny)
     monkeypatch.setattr(redis, "eval", compare_delete, raising=False)
     assert (await _op(bob, fid, "GET_LOCK")).headers["X-WOPI-Lock"] == ""
     with pytest.raises(HTTPException) as err:

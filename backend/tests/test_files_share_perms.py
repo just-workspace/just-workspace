@@ -445,15 +445,15 @@ async def test_office_open_follows_role(env, monkeypatch, who, perm):
 async def test_office_save_rechecks_share(env):
     from app.wopi import router as wr
     tok = {"user_id": "dave", "owner_id": "alice", "permissions": "edit", "file_path": "my/docs/a.txt"}
-    await wr._recheck_share_edit(tok, "my/docs/a.txt", env.db)          # 편집 권한 — 통과
+    await wr._recheck_access(tok, "my/docs/a.txt", env.db, "edit")          # 편집 권한 — 통과
     await fr.update_user_share(share_id=env.sid["dave"], body=fr.ShareUserUpdate(role="comment"),
                                user=env.u["alice"], db=env.db)
     with pytest.raises(HTTPException) as e:                               # 강등 후 저장 거부
-        await wr._recheck_share_edit(tok, "my/docs/a.txt", env.db)
+        await wr._recheck_access(tok, "my/docs/a.txt", env.db, "edit")
     assert e.value.status_code == 403
     # 소유자 본인·공유 링크 손님 토큰은 해당 없음
-    await wr._recheck_share_edit({"user_id": "alice", "owner_id": "alice"}, "my/docs/a.txt", env.db)
-    await wr._recheck_share_edit({"user_id": "guest-1", "owner_id": "alice"}, "my/docs/a.txt", env.db)
+    await wr._recheck_access({"user_id": "alice", "owner_id": "alice"}, "my/docs/a.txt", env.db, "edit")
+    await wr._recheck_access({"user_id": "guest-1", "owner_id": "alice"}, "my/docs/a.txt", env.db, "edit")
 
 
 @pytest.mark.asyncio

@@ -1159,6 +1159,7 @@ class GeneralUpdate(BaseModel):
     git_anon_clone: bool | None = None  # 비공개여도 공개 저장소의 익명 git clone 을 허용(app/git/gate.py)
     trash_retention_days: int | None = None     # 휴지통 자동 삭제(일, 0=비활성)
     versions_max_age_days: int | None = None    # 버전 스냅샷 상한(일, 0=간격표만)
+    office_snapshot_interval_min: int | None = None  # 편집기 저장 시 이전 버전을 남기는 최소 간격(분, 0=저장마다)
 
 
 class SmtpUpdate(BaseModel):
@@ -1497,6 +1498,8 @@ async def get_general_settings(
     gen_vals = await get_settings_by_prefix(db, "general.")
     auth_vals = await get_settings_by_prefix(db, "auth.")
     file_vals = await get_settings_by_prefix(db, "files.")
+    from app.wopi.router import office_snapshot_interval_min
+
     return {
         "registration_mode": auth_vals.get("auth.registration_mode") or "approval",
         "upload_max_size_mb": int(gen_vals.get("general.upload_max_size_mb") or str(settings.upload_max_size_mb)),
@@ -1509,6 +1512,7 @@ async def get_general_settings(
         # 파일 보존 정책(app/files/retention.py 가 매시간 적용)
         "trash_retention_days": int(file_vals.get(retention.KEY_TRASH_DAYS) or retention.DEFAULT_TRASH_DAYS),
         "versions_max_age_days": int(file_vals.get(retention.KEY_VERSIONS_MAX_AGE_DAYS) or retention.DEFAULT_VERSIONS_MAX_AGE_DAYS),
+        "office_snapshot_interval_min": await office_snapshot_interval_min(db),
     }
 
 
@@ -1559,6 +1563,11 @@ async def update_general_settings(
         if body.versions_max_age_days < 0 or body.versions_max_age_days > 3650:
             raise HTTPException(status_code=400, detail="버전 보존 상한은 0~3650일 범위여야 합니다")
         await set_setting(db, retention.KEY_VERSIONS_MAX_AGE_DAYS, str(body.versions_max_age_days))
+    if body.office_snapshot_interval_min is not None:
+        if body.office_snapshot_interval_min < 0 or body.office_snapshot_interval_min > 1440:
+            raise HTTPException(status_code=400, detail="편집기 저장 버전 간격은 0~1440분 범위여야 합니다")
+        from app.wopi.router import KEY_OFFICE_SNAPSHOT_MIN
+        await set_setting(db, KEY_OFFICE_SNAPSHOT_MIN, str(body.office_snapshot_interval_min))
     await audit.log_action(
         db, admin.id, "settings.general.update", "settings", "general",
         # 값 자체가 아닌 **변경된 항목**만 기록한다. 공지 문구 등

@@ -357,10 +357,15 @@ async def test_wopi_open_respects_download_limits(env, office):
     _wr, wshare = office
     body = wshare.SharedOpenRequest(name="손님")
     once = await fr.create_share_link(body=ShareLinkCreate(path="my/docs/r.docx", one_time=True), user=env.alice, db=env.db)
-    assert (await wshare.open_shared(token=once.token, body=body, db=env.db)).can_edit is False   # 사용 전에는 열람 가능
-    await _get(env, once.token)                                                                # 1회 사용
+    assert (await wshare.open_shared(token=once.token, body=body, db=env.db)).can_edit is False   # 쓰기 전엔 열린다
+    # 편집기로 연 것도 1회로 센다(받은 토큰으로 GetFile 이 원본을 내주므로) — 다시 열기·내려받기 모두 410
     assert await _status(wshare.open_shared(token=once.token, body=body, db=env.db)) == 410
-    # 미리보기 미지원 형식에 "내려받기 막음"은 현재 생성 시 400 — 과거 생성된 링크(직접 갱신)로 확인
+    assert await _status(_get(env, once.token)) == 410
+    # 내려받기로 먼저 쓴 1회용 링크도 편집기로 열 수 없다
+    once2 = await fr.create_share_link(body=ShareLinkCreate(path="my/docs/r.docx", one_time=True), user=env.alice, db=env.db)
+    await _get(env, once2.token)
+    assert await _status(wshare.open_shared(token=once2.token, body=body, db=env.db)) == 410
+    # 미리보기 안 되는 형식에 "내려받기 막음"은 이제 만들 때 400 — 예전에 만들어진 링크(직접 갱신)로 확인한다
     nodl = await fr.create_share_link(body=ShareLinkCreate(path="my/docs/r.docx"), user=env.alice, db=env.db)
     (await env.db.get(ShareLink, nodl.id)).allow_download = False
     await env.db.commit()
@@ -377,20 +382,20 @@ async def test_revoked_edit_link_guest_cannot_save(env, office):
     link = await fr.create_share_link(body=ShareLinkCreate(path="my/docs/r.docx", can_edit=True), user=env.alice, db=env.db)
     tok = validate_wopi_token((await wshare.open_shared(token=link.token, body=wshare.SharedOpenRequest(), db=env.db)).token)
     assert tok["link_id"] == link.id and tok["user_id"].startswith("guest-")
-    await wr._recheck_share_edit(tok, "my/docs/r.docx", env.db)            # 유효한 링크 — 통과
+    await wr._recheck_access(tok, "my/docs/r.docx", env.db, "edit")            # 유효한 링크 — 통과
     # 같이 편집 비활성화(직접 갱신) 시 거부
     row = await env.db.get(ShareLink, link.id)
     row.can_edit = False
     await env.db.commit()
-    assert await _status(wr._recheck_share_edit(tok, "my/docs/r.docx", env.db)) == 403
+    assert await _status(wr._recheck_access(tok, "my/docs/r.docx", env.db, "edit")) == 403
     row.can_edit = True
     await env.db.commit()
-    await wr._recheck_share_edit(tok, "my/docs/r.docx", env.db)
+    await wr._recheck_access(tok, "my/docs/r.docx", env.db, "edit")
     # 회수(삭제) 시 거부
     await fr.delete_share_link(link_id=link.id, user=env.alice, db=env.db)
-    assert await _status(wr._recheck_share_edit(tok, "my/docs/r.docx", env.db)) == 403
+    assert await _status(wr._recheck_access(tok, "my/docs/r.docx", env.db, "edit")) == 403
     # link_id 없는 이전 손님 토큰(배포 전 발급)은 그대로 통과 — 호환
-    await wr._recheck_share_edit({"user_id": "guest-1", "owner_id": "alice"}, "my/docs/r.docx", env.db)
+    await wr._recheck_access({"user_id": "guest-1", "owner_id": "alice"}, "my/docs/r.docx", env.db, "edit")
 
 
 @pytest.mark.asyncio

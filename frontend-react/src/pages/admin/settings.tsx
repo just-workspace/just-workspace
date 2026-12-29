@@ -29,9 +29,9 @@ const COPY_EMPTY: Copy = { notice: '', level: 'warning', where: 'both', greeting
 const BAND_TYPE: Record<Level, string> = { info: 'info', warning: 'warning', danger: 'error' }
 const DASH_LEVEL: Record<Level, string> = { info: 'accent', warning: 'warning', danger: 'danger' }
 
-interface General { registration_mode: string; upload_max_size_mb: number | string; session_hours: number | string; session_remember_days: number | string; git_visibility: string; git_anon_clone: boolean; trash_retention_days: number | string; versions_max_age_days: number | string }
-const GEN_KEYS: (keyof General)[] = ['registration_mode', 'upload_max_size_mb', 'session_hours', 'session_remember_days', 'git_visibility', 'git_anon_clone', 'trash_retention_days', 'versions_max_age_days']
-const GEN_DEFAULT: General = { registration_mode: 'approval', upload_max_size_mb: 1024, session_hours: 8, session_remember_days: 30, git_visibility: 'private', git_anon_clone: true, trash_retention_days: 30, versions_max_age_days: 0 }
+interface General { registration_mode: string; upload_max_size_mb: number | string; session_hours: number | string; session_remember_days: number | string; git_visibility: string; git_anon_clone: boolean; trash_retention_days: number | string; versions_max_age_days: number | string; office_snapshot_interval_min: number | string }
+const GEN_KEYS: (keyof General)[] = ['registration_mode', 'upload_max_size_mb', 'session_hours', 'session_remember_days', 'git_visibility', 'git_anon_clone', 'trash_retention_days', 'versions_max_age_days', 'office_snapshot_interval_min']
+const GEN_DEFAULT: General = { registration_mode: 'approval', upload_max_size_mb: 1024, session_hours: 8, session_remember_days: 30, git_visibility: 'private', git_anon_clone: true, trash_retention_days: 30, versions_max_age_days: 0, office_snapshot_interval_min: 10 }
 
 /** 서버 두 계통(상단 띠 · 대시보드) → 화면의 공지 한 계통 */
 function copyFrom(g: { announcement?: string; announcement_type?: string }, v: Record<string, string>): Copy {
@@ -229,6 +229,7 @@ export default function AdminSettingsPage() {
             )}
             <UiInput modelValue={general.trash_retention_days} onUpdateModelValue={v => setG('trash_retention_days', v)} type="number" min="0" max="3650" label={`${t('admin.settings.general.trashRetentionDays')} (${t('admin.settings.general.days')})`} hint={t('admin.settings.general.trashRetentionHint')} mono />
             <UiInput modelValue={general.versions_max_age_days} onUpdateModelValue={v => setG('versions_max_age_days', v)} type="number" min="0" max="3650" label={`${t('admin.settings.general.versionsMaxAgeDays')} (${t('admin.settings.general.days')})`} hint={t('admin.settings.general.versionsMaxAgeHint')} mono />
+            <UiInput modelValue={general.office_snapshot_interval_min} onUpdateModelValue={v => setG('office_snapshot_interval_min', v)} type="number" min="0" max="1440" label={`${t('admin.settings.general.officeSnapshotInterval')} (${t('admin.settings.general.minutes')})`} hint={t('admin.settings.general.officeSnapshotHint')} mono />
             <button type="submit" className="hidden" />
           </form>
         )}

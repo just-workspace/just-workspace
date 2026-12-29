@@ -211,6 +211,25 @@ async def test_connect_same_requester_replaces_own_session(db_session):
     assert r.status_code == 409  # 다른 사람(관리자)은 진행 중 세션이 있으면 막힌다
 
 
+async def test_replaced_session_is_reported_before_the_new_request(db_session):
+    """이전 버전의 앱은 새 요청을 먼저 처리한다. 종료를 먼저 알리고 새 요청은 다음 폴링에서 전달해야 재접속을 거부하지 않는다."""
+    dev, hdr = await _register(db_session)
+
+    async def connect():
+        return (await _req(ALICE, db_session, "POST", f"/api/remote/devices/{dev['id']}/connect")).json()["session"]["id"]
+
+    async def poll(known):
+        r = await _req(None, db_session, "GET", f"/api/remote/host/poll?known={known}", headers=hdr)
+        return [(s["id"], s["status"]) for s in r.json()["sessions"]]
+
+    first = await connect()
+    await _req(None, db_session, "POST", f"/api/remote/host/sessions/{first}/decision", headers=hdr, json={"allow": True})
+    assert await poll(f"{first}:pending") == [(first, "active")]
+    second = await connect()
+    assert await poll(f"{first}:active") == []
+    assert await poll("") == [(second, "pending")]
+
+
 async def test_connect_requires_allow_and_online(db_session):
     dev, hdr = await _register(db_session, allow=False)
     r = await _req(ALICE, db_session, "POST", f"/api/remote/devices/{dev['id']}/connect")

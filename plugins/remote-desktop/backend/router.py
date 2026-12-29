@@ -984,6 +984,8 @@ async def host_poll(request: Request, wait: int = Query(0, ge=0, le=POLL_MAX), k
     """호스트 롱폴링 — 동의 대기 요청과 진행 중 세션. known(쉼표로 연결한 "id:status")와 달라지면 즉시 반환한다.
 
     호출 시마다 기기의 last_seen 과 active 세션 하트비트를 갱신한다.
+    앱이 알고 있는 active 세션이 종료되었으면 종료만 먼저 알리고 대기 요청은 다음 폴링에서 전달한다. 이전 버전의 앱(0.5.6)은 새 요청을
+    먼저 처리하므로, 같은 요청자의 재접속을 방금 종료된 세션 때문에 "진행 중"으로 거부한다.
     """
     await _module_on(db)
     dev = await _host_device(db, x_remote_host)
@@ -1021,6 +1023,9 @@ async def host_poll(request: Request, wait: int = Query(0, ge=0, le=POLL_MAX), k
     live = await _wait(db, check, wait)
     if live is None:
         live = await snapshot()
+    active = {f"{s.id}:active" for s in live if s.status == "active"}
+    if any(k.endswith(":active") and k not in active for k in known_set):
+        live = [s for s in live if s.status != "pending"]
     sessions = []
     for s in live:
         d = _session_out(s)

@@ -37,7 +37,7 @@ def clamp_scopes(scopes: list[str] | None, *, allow_write: bool = False) -> list
     """Restrict requested scopes to the PAT-allowed set.
 
     기본은 mcp:read 만 허용. 관리자가 AI 쓰기를 허용(allow_write)했고 사용자가 명시적으로 mcp:write 를
-    선택한 토큰만 쓰기 권한을 받는다. 쓰기 토큰은 /api/mcp/write 에서만 쓰기 도구가 노출되며
+    선택한 토큰만 쓰기 권한을 받는다. 쓰기 도구는 통합 주소(/api/mcp)와 /api/mcp/write 에서만 노출되며
     high 위험 작업은 여전히 승인 대기함을 거친다.
     """
     if not scopes:

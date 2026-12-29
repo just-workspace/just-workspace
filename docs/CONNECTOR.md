@@ -14,24 +14,32 @@ Addresses in this document are examples: the workspace is
 `https://workspace.example.com`, the optional dedicated MCP host is
 `https://mcp.example.com`.
 
-## Two connector URLs
+## Connector URL
 
-| Connector | URL | Token scope | What it exposes |
+| Connector | URL | Required scope | What it exposes |
 |---|---|---|---|
-| **Read-only** | `<MCP base>/api/mcp/read` | `mcp:read` | Read tools only |
-| **Read + write** | `<MCP base>/api/mcp/write` | `mcp:write` | Read tools and write tools. Risky writes wait for the user's approval |
+| **Connector** | `<MCP base>/api/mcp` | `mcp:read` | Read tools, plus write tools if the token also carries `mcp:write`. Risky writes wait for the user's approval |
+| **Read-only** (optional) | `<MCP base>/api/mcp/read` | `mcp:read` | Read tools only, whatever the token carries |
 
 `<MCP base>` is `MCP_PUBLIC_URL` if set, otherwise `APP_URL`.
 
-The two are separate OAuth resources (the token `aud` must equal the URL
-character for character). A token issued for the read connector can never call
-a write tool, even if it carries the `mcp:write` scope. A user who wants writes
-has to add the write URL as a second connector on purpose.
+Register the first URL. The client asks for `mcp:read` and `mcp:write`, and the
+consent screen lists both. A token without `mcp:write` neither sees nor can call
+a write tool. A user who does not want to give an application write access
+registers the read-only URL instead. Users find both URLs, ready to copy, under
+**설정 › AI 연동(MCP)**; the read-only URL is hidden while the administrator has
+turned connector writes off, because every connector is then read-only.
 
-Users find both URLs, ready to copy, under **설정 › AI 연동(MCP)**.
+Each URL is a separate OAuth resource: the token `aud` must equal the URL
+character for character, so a token issued for one URL is rejected by the others.
 
-There is also a bare `<MCP base>/api/mcp` endpoint (read tools only) kept for
-clients that were registered with that URL. Use `/api/mcp/read` for new setups.
+### Connectors registered before the URLs were unified
+
+Up to 1.1.0 there were two URLs, `/api/mcp/read` and `/api/mcp/write`. Both keep
+working with the same behaviour and existing connections need no action:
+`/api/mcp/read` never exposes write tools, and `/api/mcp/write` still requires
+`mcp:write`. A client that was registered with the bare `/api/mcp` URL stays
+read-only unless its token carries `mcp:write`.
 
 ## Setting up a connector
 
@@ -62,10 +70,11 @@ clients that were registered with that URL. Use `/api/mcp/read` for new setups.
 
    `redirect_uris` is an exact whitelist — do not widen it to prefix/wildcard
    matching. Add `"mcp:write"` to `scopes` only if this client should be able
-   to use the write connector.
+   to write. A client limited to `mcp:read` can still use the connector URL: the
+   `mcp:write` part of its request is dropped and the token is read-only.
 
 2. **In the AI client** (claude.ai: Settings → Connectors → Add custom connector):
-   - **URL**: `https://mcp.example.com/api/mcp/read` (or `…/api/mcp/write`)
+   - **URL**: `https://mcp.example.com/api/mcp`
    - **Client ID / Secret**: empty for DCR, or the static client's ID and `secret`
 
    The URL must match the resource **character for character** (no trailing slash).
@@ -94,7 +103,8 @@ Every `tools/list` and `tools/call` is filtered for the user the token belongs t
   is hidden.
 - **Group permissions** — if a module is granted only to certain groups
   (관리 › 그룹), only those users see its tools.
-- **Scope** — the read connector lists read tools; the write connector lists both.
+- **Scope** — a token with `mcp:read` lists read tools; one that also has
+  `mcp:write` lists both (except on the read-only URL).
 - **Data access** — a tool acts as the user. It returns only what that user
   could open in the web UI.
 
@@ -131,25 +141,25 @@ Write tools are never executed directly. Each call goes through
 - **Administrator switch**: 관리 › AI 운영 › 정책 › "AI 커넥터에 쓰기 허용"
   (on by default). When off, connectors and personal tokens are read-only: new
   dynamic clients and tokens cannot obtain `mcp:write`, and already-connected
-  write connectors only read. The built-in AI assistant's own writes are
+  connectors with write access only read. The built-in AI assistant's own writes are
   governed separately.
 
 ## Discovery flow
 
-The connector discovers everything from the MCP URL (shown for the read
-connector; replace `read` with `write` for the other one):
+The connector discovers everything from the MCP URL (append `/read` to the MCP
+paths for the read-only URL):
 
 | Step | Host | Path |
 |---|---|---|
-| 1. Protected-resource metadata | MCP base | `GET /.well-known/oauth-protected-resource/api/mcp/read` |
+| 1. Protected-resource metadata | MCP base | `GET /.well-known/oauth-protected-resource` (also served at `…/oauth-protected-resource/api/mcp`) |
 | 2. Authorization-server metadata | workspace | `GET /.well-known/oauth-authorization-server` |
 | 3. Authorize + token (PKCE) | workspace | `/oauth/authorize`, `/oauth/token` |
-| 4. MCP calls | MCP base | `POST /api/mcp/read` |
+| 4. MCP calls | MCP base | `POST /api/mcp` |
 
 An unauthenticated call to the connector URL returns **401** with
 
 ```
-WWW-Authenticate: Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/api/mcp/read", scope="mcp:read"
+WWW-Authenticate: Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource", scope="mcp:read mcp:write"
 ```
 
 That pointer is what makes the client start discovery — if a proxy strips the
@@ -159,9 +169,9 @@ The protected-resource metadata reports:
 
 ```json
 {
-  "resource": "https://mcp.example.com/api/mcp/read",
+  "resource": "https://mcp.example.com/api/mcp",
   "authorization_servers": ["https://workspace.example.com"],
-  "scopes_supported": ["mcp:read"],
+  "scopes_supported": ["mcp:read", "mcp:write"],
   "bearer_methods_supported": ["header"]
 }
 ```
@@ -200,7 +210,7 @@ reachable there. Set `MCP_PUBLIC_URL=https://mcp.example.com` and, on the
 reverse proxy in front of the workspace, create a server for that name that
 forwards **only**:
 
-- `location /api/mcp/` → the workspace's nginx (Streamable HTTP: buffering off, long read timeouts)
+- `location ^~ /api/mcp` → the workspace's nginx, including the exact path `/api/mcp` without a trailing slash (Streamable HTTP: buffering off, long read timeouts)
 - `location /.well-known/oauth-protected-resource` → the workspace's nginx
 - everything else → `404`
 

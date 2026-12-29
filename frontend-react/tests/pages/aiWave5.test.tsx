@@ -123,7 +123,7 @@ beforeEach(() => {
   api.shareCheck = null
   api.choices = []
   api.upload = []
-  api.info = { read_url: 'https://mcp.example.com:8443/api/mcp/read', write_url: 'https://mcp.example.com:8443/api/mcp/write', write_enabled: true, token_prefix: 'wsmcp_', token_expiry_days: [30, 90, 365] }
+  api.info = { connector_url: 'https://mcp.example.com:8443/api/mcp', read_url: 'https://mcp.example.com:8443/api/mcp/read', write_url: 'https://mcp.example.com:8443/api/mcp', write_enabled: true, token_prefix: 'wsmcp_', token_expiry_days: [30, 90, 365] }
   api.apps = []
   api.appsFail = false
   api.tokens = []
@@ -377,16 +377,15 @@ describe('길이 초과 안내', () => {
 })
 
 describe('설정 › AI 연동(MCP)', () => {
-  it('주소 두 개(:8443) · 연결된 앱 · 연결 해제 확인(대기 n건 거부 안내) · 개인 토큰 만들기 → 한 번 보기', async () => {
+  it('커넥터 주소와 읽기 전용 주소(:8443) · 연결된 앱 · 연결 해제 확인(대기 n건 거부 안내) · 개인 토큰 만들기 → 한 번 보기', async () => {
     api.apps = [
       { key: 'dcr_claude', kind: 'oauth', name: 'Claude', token_name: null, can_write: true, connected_at: '2026-10-02T01:00:00Z', last_used_at: '2026-11-05T02:48:00Z', pending: 2 },
       { key: 'pat:t1', kind: 'personal_token', name: 'hana-macbook', token_name: 'hana-macbook', can_write: false, connected_at: '2026-10-14T00:00:00Z', last_used_at: '2026-11-05T00:20:00Z', pending: 0 },
     ]
     api.tokens = [{ id: 't1', name: 'hana-macbook', created_at: T0, last_used_at: T0, expires_at: '2027-02-05T00:00:00Z', revoked: false, hint: '7c2e', can_write: false }]
     renderAt(<McpPage />, '/settings/ai/mcp')
-    expect(((await screen.findByLabelText('읽기 전용 커넥터 주소')) as HTMLInputElement).value).toBe('https://mcp.example.com:8443/api/mcp/read')
-    expect((screen.getByLabelText('쓰기 포함 커넥터 주소') as HTMLInputElement).value).toBe('https://mcp.example.com:8443/api/mcp/write')
-    expect(screen.getByText('먼저 이것을 연결하십시오')).toBeTruthy()
+    expect(((await screen.findByLabelText('커넥터 주소', { selector: 'input' })) as HTMLInputElement).value).toBe('https://mcp.example.com:8443/api/mcp')
+    expect((screen.getByLabelText('읽기 전용 커넥터 주소') as HTMLInputElement).value).toBe('https://mcp.example.com:8443/api/mcp/read')
     expect(await screen.findByText('Claude')).toBeTruthy()
     expect(screen.getAllByText('읽기+쓰기').length).toBeGreaterThan(0)
     expect(screen.getByText('wsmcp_…7c2e')).toBeTruthy()
@@ -415,9 +414,11 @@ describe('설정 › AI 연동(MCP)', () => {
     api.info = { ...api.info, write_enabled: false }
     renderAt(<McpPage />, '/settings/ai/mcp')
     expect(await screen.findByText('조직에서 차단함')).toBeTruthy()
-    expect(screen.queryByLabelText('쓰기 포함 커넥터 주소')).toBeNull()
+    // 모든 연결이 읽기 전용이므로 주소는 하나만 표시한다
+    expect(screen.getByLabelText('커넥터 주소', { selector: 'input' })).toBeTruthy()
+    expect(screen.queryByLabelText('읽기 전용 커넥터 주소')).toBeNull()
     expect(await screen.findByText('연결된 앱이 없습니다')).toBeTruthy()
-    expect(screen.getByText('claude.ai › 설정 › 커넥터에서 읽기 전용 주소를 추가하면 여기에 표시됩니다.')).toBeTruthy()
+    expect(screen.getByText('claude.ai › 설정 › 커넥터에서 커넥터 주소를 추가하면 여기에 표시됩니다.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '토큰 만들기' }))
     const mk = await screen.findByRole('dialog', { name: '개인 토큰 만들기' })
     expect(within(mk).queryByRole('checkbox', { name: /쓰기 권한 포함/ })).toBeNull()

@@ -1,6 +1,6 @@
 // 설정 › AI 연동(MCP) — 기본 화면 · 토큰 만들기·한 번 보기·연결 해제 확인·관리자 쓰기 막음·빈·실패·모바일 390.
-//  ① 커넥터 주소: 읽기 전용(우선 연결 대상) · 쓰기 포함(별도 추가 연결, 관리자가 차단하면 "조직에서 차단함").
-//     주소는 서버가 반환한 값 그대로(전용 포트 https://mcp.<도메인>:8443/… — CP 통제, 3차 결정).
+//  ① 커넥터 주소: 읽기·쓰기를 함께 처리하는 주소 하나와, 쓰기를 허용하지 않을 연결에 사용하는 읽기 전용 주소(선택).
+//     관리자가 쓰기를 차단하면 주소 하나만 표시한다. 주소는 서버가 반환한 값을 그대로 표시한다.
 //  ② 연결된 앱: OAuth(claude.ai 등) + 사용된 개인 토큰. [연결 해제] → 해당 앱의 대기 쓰기 요청은 '연결 해제됨' 사유로 거부.
 //  ③ 개인 토큰(wsmcp_…): 이름 · 만료(30일·90일·1년, 무기한 없음) · 쓰기 권한(관리자 허용 시). 생성 직후 1회만 표시.
 // API: /api/ai-connect/info · /apps · DELETE /apps/{key} · /tokens(GET·POST) · DELETE /tokens/{id}.
@@ -28,7 +28,7 @@ import { UiModal } from '~/components/ui/Modal'
 import { UiSelect } from '~/components/ui/Select'
 import { UiSkeleton } from '~/components/ui/Skeleton'
 
-interface Info { read_url: string; write_url: string; write_enabled: boolean; local_only?: boolean; token_prefix?: string; token_expiry_days?: number[] }
+interface Info { connector_url: string; read_url: string; write_enabled: boolean; local_only?: boolean; token_prefix?: string; token_expiry_days?: number[] }
 export interface McpApp {
   key: string
   kind: 'oauth' | 'personal_token'
@@ -152,35 +152,32 @@ export default function Page() {
                 )}
                 <div className="flex flex-col gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="text-[13px] font-semibold text-foreground">{t('settings.mcp.read')}</span>
-                    <UiBadge tone="neutral" tint size={18}>{t('settings.mcp.readFirst')}</UiBadge>
-                  </div>
-                  <UiInput aria-label={t('settings.mcp.readUrlLabel')} modelValue={info.read_url} readonly mono copyable size={isMobile ? 'lg' : 'md'} />
-                  <span className="text-xs text-muted-foreground">{t('settings.mcp.readDesc')}</span>
-                </div>
-                <section aria-label={t('settings.mcp.writeSection')} className="flex flex-col gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[13px] font-semibold text-foreground">{t('settings.mcp.write')}</span>
+                    <span className="text-[13px] font-semibold text-foreground">{t('settings.mcp.main')}</span>
                     {info.write_enabled
-                      ? <UiBadge tone="warning" tint size={18}>{t('settings.mcp.writeSeparate')}</UiBadge>
+                      ? <UiBadge tone="neutral" tint size={18}>{t('settings.mcp.permRW')}</UiBadge>
                       : <UiBadge tone="neutral" tint size={18}>{t('settings.mcp.writeBlocked')}</UiBadge>}
                   </div>
+                  <UiInput aria-label={t('settings.mcp.mainUrlLabel')} modelValue={info.connector_url} readonly mono copyable size={isMobile ? 'lg' : 'md'} />
                   {info.write_enabled ? (
-                    <>
-                      <UiInput aria-label={t('settings.mcp.writeUrlLabel')} modelValue={info.write_url} readonly mono copyable size={isMobile ? 'lg' : 'md'} />
-                      <div role="note" className="flex gap-2 rounded-lg border border-border bg-secondary px-3 py-2.5 text-[12.5px] leading-[19px] text-foreground">
-                        <UiIcon name="shield" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        <span>
-                          {t('settings.mcp.writeNotePre')}
-                          <NuxtLink to="/approvals" className="text-primary hover:underline">{t('settings.mcp.approvals')}</NuxtLink>
-                          {t('settings.mcp.writeNotePost')}
-                        </span>
-                      </div>
-                    </>
+                    <div role="note" className="flex gap-2 rounded-lg border border-border bg-secondary px-3 py-2.5 text-[12.5px] leading-[19px] text-foreground">
+                      <UiIcon name="shield" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      <span>
+                        {t('settings.mcp.writeNotePre')}
+                        <NuxtLink to="/approvals" className="text-primary hover:underline">{t('settings.mcp.approvals')}</NuxtLink>
+                        {t('settings.mcp.writeNotePost')}
+                      </span>
+                    </div>
                   ) : (
                     <p className="m-0 text-[13px] leading-5 text-muted-foreground">{t('settings.mcp.writeBlockedDesc')}</p>
                   )}
-                </section>
+                </div>
+                {info.write_enabled && (
+                  <section aria-label={t('settings.mcp.readSection')} className="flex flex-col gap-2">
+                    <span className="text-[13px] font-semibold text-foreground">{t('settings.mcp.read')}</span>
+                    <UiInput aria-label={t('settings.mcp.readUrlLabel')} modelValue={info.read_url} readonly mono copyable size={isMobile ? 'lg' : 'md'} />
+                    <span className="text-xs text-muted-foreground">{t('settings.mcp.readDesc')}</span>
+                  </section>
+                )}
               </div>
             )}
       </SettingsCard>
@@ -204,7 +201,7 @@ export default function Page() {
                     title={t('settings.mcp.noApps')}
                     description={t('settings.mcp.noAppsDesc')}
                     actionLabel={info ? t('settings.mcp.copyUrl') : undefined}
-                    onAction={() => { if (info) void copy(info.read_url) }}
+                    onAction={() => { if (info) void copy(info.connector_url) }}
                   />
                 </div>
               )

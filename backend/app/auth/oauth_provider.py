@@ -187,8 +187,8 @@ def _get_clients() -> dict:
 
 
 # Scopes a DCR (RFC 7591) client may ever hold. mcp:write 는 관리자가 AI 쓰기를 허용한 경우로 한정한다
-# (app.mcp.access.write_enabled). 쓰기 도구는 토큰 aud 가 /api/mcp/write 일 때만 노출되며,
-# high 위험 작업은 승인 대기함을 경유한다. 읽기 커넥터(/api/mcp/read)는 쓰기 스코프가 있어도 읽기 도구만 노출한다.
+# (app.mcp.access.write_enabled). 쓰기 도구는 토큰에 mcp:write 가 있을 때만 노출되며,
+# high 위험 작업은 승인 대기함을 경유한다. 읽기 전용 주소(/api/mcp/read)는 쓰기 스코프가 있어도 읽기 도구만 노출한다.
 DCR_ALLOWED_SCOPES = {"mcp:read"}
 DCR_WRITE_SCOPES = {"mcp:read", "mcp:write"}
 
@@ -625,6 +625,12 @@ async def protected_resource_root():
     )
 
 
+@root_router.get("/.well-known/oauth-protected-resource/api/mcp")
+async def protected_resource_unified():
+    # RFC 9728 §3.1 — 리소스 경로를 접미사로 붙인 형식. 루트 문서와 내용이 같다
+    return _protected_resource_metadata(_mcp_resource(), ["mcp:read", "mcp:write"])
+
+
 @root_router.get("/.well-known/oauth-protected-resource/api/mcp/read")
 async def protected_resource_read():
     return _protected_resource_metadata(_mcp_resource("read"), ["mcp:read"])
@@ -724,7 +730,7 @@ async def register_client(
 
     Safeguards: rate-limited (10/min per IP), global cap on dynamic clients,
     https-only exact-match redirect_uris, and scope clamped to ``mcp:read``
-    (DCR can NEVER grant mcp:write, §DCR). Secret is returned once, stored hashed.
+    (plus ``mcp:write`` only while the administrator allows connector writes). Secret is returned once, stored hashed.
     """
     # Global cap (abuse safeguard for open registration).
     count = (
@@ -876,6 +882,8 @@ async def authorize(
     requested_scopes = [s for s in scope.split() if s]
     allowed_scopes = client_cfg.get("scopes")
     if allowed_scopes is not None:
+        requested_scopes = _narrow_mcp_scopes(requested_scopes, allowed_scopes, resource)
+        scope = " ".join(requested_scopes)
         excess = [s for s in requested_scopes if s not in allowed_scopes]
         if excess:
             return _redirect_error(
@@ -1762,6 +1770,18 @@ async def end_session(request: Request, ws_session: str | None = Cookie(None), d
     resp = RedirectResponse(url=url, status_code=302)
     resp.delete_cookie(SESSION_COOKIE, path="/")
     return resp
+
+
+def _narrow_mcp_scopes(requested: list[str], allowed: list[str], resource: str | None) -> list[str]:
+    """허용되지 않은 MCP 스코프를 요청에서 제외한다(RFC 6749 §3.3 — 발급한 스코프는 토큰 응답에 표시된다).
+
+    통합 주소는 읽기·쓰기 스코프를 함께 알리므로, 읽기만 허용된 클라이언트(관리자가 커넥터 쓰기를 껐거나 scopes 가
+    mcp:read 인 정적 클라이언트)도 두 스코프를 모두 요청한다. 요청 전체를 거부하면 읽기 연결도 할 수 없다.
+    제외한 후 그 주소를 사용할 수 없게 되는 경우(쓰기 전용 주소의 mcp:write 등)에는 제외하지 않고 호출부가 거부하게 한다.
+    """
+    kept = [s for s in requested if s in allowed or s not in MCP_SCOPES]
+    needed = "mcp:write" if resource == _mcp_resource("write") else "mcp:read"
+    return kept if needed in kept else requested
 
 
 # ── RFC 8707 resource 허용 목록 ───────────────────────────────

@@ -21,7 +21,7 @@ from app.db.models import FileShare, McpPersonalToken, McpWriteRequest, OAuthRef
 from app.groups.models import Group, GroupMember
 from app.mcp import account_router as acct
 from app.mcp import writes
-from app.mcp.http_server import READ_ENDPOINT, WRITE_ENDPOINT
+from app.mcp.http_server import READ_ENDPOINT, UNIFIED_ENDPOINT, WRITE_ENDPOINT
 from tests.test_ai_s6b_chat_context import _chat, _conv, _drain, _msgs, _up, env  # noqa: F401 (픽스처 재사용)
 from tests.test_settings_security_p8 import db  # noqa: F401
 
@@ -203,7 +203,7 @@ async def test_token_expiry_hint_and_info(mcp_env):
     lst = await acct.list_tokens(user=alice, db=db)
     assert lst["tokens"][0]["hint"] == r["hint"] and "token" not in lst["tokens"][0]
     info = await acct.connector_info(user=alice, db=db)
-    assert info["read_url"] == READ_ENDPOINT.resource and info["write_url"] == WRITE_ENDPOINT.resource
+    assert info["connector_url"] == UNIFIED_ENDPOINT.resource and info["read_url"] == READ_ENDPOINT.resource
     assert info["write_enabled"] is True and info["token_prefix"] == "wsmcp_" and info["token_expiry_days"] == [30, 90, 365]
 
 

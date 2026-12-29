@@ -323,7 +323,7 @@ claude.ai 커넥터 고정 등록 예(읽기 전용):
 - 리프레시 토큰은 사용 시마다 교체되며, 재사용이 탐지되면 해당 체인 전체를 폐기한다. 인가 코드가 재사용되면 해당 코드로 발급한 토큰을 폐기한다.
 - 클라이언트 인증: `client_secret_post`·`client_secret_basic`(id·secret 은 URL 인코딩), `private_key_jwt`, public 클라이언트는 `none`. 한 요청에 두 방식을 함께 사용하면 거부한다.
 - 디스커버리: `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`(루트), `/oauth/.well-known/openid-configuration`(Git 서버가 사용한다),
-  보호 리소스 메타데이터(RFC 9728) `/.well-known/oauth-protected-resource[/api/mcp/read]`.
+  보호 리소스 메타데이터(RFC 9728) `/.well-known/oauth-protected-resource[/api/mcp[/read]]`.
 
 ## 5. 리포 제외 대상 (`.gitignore`)
 

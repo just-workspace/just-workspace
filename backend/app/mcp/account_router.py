@@ -33,7 +33,7 @@ from app.db.session import get_db
 from app.config import get_settings
 from app.mcp import pat_store, revocation
 from app.mcp import writes as _writes
-from app.mcp.http_server import READ_ENDPOINT, WRITE_ENDPOINT
+from app.mcp.http_server import READ_ENDPOINT, UNIFIED_ENDPOINT, WRITE_ENDPOINT
 
 router = APIRouter(prefix="/api/ai-connect", tags=["ai-connect"])
 
@@ -51,15 +51,16 @@ settings = get_settings()
 async def connector_info(user: User = Depends(get_current_user), db=Depends(get_db)):
     """Static info the profile page needs to render setup instructions.
 
-    ``connector_url`` is the read MCP resource on the dedicated subdomain
-    (mcp_public_url) — the exact URL the user pastes into claude.ai. Must match
-    the endpoint's registered resource character-for-character."""
+    ``connector_url`` is the unified MCP resource (mcp_public_url or app_url) —
+    the exact URL the user pastes into claude.ai. Must match the endpoint's
+    registered resource character-for-character."""
     return {
-        "connector_url": READ_ENDPOINT.resource,
-        "scope": READ_ENDPOINT.required_scope,
-        # 설정 › AI 연동(MCP) 화면 — 읽기 전용·쓰기 포함 주소 두 개 + 관리자 쓰기 허용 여부
+        "connector_url": UNIFIED_ENDPOINT.resource,
+        "scope": UNIFIED_ENDPOINT.advertise_scopes,
+        # 쓰기를 허용하지 않을 연결에 사용하는 읽기 전용 주소(선택)
         "read_url": READ_ENDPOINT.resource,
-        "write_url": WRITE_ENDPOINT.resource,
+        # 이전 화면과의 호환용. 쓰기 전용 주소는 새 연결에 안내하지 않는다
+        "write_url": UNIFIED_ENDPOINT.resource,
         "write_enabled": await _access.write_enabled(db),
         # 로컬 모델만 쓰기 — 켜져 있으면 커넥터 도구가 모두 막힌다(http_server._local_only_blocked)
         "local_only": await _ai_local_only(db),
@@ -254,7 +255,7 @@ async def revoke_connection(
 
 
 # ── 연결된 앱 — MCP 커넥터에 연결된 앱 단위 목록 ─────────
-# OAuth: MCP 리소스(읽기·쓰기 주소)에 발급된 유효한 리프레시 토큰을 client_id 로 묶는다.
+# OAuth: MCP 리소스(통합·읽기·쓰기 주소)에 발급된 유효한 리프레시 토큰을 client_id 로 묶는다.
 # 개인 토큰: 1회 이상 사용된(last_used_at) 유효한 토큰 하나 = 앱 하나.
 # 행 키(key)는 OAuth 이면 client_id, 개인 토큰이면 "pat:<id>" — 쓰기 요청의 client_id 와 동일한 값이다.
 
@@ -267,7 +268,7 @@ def _aware(dt):
 def _is_mcp_resource(resource: str | None) -> bool:
     if not resource:
         return False
-    return resource in {READ_ENDPOINT.resource, WRITE_ENDPOINT.resource} or resource.rstrip("/").endswith("/api/mcp")
+    return resource in {UNIFIED_ENDPOINT.resource, READ_ENDPOINT.resource, WRITE_ENDPOINT.resource} or resource.rstrip("/").endswith("/api/mcp")
 
 
 @router.get("/apps")

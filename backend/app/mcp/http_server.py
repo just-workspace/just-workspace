@@ -17,10 +17,14 @@ module on/off state (``app.modules.registry``) and per-user RBAC grants
 (``app.groups.service``) for the resolved user.
 
 The endpoint is modelled as a resource-aware :class:`MCPEndpoint`. There are
-three resources with distinct ``aud``: the base ``/api/mcp`` and ``/api/mcp/read``
-(read tools only) and ``/api/mcp/write`` (read + write tools; write calls are not
-executed directly but go through ``app.mcp.writes`` — immediate for low-risk,
-approval queue for high-risk).
+three resources with distinct ``aud``. ``/api/mcp`` is the connector URL: it
+requires ``mcp:read`` and additionally exposes the write tools when the token
+carries ``mcp:write`` (and the administrator allows connector writes).
+``/api/mcp/read`` (read tools only, whatever the token carries) and
+``/api/mcp/write`` (requires ``mcp:write``) keep working for connectors that were
+registered with those URLs; ``/api/mcp/read`` is also offered to users who want a
+connector that can never write. Write calls are not executed directly but go
+through ``app.mcp.writes`` — immediate for low-risk, approval queue for high-risk.
 """
 
 from __future__ import annotations
@@ -49,7 +53,7 @@ from mcp.types import (
 from sqlalchemy import select
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from starlette.routing import Mount
+from starlette.routing import Mount, Route
 from starlette.types import Receive, Scope, Send
 
 from app.config import get_settings
@@ -83,10 +87,10 @@ class McpContext:
     user: User | None
     scopes: frozenset[str]
     resource: str
-    # The required scope of the endpoint this request came in on. It doubles as
-    # the tool-scope filter: an endpoint exposes only tools whose
-    # ``tool.scope`` equals this, so a mcp:write tool is invisible/unreachable on
-    # the read (or base) endpoint.
+    # The tool-scope filter for this request (see ``_endpoint_scope``): "mcp:read"
+    # exposes read tools only, "mcp:write" exposes read and write tools. On the
+    # unified endpoint it follows the token's own scope; on the others it is the
+    # endpoint's required scope.
     endpoint_scope: str = "mcp:read"
     client_id: str | None = None
     internal: bool = False  # True = static-key internal-tools mode (no user)
@@ -111,6 +115,8 @@ class MCPEndpoint:
     metadata_path: str   # protected-resource metadata path (for WWW-Authenticate)
     # scopes advertised back to the client in the challenge (informational)
     advertise_scopes: str = ""
+    # 통합 주소: mcp:read 로 연결하고, 토큰에 mcp:write 가 있으면 쓰기 도구도 노출한다
+    unified: bool = False
 
 
 def _app_base() -> str:
@@ -124,24 +130,29 @@ def _mcp_base() -> str:
     return (settings.mcp_public_url or settings.app_url).rstrip("/")
 
 
-# The base endpoint is a single, neutral ``/api/mcp`` resource whose protected-resource
-# metadata is the root document (``resource`` = ``<app>/api/mcp``).
-# This base endpoint exposes READ tools only — its
-# ``required_scope`` is ``mcp:read`` and that value doubles as the tool-scope
-# filter, so no ``mcp:write`` tool is reachable here. Write tools live on the
-# separate write resource below.
-PHASE2_ENDPOINT = MCPEndpoint(
+# 커넥터 주소는 ``<MCP base>/api/mcp`` 하나이다. mcp:read 로 연결되며, 사용자가 동의 화면에서 mcp:write 를 승인하고
+# 관리자가 커넥터 쓰기를 허용한 경우에만 쓰기 도구를 함께 노출한다. 토큰의 스코프를 초과하는 도구는 목록에도 없고
+# 호출도 거부된다(allowed_tool_names, execute_tool 의 스코프 재확인).
+UNIFIED_ENDPOINT = MCPEndpoint(
     path="/api/mcp",
     resource=f"{_mcp_base()}/api/mcp",
     required_scope="mcp:read",
     metadata_path="/.well-known/oauth-protected-resource",
-    advertise_scopes="mcp:read",
+    advertise_scopes="mcp:read mcp:write",
+    unified=True,
 )
 
 
-# Read side: a physically-separate read resource with its own ``aud``
-# (``<app>/api/mcp/read``) and its own protected-resource metadata. It
-# exposes ONLY ``mcp:read`` tools. This is the URL registered on claude.ai.
+def _endpoint_scope(endpoint: MCPEndpoint, scopes) -> str:
+    """도구 필터에 사용할 스코프. 통합 주소는 토큰이 mcp:write 를 가진 경우에만 쓰기 주소와 같이 동작한다."""
+    if endpoint.unified and "mcp:write" in scopes:
+        return "mcp:write"
+    return endpoint.required_scope
+
+
+# Read-only resource with its own ``aud`` (``<app>/api/mcp/read``) and its own
+# protected-resource metadata. It exposes ONLY ``mcp:read`` tools, even to a token
+# that carries ``mcp:write``.
 READ_ENDPOINT = MCPEndpoint(
     path="/api/mcp/read",
     resource=f"{_mcp_base()}/api/mcp/read",
@@ -152,8 +163,7 @@ READ_ENDPOINT = MCPEndpoint(
 
 
 # 쓰기 리소스 — aud ``<app>/api/mcp/write``, mcp:write 필요. 읽기+쓰기 도구를 모두 노출한다.
-# 쓰기 도구는 직접 실행되지 않고 app.mcp.writes 로 전달된다(low 즉시·high 승인 대기함). 커넥터 URL 을 분리하여
-# 사용자가 "쓰기 커넥터"를 명시적으로 연결한 경우에만 쓰기가 허용된다(읽기 커넥터는 읽기 전용 유지).
+# 이전 버전에서 이 주소로 등록한 커넥터를 위해 유지한다. 새 연결은 통합 주소를 사용한다.
 WRITE_ENDPOINT = MCPEndpoint(
     path="/api/mcp/write",
     resource=f"{_mcp_base()}/api/mcp/write",
@@ -216,13 +226,13 @@ async def authenticate(request: Request, endpoint: MCPEndpoint) -> McpContext | 
             user=None,
             scopes=frozenset({"mcp:read", "mcp:write"}),
             resource=endpoint.resource,
-            endpoint_scope=endpoint.required_scope,
+            endpoint_scope=_endpoint_scope(endpoint, {"mcp:read", "mcp:write"}),
             internal=True,
         )
 
     # Personal Access Token (PAT) fallback: a ``wsmcp_`` bearer minted from the
     # profile "AI 연동" page. Recognised by prefix, so the OAuth JWT path below is
-    # never touched for non-PAT tokens. PATs are user+scope bound (mcp:read only)
+    # never touched for non-PAT tokens. PATs are user+scope bound
     # — no aud/resource check needed (the token itself binds the caller).
     if pat_store.is_pat(token):
         async with async_session() as db:
@@ -243,7 +253,7 @@ async def authenticate(request: Request, endpoint: MCPEndpoint) -> McpContext | 
             user=user,
             scopes=scopes,
             resource=endpoint.resource,
-            endpoint_scope=endpoint.required_scope,
+            endpoint_scope=_endpoint_scope(endpoint, scopes),
             client_id=f"pat:{row.id}",
             client_name=row.name or "개인 토큰",
             client_kind="personal_token",
@@ -255,7 +265,6 @@ async def authenticate(request: Request, endpoint: MCPEndpoint) -> McpContext | 
     # oauth_provider.verify_access_token 하나로 통합한다. 여기서 알고리즘을
     # 별도로 보유하면 provider 와 불일치가 발생한다.
     from app.auth.oauth_provider import verify_access_token
-    from app.db.session import async_session
 
     try:
         async with async_session() as _kdb:
@@ -296,7 +305,7 @@ async def authenticate(request: Request, endpoint: MCPEndpoint) -> McpContext | 
         user=user,
         scopes=scopes,
         resource=endpoint.resource,
-        endpoint_scope=endpoint.required_scope,
+        endpoint_scope=_endpoint_scope(endpoint, scopes),
         client_id=client_id,
         client_name=await _client_display_name(client_id),
         client_kind="claude_app",
@@ -332,8 +341,8 @@ async def allowed_tool_names(ctx: McpContext) -> set[str]:
     enabled AND user has grant. Used by BOTH ``tools/list`` and ``tools/call`` so
     a filtered-out tool is neither listed nor invokable.
 
-    The endpoint scope filter (``tool.scope == ctx.endpoint_scope``) is what keeps
-    ``notes_create`` (mcp:write) off the read/base endpoints entirely.
+    The scope filter (``ctx.endpoint_scope``) is what keeps ``notes_create``
+    (mcp:write) away from the read endpoint and from tokens without ``mcp:write``.
 
     Internal (static-key) callers have no user, so only user-less tools apply.
     """
@@ -406,7 +415,7 @@ async def _call_tool(_rctx: ServerRequestContext, params: CallToolRequestParams)
         names = await allowed_tool_names(ctx)
         if name not in names:
             # Reject even direct calls to hidden tools (module/RBAC,
-            # endpoint scope). notes_create is filtered out here on read/base.
+            # scope). notes_create is filtered out here for read-only callers.
             result = fail("forbidden", f"tool '{name}' is not available")
         else:
             # Pass caller scopes so execute_tool re-checks the tool scope before
@@ -478,6 +487,16 @@ def _make_asgi_handler(endpoint: MCPEndpoint, *, resolve_sub: bool = False):
     return handler
 
 
+class _AsgiEndpoint:
+    """Route 에 ASGI 핸들러를 전달하기 위한 래퍼. 함수를 전달하면 Starlette 가 handler(request) 로 호출한다."""
+
+    def __init__(self, app) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await self._app(scope, receive, send)
+
+
 async def mount_mcp_http(app) -> None:
     """Enter the session manager's task group and attach the HTTP route.
 
@@ -515,11 +534,14 @@ async def mount_mcp_http(app) -> None:
 
     # resolve_sub=True: 슬래시 없는 /api/mcp/read 가 본 마운트에 매칭될 때
     # read 엔드포인트로 인증한다(위 docstring 참고).
-    handler = _make_asgi_handler(PHASE2_ENDPOINT, resolve_sub=True)
-    app.router.routes.append(Mount(PHASE2_ENDPOINT.path, app=handler))
+    handler = _make_asgi_handler(UNIFIED_ENDPOINT, resolve_sub=True)
+    # 커넥터 주소에는 끝 슬래시가 없다. Mount 는 "/api/mcp/" 하위만 매칭하므로 정확한 경로의 POST 는 redirect_slashes 로
+    # 307 이 되고, 리다이렉트를 따르지 않는 클라이언트는 연결에 실패한다. 정확한 경로의 Route 를 별도로 등록한다.
+    app.router.routes.append(Route(UNIFIED_ENDPOINT.path, endpoint=_AsgiEndpoint(handler)))
+    app.router.routes.append(Mount(UNIFIED_ENDPOINT.path, app=handler))
     print(
-        f"[MCP] Streamable HTTP endpoint mounted at {PHASE2_ENDPOINT.path} "
-        f"(resource={PHASE2_ENDPOINT.resource}, scope={PHASE2_ENDPOINT.required_scope}, "
+        f"[MCP] Streamable HTTP endpoint mounted at {UNIFIED_ENDPOINT.path} "
+        f"(resource={UNIFIED_ENDPOINT.resource}, scope={UNIFIED_ENDPOINT.required_scope}, "
         f"OAuth Bearer{'; internal-key ON' if internal_on else ''})"
     )
 

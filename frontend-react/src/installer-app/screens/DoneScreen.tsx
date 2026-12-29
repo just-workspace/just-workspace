@@ -44,6 +44,7 @@ export function DoneScreen() {
     )
   } else {
     todos.push(
+      { icon: 'smartphone', title: t('done.otpTitle'), desc: t('done.otpDesc') },
       { icon: 'user-plus', title: t('done.inviteTitle'), desc: t('done.inviteDesc'), href: at('/admin/users') },
       { icon: 'database', title: t('done.backupTitle'), desc: t('done.backupDesc'), href: at('/admin/storage') },
     )

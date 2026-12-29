@@ -546,6 +546,8 @@ describe('적용', () => {
     fireEvent.click(button('완료 화면 열기'))
     expect(await screen.findByRole('link', { name: /워크스페이스 열기/ })).toBeTruthy()
     expect(screen.getByDisplayValue('https://workspace.example.com')).toBeTruthy()
+    // 신규 설치는 관리자의 2단계 인증이 필수이다 — 첫 로그인 전에 알린다
+    expect(screen.getByText('OTP 앱 등록')).toBeTruthy()
     expect(screen.getByText('사람 초대')).toBeTruthy()
     expect(screen.queryByText('인증서 발급')).toBeNull()
     expect(screen.queryByText('빠진 메일 레코드 등록')).toBeNull()

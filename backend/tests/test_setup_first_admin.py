@@ -19,6 +19,7 @@ from app.db.models import Base, SystemSetting, User
 from app.db.session import get_db
 from app.rate_limit import limiter
 from app.setup import token as setup_token
+from tests.test_audit1211_ldap import redis  # noqa: F401 — fixture 공용
 
 GOOD_PASSWORD = "first-admin-pass-7"   # 18자
 
@@ -381,3 +382,75 @@ def test_every_setup_route_is_accounted_for():
         ("GET", "/api/setup/services"), ("POST", "/api/setup/services/{service}/restart"),
     }
     assert seen == open_routes | admin_only
+
+
+# ─── 신규 설치의 관리자 2단계 필수 ───
+
+
+async def _policy(factory) -> str | None:
+    async with factory() as s:
+        return await s.scalar(select(SystemSetting.value).where(SystemSetting.key == "auth.require_2fa"))
+
+
+async def _create_and_login(http, factory) -> dict:
+    r = await http.post("/api/setup/admin", json=_body(await _issue(factory)))
+    assert r.status_code == 201
+    r = await http.post("/api/auth/login", json={"username": "root1", "password": GOOD_PASSWORD})
+    assert r.status_code == 200
+    return {"Cookie": "; ".join(f"{k}={v}" for k, v in r.cookies.items())}
+
+
+@pytest.fixture()
+def policy_cache(redis):  # noqa: F811
+    from app.auth import security_policy
+
+    security_policy.invalidate_cache()
+    yield security_policy
+    security_policy.invalidate_cache()
+
+
+async def test_setup_wizard_requires_admin_2fa_only_after_it_is_completed(http, factory, policy_cache):
+    """최초 설정을 진행하는 동안 관리 API 를 사용할 수 있고, 완료하면 OTP 앱을 등록할 때까지 등록 화면의 API 만 허용한다."""
+    cookie = await _create_and_login(http, factory)
+    assert await _policy(factory) is None
+    assert (await http.get("/api/setup/features", headers=cookie)).status_code == 200
+    r = await http.post("/api/setup/complete", headers=cookie)
+    assert r.status_code == 200 and r.json()["require_2fa"] is True
+    assert await _policy(factory) == "admins"
+    assert (await http.get("/api/setup/features", headers=cookie)).status_code == 403
+    me = (await http.get("/api/auth/me", headers=cookie)).json()
+    assert me["totp_setup_required"] is True
+    # 잠기지 않는다 — 등록 API 는 사용할 수 있고, 등록하면 관리 API 가 열린다
+    import pyotp
+
+    secret = (await http.post("/api/auth/2fa/setup", headers=cookie)).json()["secret"]
+    r = await http.post("/api/auth/2fa/enable", headers=cookie, json={"secret": secret, "code": pyotp.TOTP(secret).now()})
+    assert r.status_code == 200 and len(r.json()["recovery_codes"]) == 10
+    assert (await http.get("/api/setup/features", headers=cookie)).status_code == 200
+
+
+async def test_abandoned_setup_gets_the_default_after_the_grace_period(http, factory, policy_cache):
+    from datetime import datetime, timedelta, timezone
+
+    await _create_and_login(http, factory)
+    assert await _policy(factory) is None            # 유예 안의 로그인은 변경하지 않는다
+    async with factory() as s:
+        row = await s.get(SystemSetting, policy_cache.INSTALL_2FA_PENDING_KEY)
+        row.value = (datetime.now(timezone.utc) - timedelta(hours=policy_cache.INSTALL_2FA_GRACE_HOURS + 1)).isoformat()
+        await s.commit()
+    r = await http.post("/api/auth/login", json={"username": "root1", "password": GOOD_PASSWORD})
+    assert r.status_code == 200
+    assert await _policy(factory) == "admins"
+    async with factory() as s:
+        assert await s.get(SystemSetting, policy_cache.INSTALL_2FA_PENDING_KEY) is None
+
+
+async def test_complete_on_an_existing_install_does_not_change_the_policy(http, factory, policy_cache):
+    """대기 표시가 없는 기존 설치에서 완료 API 를 호출해도 2단계 필수를 켜지 않는다."""
+    cookie = await _create_and_login(http, factory)
+    async with factory() as s:
+        await s.delete(await s.get(SystemSetting, policy_cache.INSTALL_2FA_PENDING_KEY))
+        await s.commit()
+    r = await http.post("/api/setup/complete", headers=cookie)
+    assert r.status_code == 200 and r.json()["require_2fa"] is False
+    assert await _policy(factory) is None

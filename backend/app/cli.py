@@ -9,7 +9,7 @@ Usage:
     python -m app.cli check-secrets                     # 기동 검사와 동일한 판정(문제 발견 시 종료 코드 1)
     python -m app.cli seed-admin --username admin       # 관리자 계정 생성(비밀번호는 프롬프트로 입력)
     python -m app.cli reset-admin admin [--disable-2fa] # 관리자 임시 비밀번호 발급(1회만 출력)
-    python -m app.cli auth-rescue                       # 로그인 보안 설정 표시. --local-login-on(비밀번호 로그인 차단 해제)·--idp-off·--duo-off·--stepup-off·--unlock <아이디>
+    python -m app.cli auth-rescue                       # 로그인 보안 설정 표시. --local-login-on(비밀번호 로그인 차단 해제)·--idp-off·--duo-off·--stepup-off·--require-2fa-off·--unlock <아이디>
     python -m app.cli link-ldap kim --dn "CN=..."       # 기존 계정에 LDAP 항목(DN) 지정(로컬 계정 전환·DN 변경)
     python -m app.cli gitea-links                       # 사용자별 Git(Gitea) 계정 연결 상태(연결되지 않은 같은 이름의 계정 표시)
     python -m app.cli link-gitea kim --login kim-dev    # 기존 계정에 Gitea 계정 지정(--unlink: 해제)
@@ -90,9 +90,7 @@ async def seed_admin(
                 return "skipped"
 
         source = "startup" if only_if_empty else "cli"
-        first_admin = not (await session.execute(
-            select(func.count()).select_from(User).where(User.is_admin.is_(True))
-        )).scalar_one()
+        new_install = await security_policy.is_new_install(session)
         user = (await session.execute(
             select(User).where(User.username == username)
         )).scalar_one_or_none()
@@ -108,7 +106,7 @@ async def seed_admin(
             user.is_admin = True
             audit.stage_action(session, None, "user.set_role", "user", user.id,
                                {"username": username, "is_admin": True, "source": source})
-            if first_admin:
+            if new_install:
                 await security_policy.seed_install_defaults(session)
             await _drop_setup_token(session)
             await session.commit()
@@ -134,8 +132,8 @@ async def seed_admin(
         from app.mail.directory import assign_mailbox
         if await builtin_mailserver_enabled(session):
             await assign_mailbox(session, user, allow_system=True, legacy=False)
-        if first_admin:
-            await security_policy.seed_install_defaults(session)      # 신규 설치 보안 기본값(연속 실패 잠금)
+        if new_install:
+            await security_policy.seed_install_defaults(session)      # 연속 실패 잠금, 관리자 2단계 필수
         await _drop_setup_token(session)
         await session.commit()
         security_policy.invalidate_cache()
@@ -250,8 +248,10 @@ async def reset_admin(username: str, *, disable_2fa: bool = False) -> str:
 
 
 async def auth_rescue(*, local_login_on: bool = False, idp_off: bool = False, duo_off: bool = False,
-                      stepup_off: bool = False, unlock: str | None = None) -> list[str]:
-    """웹에 로그인할 수 없을 때의 구제 — 비밀번호 로그인 차단 해제, 외부 IdP·Duo·재인증 해제, 연속 실패의 잠금 해제. 반환값: 표시할 문장.
+                      stepup_off: bool = False, require_2fa_off: bool = False, unlock: str | None = None) -> list[str]:
+    """웹에 로그인할 수 없을 때의 구제 — 비밀번호 로그인 차단 해제, 외부 IdP·Duo·재인증·2단계 필수 해제, 연속 실패의 잠금 해제.
+
+    반환값: 표시할 문장.
 
     인자가 없으면 현재 설정만 표시한다. 다른 워커는 정책을 최대 30초 동안 캐시한다. IdP·Duo 의 설정값과 계정 연결은 삭제하지 않는다.
     """
@@ -285,6 +285,11 @@ async def auth_rescue(*, local_login_on: bool = False, idp_off: bool = False, du
             audit.stage_action(session, None, "settings.security_policy.update", "settings", "security_policy",
                                {"stepup_enabled": False, "source": "cli"})
             out.append("재인증을 껐습니다")
+        if require_2fa_off:
+            await security_policy.set_policy(session, require_2fa="off")
+            audit.stage_action(session, None, "settings.security_policy.update", "settings", "security_policy",
+                               {"require_2fa": "off", "source": "cli"})
+            out.append("2단계 인증 필수를 해제했습니다. OTP 앱을 등록한 계정은 계속 코드를 입력합니다(OTP 앱이 없으면 reset-admin --disable-2fa)")
         if unlock:
             user = (await session.execute(select(User).where(User.username == unlock))).scalar_one_or_none()
             if user is None:
@@ -299,6 +304,8 @@ async def auth_rescue(*, local_login_on: bool = False, idp_off: bool = False, du
         usable = await duo.usable_break_glass(session, cfg)
         blocked = await config_store.get_bool(session, external_idp.LOCAL_LOGIN_KEY)
         idps = [p for p in await external_idp.list_providers(session) if p["enabled"]]
+        required = (await security_policy.get_policy(session))["require_2fa"]
+    out.append(f"2단계 인증 필수: { {'off': '사용 안 함', 'admins': '관리자', 'all': '모든 사용자'}[required]}")
     out.append(f"비밀번호 로그인: {'차단' if blocked else '허용'}, 외부 IdP: "
                + (", ".join(p["name"] + ("(연결된 사용자의 비밀번호 로그인 차단)" if p["block_local_password"] else "") for p in idps) or "없음"))
     out.append(f"Duo: {'켜짐' if duo.config_complete(cfg) else '꺼짐'} (방식 {cfg['mode']}, 연결 실패 시 {cfg['failmode']}, "
@@ -532,7 +539,7 @@ def _cmd_reset_admin(args) -> int:
 def _cmd_auth_rescue(args) -> int:
     try:
         lines = asyncio.run(auth_rescue(local_login_on=args.local_login_on, idp_off=args.idp_off, duo_off=args.duo_off,
-                                        stepup_off=args.stepup_off, unlock=args.unlock))
+                                        stepup_off=args.stepup_off, require_2fa_off=args.require_2fa_off, unlock=args.unlock))
     except ResetRefused as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
@@ -828,11 +835,12 @@ def build_parser() -> argparse.ArgumentParser:
     reset.add_argument("--disable-2fa", action="store_true", help="2단계 인증·복구 코드도 해제한다")
     reset.set_defaults(func=_cmd_reset_admin)
 
-    ar = sub.add_parser("auth-rescue", help="Duo·재인증 설정을 표시하고, 웹에 로그인할 수 없을 때 해제한다")
+    ar = sub.add_parser("auth-rescue", help="로그인 보안 설정을 표시하고, 웹에 로그인할 수 없을 때 해제한다")
     ar.add_argument("--local-login-on", action="store_true", help="비밀번호 로그인의 차단을 해제한다(외부 IdP 별 차단 포함)")
     ar.add_argument("--idp-off", action="store_true", help="외부 IdP 를 모두 끄고 비밀번호 로그인의 차단을 해제한다(설정값과 계정 연결은 유지)")
     ar.add_argument("--duo-off", action="store_true", help="Duo 2단계 인증을 끈다(설정값과 등록 정보는 유지)")
     ar.add_argument("--stepup-off", action="store_true", help="재인증을 끈다")
+    ar.add_argument("--require-2fa-off", action="store_true", help="2단계 인증 필수 정책을 해제한다(계정에 등록한 OTP 앱은 유지)")
     ar.add_argument("--unlock", metavar="아이디", help="로그인·2단계 인증의 연속 실패 잠금을 해제한다")
     ar.set_defaults(func=_cmd_auth_rescue)
 

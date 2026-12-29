@@ -202,6 +202,18 @@ async def lifespan(app: FastAPI):
             except Exception as e:  # noqa: BLE001 — 시드 실패가 서비스 전체의 기동 실패로 이어지면 안 된다
                 print(f"[SEED] 관리자 시드 실패: {type(e).__name__}")
 
+    # 웹의 최초 설정을 완료하지 않고 이탈한 신규 설치 — 유예가 지났으면 관리자 2단계 필수를 기록한다. 워커가 동시에 처리하면 하나만
+    # 성공한다(나머지는 키 중복으로 실패하며 결과는 같다)
+    try:
+        from app.auth import security_policy
+        from app.db.session import async_session as _session
+        async with _session() as _db:
+            if await security_policy.apply_pending_install_2fa(_db):
+                await _db.commit()
+                security_policy.invalidate_cache()
+    except Exception as e:  # noqa: BLE001 — 다음 관리자 로그인 때 다시 처리한다
+        print(f"[SETUP] 신규 설치의 2단계 인증 기본값을 기록하지 못했습니다({type(e).__name__})")
+
     # 관리자가 아직 없으면(설치 관리자를 통한 설치가 아닌 경우) 최초 관리자 생성에 사용할 일회용 설정 토큰을 로그에 기록한다.
     try:
         from app.setup import token as setup_token

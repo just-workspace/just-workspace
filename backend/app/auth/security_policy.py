@@ -124,21 +124,69 @@ def invalidate_cache() -> None:
     _cache.clear()
 
 
-# 신규 설치에 기록하는 보안 기본값. 키가 없을 때의 해석(_parse: 잠금 비활성)은 기존 설치의 동작을 변경하지 않도록
-# 유지하고, 신규 설치(관리자 0명에서 첫 관리자를 생성하는 시점)에만 명시적으로 기록한다.
-INSTALL_DEFAULTS = {"auth.lockout_enabled": "true"}
+# 신규 설치에 기록하는 보안 기본값. 키가 없을 때의 해석(_parse: 잠금 비활성, 2단계 필수 없음)은 기존 설치의 동작을 변경하지
+# 않도록 유지하고, 신규 설치(is_new_install)에서 첫 관리자를 생성할 때에만 명시적으로 기록한다.
+#   서버 명령·환경변수로 생성한 관리자(설치 관리자 포함): 생성과 함께 모두 기록한다. 첫 로그인에서 OTP 앱 등록 화면으로 이동한다.
+#   웹의 최초 설정: 첫 관리자를 생성한 뒤에도 관리 API 로 설정을 계속하므로 2단계 필수는 최초 설정을 완료할 때 기록한다.
+#     대기 표시(INSTALL_2FA_PENDING_KEY)가 있는 설치만 대상이며, 완료하지 않고 이탈한 설치는 INSTALL_2FA_GRACE_HOURS 가 지난 뒤
+#     관리자의 로그인 또는 기동 때 기록한다(apply_pending_install_2fa).
+INSTALL_LOCKOUT_DEFAULTS = {"auth.lockout_enabled": "true"}
+INSTALL_2FA_DEFAULTS = {"auth.require_2fa": "admins"}
+INSTALL_DEFAULTS = {**INSTALL_LOCKOUT_DEFAULTS, **INSTALL_2FA_DEFAULTS}
+INSTALL_2FA_PENDING_KEY = "setup.install_2fa_pending"
+INSTALL_2FA_GRACE_HOURS = 24
 
 
-async def seed_install_defaults(db: AsyncSession) -> list[str]:
-    """INSTALL_DEFAULTS 중 저장되지 않은 키만 기록한다(커밋은 호출자). 기록한 키 목록을 반환한다."""
+async def is_new_install(db: AsyncSession) -> bool:
+    """첫 관리자를 생성하기 전의 신규 설치인지 여부 — 관리자가 없고 로그인한 적이 있는 사용자도 없다.
+
+    관리자 계정을 잃은 기존 설치에서 서버 명령으로 관리자를 다시 만드는 경우와 구분한다. 첫 관리자를 추가하기 전에 호출한다.
+    """
+    from sqlalchemy import func, or_, select
+
+    from app.db.models import User
+
+    n = await db.scalar(select(func.count()).select_from(User).where(or_(User.is_admin.is_(True), User.last_login_at.is_not(None))))
+    return not n
+
+
+async def seed_install_defaults(db: AsyncSession, values: dict[str, str] = INSTALL_DEFAULTS) -> list[str]:
+    """values 중 저장되지 않은 키만 기록한다(커밋은 호출자). 관리자가 정한 값은 변경하지 않는다. 기록한 키 목록을 반환한다."""
     from app.db.models import SystemSetting
 
     written: list[str] = []
-    for key, value in INSTALL_DEFAULTS.items():
+    for key, value in values.items():
         if await db.get(SystemSetting, key) is None:
             db.add(SystemSetting(key=key, value=value))
             written.append(key)
     return written
+
+
+async def mark_install_2fa_pending(db: AsyncSession) -> None:
+    """웹의 최초 설정에서 첫 관리자를 생성할 때 2단계 필수 기본값의 기록 대기를 표시한다(커밋은 호출자)."""
+    await seed_install_defaults(db, {INSTALL_2FA_PENDING_KEY: datetime.now(timezone.utc).isoformat()})
+
+
+async def apply_pending_install_2fa(db: AsyncSession, *, force: bool = False) -> bool:
+    """대기 표시가 있으면 관리자 2단계 필수를 기록하고 표시를 삭제한다(커밋은 호출자). 반환값: 처리 여부.
+
+    force 가 아니면 유예(INSTALL_2FA_GRACE_HOURS)가 지난 표시만 처리한다 — 최초 설정을 진행하는 동안 관리 API 를 차단하지 않는다.
+    """
+    from app.db.models import SystemSetting
+
+    row = await db.get(SystemSetting, INSTALL_2FA_PENDING_KEY)
+    if row is None:
+        return False
+    if not force:
+        try:
+            age = datetime.now(timezone.utc) - datetime.fromisoformat(row.value or "")
+        except (TypeError, ValueError):
+            age = None                  # 해석할 수 없는 값은 유예가 지난 것으로 처리한다
+        if age is not None and age.total_seconds() < INSTALL_2FA_GRACE_HOURS * 3600:
+            return False
+    await seed_install_defaults(db, INSTALL_2FA_DEFAULTS)
+    await db.delete(row)
+    return True
 
 
 async def set_policy(db: AsyncSession, *, require_2fa=None, lockout_enabled=None,

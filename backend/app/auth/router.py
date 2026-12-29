@@ -148,6 +148,16 @@ async def finalize_login(
     # 로그인 성공 기록 — 로그인 시각 갱신과 동일한 커밋
     _stage_self_audit(db, request, user, "auth.login", {"amr": amr, **(details or {})})
     await db.commit()
+    if user.is_admin:
+        # 웹의 최초 설정을 완료하지 않고 이탈한 신규 설치 — 유예가 지났으면 관리자 2단계 필수를 기록한다
+        try:
+            if await security_policy.apply_pending_install_2fa(db):
+                await db.commit()
+                security_policy.invalidate_cache()
+        except Exception as e:  # noqa: BLE001 — 기본값의 기록 실패가 로그인을 막지 않는다
+            logger.warning("[auth] 신규 설치의 2단계 인증 기본값을 기록하지 못했습니다: %s", type(e).__name__)
+            await db.rollback()
+            await db.refresh(user)
     ip = sess_mod.client_ip(request)
     await security_policy.note_login_device(
         await security_policy.get_policy_cached(db), user, request.headers.get("user-agent", ""), ip)

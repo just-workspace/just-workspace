@@ -919,6 +919,10 @@
         "title": "The admin username {m}{username}{/m} is already in use.",
         "body": "Go back to the summary, change the username, and try again."
       },
+      "mail_directory_failed": {
+        "title": "The accounts could not be registered with the mail server.",
+        "body": "Check the log, then try again. Until this is done, the mail server defers incoming mail and the sending servers retry later."
+      },
       "cert_invalid": {
         "title": "The uploaded certificate cannot be used.",
         "body": "Go back to the summary, upload the certificate again, and try again."
@@ -974,6 +978,8 @@
     "caution": "Warning",
     "certTitle": "Issue a certificate",
     "certDesc": "A temporary certificate is in use, so browsers show a warning. Issue one once the address points to this server",
+    "otpTitle": "Set up an OTP app",
+    "otpDesc": "Your first sign-in opens the two-step verification setup. Have an OTP app ready on your phone",
     "inviteTitle": "Invite people",
     "inviteDesc": "Invite by mail address or create an invite link",
     "backupTitle": "Set up backups",

@@ -8713,7 +8713,7 @@
     },
     "done": {
       "title": "Setup complete",
-      "subtitle": "You can change detailed settings such as LDAP, security, and backup anytime in Admin.",
+      "subtitle": "Two-step verification is required for administrators, so the next screen sets up an OTP app. You can change LDAP, security, backup, and other settings in Admin.",
       "goDashboard": "Go to dashboard"
     },
     "errors": {

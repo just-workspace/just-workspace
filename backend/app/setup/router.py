@@ -123,15 +123,18 @@ async def create_first_admin(request: Request, body: AdminCreate, db: AsyncSessi
         is_active=True,
         email_verified=True,
     )
+    from app.auth import security_policy
+    new_install = await security_policy.is_new_install(db)
     db.add(user)
     await db.flush()
     from app.admin.settings import builtin_mailserver_enabled
     from app.mail.directory import assign_mailbox
     if await builtin_mailserver_enabled(db):
         await assign_mailbox(db, user, allow_system=True, legacy=False)
-    # 신규 설치 보안 기본값(연속 실패 잠금)
-    from app.auth import security_policy
-    await security_policy.seed_install_defaults(db)
+    # 신규 설치 보안 기본값 — 관리자 2단계 필수는 최초 설정을 완료할 때 기록한다(complete_setup)
+    if new_install:
+        await security_policy.seed_install_defaults(db, security_policy.INSTALL_LOCKOUT_DEFAULTS)
+        await security_policy.mark_install_2fa_pending(db)
     await db.commit()
     security_policy.invalidate_cache()
     try:
@@ -285,7 +288,12 @@ async def restart_service(
 
 @router.post("/complete")
 async def complete_setup(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    """최초설정 완료 표시 (관리자만)."""
+    """최초설정 완료 표시 (관리자만). 신규 설치이면 관리자의 2단계 인증을 필수로 기록한다(대기 표시가 있는 경우에만)."""
+    from app.auth import security_policy
+
     await cfg.set(db, "setup.complete", "1")
+    applied = await security_policy.apply_pending_install_2fa(db, force=True)
     await db.commit()
-    return {"ok": True}
+    if applied:
+        security_policy.invalidate_cache()
+    return {"ok": True, "require_2fa": applied}

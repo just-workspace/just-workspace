@@ -5,6 +5,8 @@
 - reset-admin 은 관리자 계정에만 적용, 임시 비밀번호는 해시로만 저장하고 한 번만 반환한다.
 """
 
+from datetime import datetime, timezone
+
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -12,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app import cli
 from app.auth import two_factor
 from app.auth.password import hash_password, verify_password
-from app.db.models import User
+from app.db.models import SystemSetting, User
 
 
 @pytest.fixture()
@@ -81,6 +83,51 @@ async def test_explicit_seed_promotes_only_when_asked(db):
     assert await cli.seed_admin("bob", "x") == "exists"
     # 다른 사용자가 있어도 서버에서 직접 호출하면 새 관리자를 생성
     assert await cli.seed_admin("ops", "ops-password-12345") == "created"
+
+
+# ─── 신규 설치의 보안 기본값 ───
+
+
+async def _settings(db) -> dict[str, str]:
+    async with db() as s:
+        return {r.key: r.value for r in (await s.execute(select(SystemSetting).where(SystemSetting.key.like("auth.%")))).scalars()}
+
+
+@pytest.mark.parametrize("startup", [True, False])
+async def test_first_admin_of_a_new_install_gets_security_defaults(db, startup):
+    """설치 관리자(seed-admin)와 환경변수 시드 모두 — 연속 실패 잠금과 관리자 2단계 필수."""
+    assert await cli.seed_admin("root1", "first-password-123", only_if_empty=startup) == "created"
+    assert await _settings(db) == {"auth.lockout_enabled": "true", "auth.require_2fa": "admins"}
+
+
+async def test_signups_waiting_for_approval_do_not_make_it_an_existing_install(db):
+    await _add(db, "early")          # 첫 관리자를 생성하기 전에 가입했으나 로그인한 적은 없다
+    assert await cli.seed_admin("root1", "first-password-123") == "created"
+    assert (await _settings(db))["auth.require_2fa"] == "admins"
+
+
+async def test_existing_install_keeps_its_policy(db):
+    """기존 설치 — 관리자를 추가하거나, 관리자 계정을 잃어 다시 만들어도 정책을 변경하지 않는다."""
+    await _add(db, "alice", last_login_at=datetime.now(timezone.utc))
+    assert await cli.seed_admin("root1", "first-password-123") == "created"
+    assert await cli.seed_admin("root2", "first-password-123") == "created"
+    assert await _settings(db) == {}
+
+
+async def test_explicit_policy_is_not_overwritten(db):
+    async with db() as s:
+        s.add(SystemSetting(key="auth.require_2fa", value="off"))
+        await s.commit()
+    await cli.seed_admin("root1", "first-password-123")
+    assert (await _settings(db))["auth.require_2fa"] == "off"
+
+
+async def test_auth_rescue_lifts_the_2fa_requirement(db):
+    await cli.seed_admin("root1", "first-password-123")
+    assert "2단계 인증 필수: 관리자" in await cli.auth_rescue()
+    shown = await cli.auth_rescue(require_2fa_off=True)
+    assert "2단계 인증 필수: 사용 안 함" in shown
+    assert (await _settings(db))["auth.require_2fa"] == "off"
 
 
 # ─── reset-admin ───

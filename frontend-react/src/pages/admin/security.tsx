@@ -9,7 +9,7 @@
  *  ② 로그인 보호 — 2단계 인증 필수 대상 UiSelect(없음/관리자/전체), 연속 실패 잠금, 새 기기 로그인 메일 알림. 즉시 저장.
  *     재인증(사용 · 유효 시간 · 관리 화면 적용)도 이 카드에 있다.
  *  ③ 세션 — 세션 유지·유휴 로그아웃 선택 + 카드 푸터 저장.
- * 탭(?tab=mfa) — 2단계 인증(Duo): 연결·정책, Duo 관리 API, 사용자별 등록 상태.
+ * 탭(?tab=) — mfa: 2단계 인증(Duo) · idp: 외부 IdP 와 비밀번호 로그인의 차단 · apps: SSO 앱 등록부와 서명 키.
  */
 import { useEffect, useState } from 'react'
 import { useI18n } from '~/i18n'
@@ -32,6 +32,8 @@ import { UiSwitch } from '~/components/ui/Switch'
 import { UiButton } from '~/components/ui/Button'
 import { AdminSslUploadModal } from '~/components/admin/AdminSslUploadModal'
 import { AdminCertCard } from '~/components/admin/AdminCertCard'
+import { AdminIdpPanel } from '~/components/admin/security/AdminIdpPanel'
+import { AdminSsoPanel } from '~/components/admin/security/AdminSsoPanel'
 import { AdminDuoPanel } from '~/components/admin/security/AdminDuoPanel'
 import { AdminDuoAdminPanel } from '~/components/admin/security/AdminDuoAdminPanel'
 import { AdminDuoUsersTable } from '~/components/admin/security/AdminDuoUsersTable'
@@ -72,12 +74,17 @@ function DuoTab() {
   )
 }
 
+const TABS = ['general', 'mfa', 'idp', 'apps'] as const
+type Tab = typeof TABS[number]
+
 export default function AdminSecurityPage() {
   const { t } = useI18n()
   const { appName } = useSiteConfig()
   useHead({ title: t('admin.common.headTitle', { page: t('admin.security.title'), app: appName }) })
   const { user } = useAuth()
-  const tab = useRoute().query.tab === 'mfa' ? 'mfa' : 'general'
+  const query = useRoute().query
+  const tab: Tab = TABS.find(x => x === query.tab) ?? 'general'
+  const openTab = (v: Tab) => navigateTo(v === 'general' ? '/admin/security' : `/admin/security?tab=${v}`)
   useEffect(() => { if (user && !user.is_admin) void navigateTo('/') }, [user])
 
   function flash(set: (v: boolean) => void) { set(true); setTimeout(() => { set(false) }, 2000) }
@@ -199,12 +206,17 @@ export default function AdminSecurityPage() {
     <AdminPageShell title={t('admin.sslPage.pageTitle')} subtitle={t('admin.sslPage.subtitle')} width="form">
       <UiSegment
         ariaLabel={t('admin.sslPage.pageTitle')}
-        items={[{ value: 'general', label: t('admin.security.tabGeneral') }, { value: 'mfa', label: t('admin.security.tabMfa') }]}
+        items={[
+          { value: 'general', label: t('admin.security.tabGeneral') }, { value: 'mfa', label: t('admin.security.tabMfa') },
+          { value: 'idp', label: t('admin.security.tabIdp') }, { value: 'apps', label: t('admin.security.tabApps') },
+        ]}
         modelValue={tab}
-        onUpdateModelValue={v => void navigateTo(v === 'mfa' ? '/admin/security?tab=mfa' : '/admin/security')}
-        className="self-start"
+        onUpdateModelValue={v => void openTab(v as Tab)}
+        className="max-w-full self-start overflow-x-auto"
       />
-      {tab === 'mfa' ? <DuoTab /> : <>
+      {tab === 'mfa' ? <DuoTab /> : tab === 'apps' ? <AdminSsoPanel /> : tab === 'idp' ? (
+        <AdminIdpPanel testHandle={typeof query.idp_test === 'string' ? query.idp_test : ''} onTestSeen={() => void openTab('idp')} />
+      ) : <>
       {/* ⓪ 인증서(설치 관리자) */}
       <AdminCertCard onLegacy={setLegacyCert} />
 

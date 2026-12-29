@@ -2,8 +2,11 @@
 // 서버 오류 = 폼 상단 danger 타일, Caps Lock = 비밀번호 아래 warning 힌트, 보조 진입 = "또는" 아래.
 // 2단계 인증 계정이면 동일 위치에서 2단계(LoginMfaStep: OTP 앱 코드 · Duo · 복구 코드)로 전환한다.
 // /login?stepup=1&redirect=… 는 연동 앱이 요구한 재인증, ?duo_done=1 은 Duo 승인 후의 복귀, ?duo_error=… 는 Duo 의 실패이다.
+// 외부 IdP 가 등록되어 있으면 버튼을 표시한다. ?pending=… 은 외부 IdP 로그인 후 2단계 인증이 남은 상태, ?idp_error=… 는 외부 IdP 의 실패,
+// ?notice=… 는 외부 IdP 로그인 직후의 안내이다. 비밀번호 로그인이 차단되어 있으면 입력란을 비상 계정용으로 접어 둔다.
 // 주의: 초록 "Git 바로가기" 버튼은 운영 결정으로 유지(사용자 요청) — 클래스 그대로.
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { ExternalIdpButtons } from '~/components/auth/ExternalIdpButtons'
 import { $fetch, errorStatus } from '~/lib/api'
 import { hardNav } from '~/lib/hardNav'
 import { navigateTo, useRoute } from '~/lib/router'
@@ -20,7 +23,7 @@ import { AuthAlert } from '~/components/auth/AuthAlert'
 import { AuthDivider } from '~/components/auth/AuthDivider'
 import { LoginMfaStep } from '~/components/auth/LoginMfaStep'
 import { StepUpInline } from '~/components/auth/StepUpModal'
-import { duoErrorMessage, lockedMessage, loginNoticeMessage, retryAfterSeconds, type Msg } from '~/components/auth/mfaMessages'
+import { duoErrorMessage, idpErrorMessage, lockedMessage, loginNoticeMessage, retryAfterSeconds, type Msg } from '~/components/auth/mfaMessages'
 import { UiInput } from '~/components/ui/Input'
 import { UiPasswordInput } from '~/components/ui/PasswordInput'
 import { UiCheckbox } from '~/components/ui/Checkbox'
@@ -61,6 +64,15 @@ export default function Page() {
   const [flash, setFlash] = useState<Msg | null>(null)
   // 로그인 직후 한 번 표시하는 안내(Duo 장애 통과 · 비상 계정) — 확인해야 이동한다
   const [notice, setNotice] = useState<Msg | null>(null)
+  // 외부 IdP 와 비밀번호 로그인의 차단 여부. 조회하지 못하면 등록된 IdP 가 없는 것과 같이 표시한다
+  const [idps, setIdps] = useState<{ id: string; name: string }[]>([])
+  const [passwordOff, setPasswordOff] = useState(false)
+  const [showPassword, setShowPassword] = useState(false)
+  useEffect(() => {
+    $fetch<{ idps?: { id: string; name: string }[]; local_login_disabled?: boolean }>('/api/auth/login-options')
+      .then((o) => { setIdps(o?.idps ?? []); setPasswordOff(!!o?.local_login_disabled) }).catch(() => {})
+  }, [])
+
   // 로그인 요청을 처리하는 동안에는 사용자 정보가 먼저 갱신되어도 이동하지 않는다(안내를 표시해야 할 수 있다)
   const loggingIn = useRef(false)
 
@@ -83,19 +95,27 @@ export default function Page() {
   const stepUpMode = route.query.stepup === '1'
   const duoDone = route.query.duo_done === '1'
   const [stepUpError] = useState(() => (stepUpMode ? readStepUpReturn() : null))
+  const pendingHandle = typeof route.query.pending === 'string' ? route.query.pending : ''
+  const [afterIdp] = useState(() => (typeof route.query.notice === 'string' ? loginNoticeMessage(t, route.query.notice) : null))
   useEffect(() => {
-    if (user && !forceLogin && !stepUpMode && !loggingIn.current) goAfterLogin()
+    if (user && afterIdp) setNotice(afterIdp)
+    else if (user && !forceLogin && !stepUpMode && !loggingIn.current) goAfterLogin()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user])
 
-  // Duo 콜백의 실패 — 새로 고침해도 다시 표시되지 않도록 주소에서 삭제한다
+  // Duo·외부 IdP 에서 돌아온 결과 — 새로 고침해도 다시 처리하지 않도록 주소에서 삭제한다
   useEffect(() => {
-    const code = route.query.duo_error
-    if (typeof code !== 'string' || !code) return
-    const left = Number.parseInt(String(route.query.remaining ?? ''), 10)
-    setFlash(duoErrorMessage(t, code, Number.isNaN(left) ? null : left))
+    const { duo_error: duoError, idp_error: idpError } = route.query
+    if (typeof duoError === 'string' && duoError) {
+      const left = Number.parseInt(String(route.query.remaining ?? ''), 10)
+      setFlash(duoErrorMessage(t, duoError, Number.isNaN(left) ? null : left))
+    } else if (typeof idpError === 'string' && idpError) setFlash(idpErrorMessage(t, idpError))
+    else if (pendingHandle) {
+      $fetch<LoginResult>(`/api/auth/idp/pending/${encodeURIComponent(pendingHandle)}`)
+        .then(setMfa).catch(() => setFlash(idpErrorMessage(t, 'state')))
+    } else return
     const sp = new URLSearchParams(window.location.search)
-    sp.delete('duo_error'); sp.delete('remaining')
+    for (const k of ['duo_error', 'remaining', 'idp_error', 'pending']) sp.delete(k)
     window.history.replaceState(window.history.state, '', window.location.pathname + (sp.size ? `?${sp}` : ''))
     // 마운트 시 1회
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -192,7 +212,7 @@ export default function Page() {
         </>
       ) : mfa ? (
         <LoginMfaStep
-          username={username.trim()}
+          username={username.trim() || (idps.length === 1 ? idps[0].name : t('admin.security.tabIdp'))}
           login={mfa}
           duoRedirect={`/login?duo_done=1${redirectTo === '/' ? '' : `&redirect=${encodeURIComponent(redirectTo)}`}`}
           onVerifying={(busy) => { loggingIn.current = busy }}
@@ -222,6 +242,12 @@ export default function Page() {
           )}
           {resentMsg && <AuthAlert tone="success" title={resentMsg} />}
 
+          <ExternalIdpButtons idps={idps} redirect={redirectTo} remember={rememberMe} reauth={forceLogin} />
+          {passwordOff && !showPassword ? (
+            <button type="button" className="self-start text-xs font-semibold text-muted-foreground hover:text-foreground hover:underline" onClick={() => setShowPassword(true)}>{t('auth.idp.useBreakGlass')}</button>
+          ) : <>
+          {passwordOff ? <AuthAlert tone="warning" title={t('auth.idp.breakGlassOnly')} description={t('auth.idp.breakGlassOnlyBody')} />
+            : idps.length > 0 && <AuthDivider label={t('authScreens.login.or')} />}
           <form className="flex flex-col gap-[18px]" noValidate onSubmit={(e) => { void handleSubmit(e) }}>
             <UiInput
               id="username"
@@ -257,6 +283,7 @@ export default function Page() {
               {submitting ? t('authScreens.login.submitting') : t('authScreens.login.submit')}
             </UiButton>
           </form>
+          </>}
 
           <AuthDivider label={t('authScreens.login.or')} />
 
@@ -280,7 +307,7 @@ export default function Page() {
             )}
           </div>
 
-          {registrationMode !== 'closed' && signupEnabled && (
+          {registrationMode !== 'closed' && signupEnabled && !passwordOff && (
             <p className="text-[13px] text-muted-foreground">
               {t('authScreens.login.noAccount')}{' '}
               <NuxtLink to="/register" className="font-semibold text-primary hover:underline">{t('authScreens.login.signUp')}</NuxtLink>

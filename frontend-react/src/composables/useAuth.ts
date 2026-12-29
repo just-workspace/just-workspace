@@ -10,7 +10,7 @@
 import { createStore, useStore } from 'zustand'
 import { $fetch } from '~/lib/api'
 import { navigateTo } from '~/lib/router'
-import { storeSessionToken } from '~/lib/runtimeConfig'
+import { isBundledApp, storeSessionToken } from '~/lib/runtimeConfig'
 import { addToast } from '~/composables/useToast'
 import { i18n } from '~/i18n'
 
@@ -181,6 +181,17 @@ export async function verify2fa(tempToken: string, code: string): Promise<LoginR
   return res ?? {}
 }
 
+/** SAML 단일 로그아웃 — ws-sso 가 세션을 종료하고 연결된 서비스에 로그아웃을 전파한 후 로그인 화면으로 이동한다. 시험에서 대체할 수 있도록 객체로 둔다 */
+export const samlLogout = {
+  submit() {
+    const form = document.createElement('form')
+    form.method = 'POST'
+    form.action = '/sso/saml/logout'
+    document.body.appendChild(form)
+    form.submit()
+  },
+}
+
 /**
  * 로그아웃. 완료되면 true, 서버가 세션을 종료하지 못했으면 false(오류 토스트를 표시하고 화면은 유지한다).
  *
@@ -191,6 +202,14 @@ export async function verify2fa(tempToken: string, code: string): Promise<LoginR
 export async function logout(): Promise<boolean> {
   // 이 브라우저의 푸시 구독을 먼저 해제한다(아직 로그인 상태이므로 서버에서도 삭제된다) — 해제하지 않으면 다음 사용자에게 이전 사용자의 알림이 표시된다
   const released = await import('~/composables/usePwa').then(m => m.releasePushOnLogout()).catch(() => false)
+  // 관리자가 SAML 단일 로그아웃을 켠 경우 — 설정을 조회하지 못하면 이 서버에서만 로그아웃한다
+  const slo = !isBundledApp() && await $fetch<{ saml_slo?: boolean }>('/api/auth/login-options').then(o => !!o?.saml_slo).catch(() => false)
+  if (slo) {
+    for (const fn of beforeLogout) { try { fn() } catch { /* ignore */ } }
+    try { localStorage.removeItem('ws_token') } catch { /* ignore */ }
+    samlLogout.submit()
+    return true
+  }
   try {
     await $fetch('/api/auth/logout', { method: 'POST' })
   } catch (e) {

@@ -3,7 +3,7 @@
  * 로컬 계정 · LDAP · SSO 의 순서와 사용 여부를 한 카드에 표시(기존 "인증 우선순위"와 LDAP "사용" 체크를 통합).
  * 행 48(rounded-md bg-background) = 드래그 핸들 + 순번 mono + 이름·설명 + "설정" + 스위치. 순서·스위치는 즉시 저장 + "저장됨 ✓".
  * 아래 "LDAP 연결" 카드(텍스트 필드)는 카드별 저장(되돌리기/저장) + 연결 시험.
- * 참고(백엔드 미지원): 로컬 계정 비활성화 API 없음(항상 활성) · SSO(OIDC) 없음 → 둘 다 스위치 비활성.
+ * 로컬 비밀번호의 차단과 외부 IdP 는 관리 › 보안·SSL › 외부 IdP 에서 설정하며 여기서는 상태만 표시한다.
  * 루트는 카드 2개(Fragment)이다.
  *
  * @example <AdminLoginMethods />
@@ -71,6 +71,8 @@ export function AdminLoginMethods() {
   const { t } = useI18n()
   const [order, setOrder] = useState<AuthSrc[]>(['local', 'ldap', 'sso'])
   const [orderSaved, setOrderSaved] = useState(false)
+  // 외부 IdP 와 비밀번호 로그인의 차단 상태(조회하지 못하면 표시만 생략한다)
+  const [opts, setOpts] = useState<{ idps: { name: string }[]; local_login_disabled: boolean }>({ idps: [], local_login_disabled: false })
   const [loadError, setLoadError] = useState(false)
   const [loading, setLoading] = useState(true)
   const [ldap, setLdap] = useState<LdapCfg>({ ...LDAP_EMPTY })
@@ -85,6 +87,7 @@ export function AdminLoginMethods() {
 
   async function load() {
     setLoading(true); setLoadError(false)
+    $fetch<typeof opts>('/api/auth/login-options').then(o => setOpts({ idps: o.idps ?? [], local_login_disabled: !!o.local_login_disabled })).catch(() => {})
     try {
       const [a, c] = await Promise.all([
         $fetch<{ order: string[] }>('/api/setup/auth-order'),
@@ -99,9 +102,9 @@ export function AdminLoginMethods() {
   useEffect(() => { void load() }, [])
 
   const ROWS: Record<AuthSrc, { name: string; desc: () => string }> = {
-    local: { name: t('adminParts.loginMethods.local'), desc: () => t('adminParts.loginMethods.localDesc') },
+    local: { name: t('adminParts.loginMethods.local'), desc: () => (opts.local_login_disabled ? t('adminParts.loginMethods.localBlocked') : t('adminParts.loginMethods.localDesc')) },
     ldap: { name: 'LDAP', desc: () => ldap.host ? `${ldap.host}${ldap.base_dn ? ` · ${ldap.base_dn}` : ''}` : t('adminParts.loginMethods.notConnected') },
-    sso: { name: 'SSO (OIDC)', desc: () => t('adminParts.loginMethods.notConnected') },
+    sso: { name: t('admin.security.tabIdp'), desc: () => opts.idps.map(p => p.name).join(', ') || t('adminParts.loginMethods.notConnected') },
   }
 
   // ── 순서(즉시 저장) ──
@@ -219,14 +222,14 @@ export function AdminLoginMethods() {
                 ) : src === 'ldap' ? (
                   <button type="button" className="shrink-0 text-xs font-semibold text-primary hover:underline" onClick={scrollToLdap}>{t('adminParts.loginMethods.configure')}</button>
                 ) : (
-                  <span className="shrink-0 text-xs font-semibold text-muted-foreground" title={t('adminParts.loginMethods.ssoUnsupported')}>{t('adminParts.loginMethods.configure')}</span>
+                  <NuxtLink to="/admin/security?tab=idp" className="shrink-0 text-xs font-semibold text-primary hover:underline">{t('adminParts.loginMethods.configure')}</NuxtLink>
                 )}
                 {src === 'local' ? (
-                  <UiSwitch modelValue disabled ariaLabel={t('adminParts.loginMethods.useLocal')} title={t('adminParts.loginMethods.localAlwaysOn')} />
+                  <UiSwitch modelValue={!opts.local_login_disabled} disabled ariaLabel={t('adminParts.loginMethods.useLocal')} title={t('adminParts.loginMethods.idpManaged')} />
                 ) : src === 'ldap' ? (
                   <UiSwitch modelValue={ldap.enabled} onUpdateModelValue={v => void setLdapEnabled(v)} ariaLabel={t('adminParts.loginMethods.useLdap')} />
                 ) : (
-                  <UiSwitch modelValue={false} disabled ariaLabel={t('adminParts.loginMethods.useSso')} title={t('adminParts.loginMethods.ssoUnsupported')} />
+                  <UiSwitch modelValue={opts.idps.length > 0} disabled ariaLabel={t('adminParts.loginMethods.useSso')} title={t('adminParts.loginMethods.idpManaged')} />
                 )}
               </li>
             ))}

@@ -6,7 +6,8 @@
  *  · StepUpInline — /login?stepup=1&redirect=…(연동 앱이 2단계 인증 세션을 요구할 때) 로그인 화면 안의 표시
  *
  * 첫 화면은 서버가 반환한 수단(/api/auth/stepup/status 의 methods)에 따라 결정한다.
- *  duo_push → 푸시 승인 대기 · duo → Duo 화면으로 이동 · totp → OTP 앱 코드 · password → 비밀번호 · recovery → 복구 코드
+ *  duo_push → 푸시 승인 대기 · duo → Duo 화면으로 이동 · totp → OTP 앱 코드 · password → 비밀번호 · idp → 외부 IdP 에 다시 로그인
+ *  · recovery → 복구 코드
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { $fetch, errorStatus, type StepUpRequest } from '~/lib/api'
@@ -34,17 +35,17 @@ import {
 export const PUSH_WAIT_S = 90
 const POLL_MS = 2000
 
-type View = 'loading' | 'loadError' | 'locked' | 'none' | 'push' | 'pushWait' | 'pushTimeout' | 'redirect' | 'password' | CodeKind
+type View = 'loading' | 'loadError' | 'locked' | 'none' | 'push' | 'pushWait' | 'pushTimeout' | 'redirect' | 'password' | 'idp' | CodeKind
 
 export function firstStepUpView(methods: string[]): View {
   if (methods.includes('duo_push')) return 'push'
   if (methods.includes('duo')) return 'redirect'
-  for (const m of ['totp', 'password', 'recovery'] as const) if (methods.includes(m)) return m
+  for (const m of ['totp', 'password', 'idp', 'recovery'] as const) if (methods.includes(m)) return m
   return 'none'
 }
 
 export interface StepUpFlowProps {
-  /** 거부된 원래 요청(Duo 화면으로 이동할 때 보관한다) */
+  /** 거부된 원래 요청(다른 화면으로 이동할 때 보관한다) */
   request?: StepUpRequest | null
   /** Duo 화면에서 돌아온 주소의 실패 사유 */
   initialError?: StepUpReturn | null
@@ -154,16 +155,16 @@ function useStepUpFlow({ request = null, initialError = null, onDone }: StepUpFl
     finally { setBusy(false) }
   }
 
-  async function goToDuo() {
+  async function leave(url: string, body: Record<string, string>, failed: string) {
     setBusy(true); setMsg(null)
     try {
-      const { auth_url } = await $fetch<{ auth_url: string }>('/api/auth/stepup/duo/start', { method: 'POST', body: { return_to: stepUpReturnTo() } })
+      const { auth_url } = await $fetch<{ auth_url: string }>(url, { method: 'POST', body: { return_to: stepUpReturnTo(), ...body } })
       if (inline) clearPendingStepUp()
       else savePendingStepUp(request)
       hardNav.go(auth_url)
     } catch (e) {
       setBusy(false)
-      await fail(e, () => ({ tone: 'danger', title: t('auth.mfa.duoStartFailed') }))
+      await fail(e, () => ({ tone: 'danger', title: failed }))
     }
   }
 
@@ -242,8 +243,21 @@ function useStepUpFlow({ request = null, initialError = null, onDone }: StepUpFl
     case 'redirect':
       title = t('auth.stepup.redirectTitle')
       content = <>{intro(inline || canResume(request) ? t('auth.stepup.redirectBody') : t('auth.stepup.redirectBodyManual'))}{alert}</>
-      cta = { label: t('auth.stepup.redirectCta'), icon: 'external-link', onClick: () => void goToDuo(), disabled: busy }
+      cta = { label: t('auth.stepup.redirectCta'), icon: 'external-link', onClick: () => void leave('/api/auth/stepup/duo/start', {}, t('auth.mfa.duoStartFailed')), disabled: busy }
       break
+    case 'idp': {
+      const [first, ...others] = status?.idps ?? []
+      const go = (id: string) => void leave('/api/auth/stepup/idp', { provider_id: id }, t('auth.idp.unavailable'))
+      content = (
+        <>
+          {intro(inline || canResume(request) ? t('auth.stepup.idpIntro') : t('auth.stepup.idpIntroManual'))}
+          {others.map(p => <UiButton key={p.id} variant="outline" size="sm" icon="external-link" disabled={busy} onClick={() => go(p.id)}>{t('auth.stepup.idpCta', { name: p.name })}</UiButton>)}
+          {alert}
+        </>
+      )
+      if (first) cta = { label: t('auth.stepup.idpCta', { name: first.name }), icon: 'external-link', onClick: () => go(first.id), disabled: busy }
+      break
+    }
     case 'password':
       content = (
         <>

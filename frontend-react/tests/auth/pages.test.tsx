@@ -55,7 +55,8 @@ describe('login', () => {
     renderAt(Login, '/login')
     fireEvent.submit(screen.getByRole('button', { name: /로그인/ }).closest('form')!)
     await screen.findByRole('alert').catch(() => null)
-    expect(api.calls.length).toBe(0)
+    // 화면을 열 때의 로그인 방식 조회는 제외한다
+    expect(api.calls.filter(c => c.url !== '/api/auth/login-options')).toEqual([])
   })
 
   it('2단계 인증 계정이면 코드 단계로', async () => {

@@ -23,6 +23,8 @@ export interface AdminUser {
   avatar_url?: string | null
   /** 2단계 인증을 활성화한 사용자 — "2단계 인증 초기화" 메뉴는 이 경우에만 표시한다 */
   has_2fa?: boolean
+  /** 외부 IdP 계정과 연결된 사용자인지 여부 */
+  idp_linked?: boolean
 }
 
 export interface AdminUserGroup { id: string; name: string }
@@ -90,6 +92,7 @@ export function userMenuItems(u: AdminUser, meId: string | undefined, t: T, gitO
     // Git 구역이 설치된 경우에만 — 연결은 사용자명이 아니라 명시 연결·SSO 자동 가입 계정으로 판정한다
     if (gitOn) items.push({ key: 'git', label: t('admin.users.git.menu'), icon: 'git-branch' })
   }
+  if (u.idp_linked) items.push({ key: 'idp', label: t('admin.users.idp.menu'), icon: 'external-link' })
   items.push({ key: 'reset', label: t('admin.users.resetLink'), icon: 'link' })
   // OTP 앱과 복구 코드를 모두 분실한 사용자의 복구 수단(본인은 코드가 있어야만 비활성화 가능)
   if (u.has_2fa) items.push({ key: 'reset2fa', label: t('admin.users.reset2fa', '2단계 인증 초기화'), icon: 'shield' })

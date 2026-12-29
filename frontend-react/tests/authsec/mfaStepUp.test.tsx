@@ -129,7 +129,7 @@ describe('로그인 2단계', () => {
     await waitFor(() => expect(input('otp')).toBeTruthy())
     type(input('otp'), '123456')
     fireEvent.submit(input('otp').closest('form')!)
-    expect(await screen.findByText('비상 계정으로 Duo 확인 없이 로그인했습니다')).toBeTruthy()
+    expect(await screen.findByText('비상 계정으로 로그인했습니다')).toBeTruthy()
     expect(r2.state.location.pathname).toBe('/login')
   })
 })

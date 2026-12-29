@@ -11,7 +11,6 @@ import { addToast } from '~/composables/useToast'
 import { SettingsCard } from '~/components/settings/SettingsCard'
 import { UiBadge } from '~/components/ui/Badge'
 import { UiButton } from '~/components/ui/Button'
-import { UiChip } from '~/components/ui/Chip'
 import { UiEmptyState } from '~/components/ui/EmptyState'
 import { UiErrorTile } from '~/components/ui/ErrorTile'
 import { UiIcon } from '~/components/ui/Icon'
@@ -24,10 +23,11 @@ import { UiSkeleton } from '~/components/ui/Skeleton'
 import { UiSwitch } from '~/components/ui/Switch'
 import { errorDetail } from '~/components/auth/mfaMessages'
 import { AdminSecretField } from './AdminSecretField'
+import { MultiPick } from './MultiPick'
+import { useGroupOptions, useLocalAdminOptions } from './adminLists'
 import { duoSavePayload, type DuoCfg } from './duoTypes'
 
 interface Impact { duo_only_users: number; forced_totp_setup: number }
-interface Option { value: string; label: string }
 
 const API = '/api/admin/auth/duo'
 const NO_SECRETS = { client_secret: '', auth_api_skey: '' }
@@ -37,17 +37,6 @@ function Warning({ children }: { children: ReactNode }) {
     <div role="alert" className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2.5 text-[13px] leading-relaxed">
       <UiIcon name="alert-triangle" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
       <span>{children}</span>
-    </div>
-  )
-}
-
-/** 여러 항목의 선택 — 선택한 항목은 칩으로 표시한다 */
-function MultiPick({ label, icon, options, value, onChange }: { label: string; icon: string; options: Option[]; value: string[]; onChange: (v: string[]) => void }) {
-  const rest = options.filter(o => !value.includes(o.value))
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      {value.map(v => <UiChip key={v} label={options.find(o => o.value === v)?.label ?? v} icon={icon} variant="static" removable onRemove={() => onChange(value.filter(x => x !== v))} />)}
-      {rest.length > 0 && <UiSelect size="sm" search options={rest} modelValue={null} placeholder={label} aria-label={label} onUpdateModelValue={(v) => { if (v) onChange([...value, String(v)]) }} className="w-52" />}
     </div>
   )
 }
@@ -64,8 +53,8 @@ export function AdminDuoPanel({ summary }: AdminDuoPanelProps) {
   const [secrets, setSecrets] = useState(NO_SECRETS)
   const [loadError, setLoadError] = useState(false)
   const [started, setStarted] = useState(false)
-  const [groups, setGroups] = useState<Option[]>([])
-  const [admins, setAdmins] = useState<Option[]>([])
+  const groups = useGroupOptions()
+  const admins = useLocalAdminOptions()
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [test, setTest] = useState<{ ok: boolean; message: string } | null>(null)
@@ -76,13 +65,7 @@ export function AdminDuoPanel({ summary }: AdminDuoPanelProps) {
   function apply(c: DuoCfg) { setOrig(c); setDraft(c); setSecrets(NO_SECRETS) }
   async function load() {
     setLoadError(false)
-    try { apply(await $fetch<DuoCfg>(API)) } catch { setLoadError(true); return }
-    // 선택 목록은 보조 정보이다. 조회하지 못하면 저장된 값만 표시한다
-    $fetch<{ groups: { id: string; name: string }[] }>('/api/admin/groups')
-      .then(r => setGroups(r.groups.map(g => ({ value: g.id, label: g.name })))).catch(() => {})
-    $fetch<{ users: { username: string; display_name?: string | null; auth_source?: string }[] }>('/api/admin/users', { params: { role: 'admin', status: 'active', page: 1, size: 200 } })
-      .then(r => setAdmins(r.users.filter(u => (u.auth_source || 'local') === 'local')
-        .map(u => ({ value: u.username, label: u.display_name ? `${u.username} (${u.display_name})` : u.username })))).catch(() => {})
+    try { apply(await $fetch<DuoCfg>(API)) } catch { setLoadError(true) }
   }
   useEffect(() => {
     void load()

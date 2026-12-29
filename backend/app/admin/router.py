@@ -17,7 +17,7 @@ from sqlalchemy import func, select, and_, case, distinct, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.sessions import client_ip as _sess_client_ip
-from app.db.models import AccessLog, AuditLog, User
+from app.db.models import AccessLog, AuditLog, ExternalIdentity, User
 from app.db.session import get_db
 from app.config import get_settings
 from app.admin.settings import (
@@ -217,7 +217,7 @@ async def _user_groups(db: AsyncSession, user_ids: list[str]) -> dict[str, list[
     return out
 
 
-def _user_row(u: User, groups: list[dict] | None = None) -> dict:
+def _user_row(u: User, groups: list[dict] | None = None, idp_linked: bool = False) -> dict:
     return {
         "id": u.id,
         "username": u.username,
@@ -236,6 +236,8 @@ def _user_row(u: User, groups: list[dict] | None = None) -> dict:
         "auth_source": u.auth_source or "local",
         # 관리 사용자 메뉴 "2단계 인증 초기화" 를 2단계 인증 활성화 사용자에게만 표시
         "has_2fa": bool(u.totp_secret or u.mfa_method),
+        # 외부 IdP 계정과 연결된 사용자에게만 "외부 계정 연결" 메뉴를 표시
+        "idp_linked": idp_linked,
         "groups": groups or [],
     }
 
@@ -296,7 +298,9 @@ async def list_users(
         stmt = stmt.offset((page - 1) * size).limit(size)
     users = (await db.execute(stmt)).scalars().all()
     groups = await _user_groups(db, [u.id for u in users])
-    rows = [_user_row(u, groups.get(u.id)) for u in users]
+    linked = set((await db.execute(
+        select(ExternalIdentity.user_id).where(ExternalIdentity.user_id.in_([u.id for u in users])))).scalars().all())
+    rows = [_user_row(u, groups.get(u.id), u.id in linked) for u in users]
     if paged:
         return {"users": rows, "total": total, "page": page, "size": size}
     return rows

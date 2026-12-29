@@ -3,8 +3,8 @@
  *
  * - lib/api 의 $fetch 가 모든 요청을 runWithStepUp 으로 감싼다. 여기의 requestStepUp 이 그 처리기이다(installStepUp).
  * - 창은 앱 루트의 StepUpHost(components/auth/StepUpModal) 하나만 렌더링한다. 동시에 여러 요청이 거부되면 하나의 창을 함께 기다린다.
- * - Duo 화면으로 이동하는 방식은 원래 요청을 sessionStorage 에 보관하고, 같은 화면으로 돌아온 후 한 번 다시 보낸다.
- *   비밀값이 포함된 요청과 파일 업로드는 보관하지 않으며, 돌아온 후 작업을 다시 실행하도록 안내한다.
+ * - Duo 화면이나 외부 IdP 로 이동하는 방식은 원래 요청을 sessionStorage 에 보관하고, 같은 화면으로 돌아온 후 한 번 다시 보낸다.
+ *   비밀값이 포함된 요청, 응답을 한 번만 받을 수 있는 요청, 파일 업로드는 보관하지 않으며, 돌아온 후 작업을 다시 실행하도록 안내한다.
  */
 import { createStore, useStore } from 'zustand'
 import { $fetch, setStepUpHandler, type StepUpRequest } from '~/lib/api'
@@ -14,8 +14,10 @@ export interface StepUpStatus {
   window_minutes: number
   fresh: boolean
   fresh_until: number | null
-  /** duo · duo_push(푸시·패스코드) · totp · recovery · password */
+  /** duo · duo_push(푸시·패스코드) · totp · recovery · password · idp */
   methods: string[]
+  /** methods 에 idp 가 있을 때 사용할 수 있는 외부 IdP */
+  idps?: { id: string; name: string }[]
   duo_down: boolean
   locked_seconds: number
   remaining_attempts: number
@@ -60,12 +62,18 @@ export function installStepUp(): () => void {
 
 export const useStepUpState = () => useStore(stepUpStore)
 
-// ── Duo 화면으로 이동하는 동안의 요청 보관 ──
+// ── 다른 화면(Duo, 외부 IdP)으로 이동하는 동안의 요청 보관 ──
 
 export const PENDING_KEY = 'jw:stepup-pending'
 const PENDING_TTL_MS = 15 * 60 * 1000
 /** 이름이 이 규칙에 해당하는 필드가 있으면 보관하지 않는다. sessionStorage 는 암호화되지 않는다 */
 const SECRET_FIELD = /pass|secret|skey|token|api_?key|private|credential|^code$|^key$/i
+
+/**
+ * 응답에 한 번만 표시하는 값(발급된 비밀값)이나 이동할 주소가 있는 요청. 자동으로 다시 보내면 결과를 표시할 화면이 없어 값이 유실되므로
+ * 보관하지 않고, 돌아온 후 작업을 다시 실행하도록 안내한다.
+ */
+const ONE_TIME = /\/(app-passwords|ai-connect\/tokens|2fa\/(setup|recovery-codes)|password-reset-link|invites|sso\/apps(\/[^/]+\/secret)?|idp\/links\/[^/]+|idp\/[^/]+\/test)$/
 
 export interface PendingStepUp {
   method: string
@@ -85,6 +93,7 @@ function hasSecret(v: unknown): boolean {
 /** 이동 후 자동으로 다시 보낼 수 있는 요청인지 여부 */
 export function canResume(req: StepUpRequest | null): boolean {
   return !!req && req.resumable && !req.locked && typeof req.body !== 'string' && !hasSecret(req.body)
+    && !(req.method === 'POST' && ONE_TIME.test(req.url.split('?')[0]))
 }
 
 export function clearPendingStepUp() {
@@ -131,7 +140,7 @@ export function readStepUpReturn(): StepUpReturn | null {
 export type ResumeResult = 'resumed' | 'failed' | 'verified' | 'none'
 
 /**
- * Duo 화면에서 돌아온 직후 한 번 호출한다(StepUpHost). 실패하여 돌아왔으면 창을 다시 열고, 확인되면 보관한 요청을 다시 보낸다.
+ * Duo 화면이나 외부 IdP 에서 돌아온 직후 한 번 호출한다(StepUpHost). 실패하여 돌아왔으면 창을 다시 열고, 확인되면 보관한 요청을 다시 보낸다.
  * 반환값: resumed(다시 보내 성공) · failed(다시 보냈으나 실패) · verified(확인되었으나 다시 보낼 요청이 없음) · none(해당 없음·취소)
  */
 export async function resumePendingStepUp(
@@ -142,7 +151,7 @@ export async function resumePendingStepUp(
   if (!failure && !pending) return 'none'
   if (failure && !await requestStepUp(pending?.url ? { ...(pending as PendingStepUp), resumable: true } : null, failure)) return 'none'
   if (!pending) return 'none'
-  // Duo 화면에서 뒤로 돌아온 경우에는 확인되지 않은 상태이다
+  // 그 화면에서 뒤로 돌아온 경우에는 확인되지 않은 상태이다
   if (!(await $fetch<StepUpStatus>('/api/auth/stepup/status').catch(() => null))?.fresh) return 'none'
   if (!pending.url) return 'verified'
   try { await send(pending as PendingStepUp); return 'resumed' } catch { return 'failed' }

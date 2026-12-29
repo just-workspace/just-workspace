@@ -56,10 +56,22 @@ export function duoErrorMessage(t: Translate, code: string, left: number | null)
     case 'denied': return { tone: 'danger', title: t('auth.mfa.duoDenied'), body: join(t('auth.mfa.duoDeniedBody'), remaining(t, left)) }
     case 'state': return { tone: 'info', title: t('auth.mfa.duoExpired'), body: t('auth.mfa.duoExpiredBody') }
     case 'browser': return { tone: 'info', title: t('auth.mfa.duoBrowser'), body: t('auth.mfa.duoBrowserBody') }
+    case 'unavailable': return { tone: 'danger', title: t('auth.mfa.duoDown'), body: t('auth.mfa.duoDownBody') }
     case 'session':
     case 'user': return { tone: 'danger', title: t('auth.mfa.duoSession'), body: t('auth.mfa.duoSessionBody') }
     default: return { tone: 'danger', title: t('auth.mfa.duoFailed'), body: join(t('auth.mfa.duoFailedBody'), remaining(t, left)) }
   }
+}
+
+const IDP_ERRORS = [
+  'unknown', 'unavailable', 'denied', 'state', 'browser', 'session', 'inactive', 'domain', 'email_unverified', 'no_account', 'account_exists',
+  'mail_conflict', 'no_subject', 'linked_elsewhere', 'already_linked', 'not_linked', 'not_reauthenticated',
+]
+
+/** 외부 IdP 의 실패(/login?idp_error=…, 설정의 계정 연결, 시험 로그인) */
+export function idpErrorMessage(t: Translate, code: string): Msg {
+  const key = IDP_ERRORS.includes(code) ? code : 'failed'
+  return { tone: key === 'state' || key === 'browser' ? 'info' : 'danger', title: t(`auth.idp.${key}`), body: t(`auth.idp.${key}Body`) }
 }
 
 /** 로그인 직후 한 번 표시하는 안내(로그인 응답의 notice) */
@@ -69,8 +81,9 @@ export function loginNoticeMessage(t: Translate, notice: string): Msg | null {
   return null
 }
 
-/** Duo 화면에서 돌아온 재인증의 실패(?stepup_error=…) */
+/** Duo 화면이나 외부 IdP 에서 돌아온 재인증의 실패(?stepup_error=…) */
 export function stepUpErrorMessage(t: Translate, reason: string, left: number | null): Msg {
+  if (reason === 'not_linked' || reason === 'not_reauthenticated') return idpErrorMessage(t, reason)
   if (reason === 'denied') return { tone: 'danger', title: t('auth.stepup.duoDenied'), body: join(t('auth.stepup.duoDeniedHint'), remaining(t, left)) }
   return { tone: 'danger', title: t('auth.stepup.failed'), body: join(t('auth.stepup.notPerformed'), remaining(t, left)) }
 }

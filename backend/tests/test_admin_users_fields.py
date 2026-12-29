@@ -9,11 +9,11 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.admin import router as admin_router
-from app.db.models import Base, User
+from app.db.models import Base, ExternalIdentity, User
 from app.groups.models import Group, GroupMember
 
-# 목록이 사용자별 소속 그룹도 포함한다(groups·group_members)
-TABLES = [User.__table__, Group.__table__, GroupMember.__table__]
+# 목록이 사용자별 소속 그룹과 외부 계정의 연결 여부도 포함한다
+TABLES = [User.__table__, Group.__table__, GroupMember.__table__, ExternalIdentity.__table__]
 LOGIN = datetime(2026, 10, 14, 9, 30, tzinfo=timezone.utc)
 
 

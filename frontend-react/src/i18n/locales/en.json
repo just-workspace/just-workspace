@@ -137,8 +137,8 @@
       "duoDownRecovery": "Your administrator requires Duo verification. You can use a recovery code if you have one.",
       "failopenTitle": "Signed in without Duo verification",
       "failopenBody": "Duo was unreachable, so the administrator policy let you in with a password only. This sign-in is recorded in the audit log.",
-      "breakGlassTitle": "Signed in with an emergency account, without Duo verification",
-      "breakGlassBody": "All other administrators were notified. Sign out once Duo is back.",
+      "breakGlassTitle": "Signed in with an emergency account",
+      "breakGlassBody": "Duo verification and the password sign-in block do not apply to emergency accounts. All other administrators were notified. Sign out once the outage is over.",
       "loggedIn": "Signed in",
       "continue": "Continue",
       "finishing": "Finishing sign-in",
@@ -206,7 +206,51 @@
       "resumed": "Verified. The action has been completed.",
       "resumeFailed": "Verified, but the action could not be completed. Run it again.",
       "runAgain": "Verified. Run the action again.",
-      "passwordWrong": "The password is incorrect"
+      "passwordWrong": "The password is incorrect",
+      "idpIntro": "This account has no password. Sign in to your external account again and you will return here to continue.",
+      "idpIntroManual": "This account has no password. Sign in to your external account again and you will return here. Then run the action again.",
+      "idpCta": "Sign in to {name} again"
+    },
+    "idp": {
+      "unknown": "This external account is not available",
+      "unknownBody": "An administrator changed the sign-in methods. Refresh the page and try again.",
+      "unavailable": "Cannot reach the external identity provider",
+      "unavailableBody": "Try again in a moment. If this continues, contact an administrator.",
+      "denied": "Sign-in was cancelled or denied at the identity provider",
+      "deniedBody": "Try again, or ask an administrator whether you may use this application.",
+      "state": "The sign-in time has expired",
+      "stateBody": "Sign in again from the start.",
+      "browser": "This is not the browser that started the sign-in",
+      "browserBody": "Sign in again from the start in the window (browser or app) where you began.",
+      "session": "Your session changed while this was in progress",
+      "sessionBody": "Sign in again and start over.",
+      "inactive": "This account is not active",
+      "inactiveBody": "The account is suspended or waiting for approval. Contact an administrator.",
+      "domain": "This email domain is not allowed",
+      "domainBody": "Sign in with an account that belongs to your organization.",
+      "email_unverified": "The email address of this account is not verified",
+      "email_unverifiedBody": "Verify the email at the identity provider, then sign in again.",
+      "no_account": "No linked account",
+      "no_accountBody": "Sign in with your password and link this account in Settings › Security. If you have no account, contact an administrator.",
+      "account_exists": "An account with the same email already exists",
+      "account_existsBody": "If it is yours, sign in with your password and link it in Settings › Security.",
+      "mail_conflict": "This mail address is already in use",
+      "mail_conflictBody": "The address belongs to an existing mailbox, so no account was created. Contact an administrator.",
+      "no_subject": "The user could not be identified",
+      "no_subjectBody": "The identity provider did not send a unique ID. Contact an administrator.",
+      "linked_elsewhere": "This external account is linked to another user",
+      "linked_elsewhereBody": "If it is yours, ask an administrator to unlink it.",
+      "already_linked": "Another external account is already linked",
+      "already_linkedBody": "Unlink the current one first.",
+      "not_linked": "This external account is not linked to you",
+      "not_linkedBody": "Sign in again with the linked account.",
+      "not_reauthenticated": "You were not asked to authenticate again",
+      "not_reauthenticatedBody": "The identity provider reused an existing session. Sign out there and try again.",
+      "failed": "Could not complete the external sign-in",
+      "failedBody": "Try again. If this continues, contact an administrator.",
+      "useBreakGlass": "Sign in with an emergency account",
+      "breakGlassOnly": "Only emergency accounts can sign in with a password",
+      "breakGlassOnlyBody": "All other administrators are notified when one signs in."
     }
   },
   "nav": {
@@ -1203,7 +1247,14 @@
       "reset2faBody": "This removes the user's two-step verification and recovery codes and signs them out everywhere. Make sure the request really came from the user who lost their OTP app.",
       "reset2faConfirm": "Reset",
       "reset2faFailed": "Couldn't reset two-step verification",
-      "reset2faTitle": "{name} — reset two-step verification"
+      "reset2faTitle": "{name} — reset two-step verification",
+      "idp": {
+        "menu": "External accounts",
+        "title": "External accounts of {name}",
+        "loadError": "Could not load the linked accounts",
+        "none": "No linked external accounts.",
+        "unlinkBody": "This user will no longer be able to sign in with {name}. A user without a password cannot sign in until linked again. Current sessions are not ended."
+      }
     },
     "analytics": {
       "overview": {
@@ -1482,7 +1533,9 @@
       "stepupWindow": "Re-authentication window",
       "stepupWindowDesc": "People are not asked again for this long after verifying.",
       "stepupAdmin": "Also apply to administration",
-      "stepupAdminDesc": "Also asks for verification before opening administration or changing settings."
+      "stepupAdminDesc": "Also asks for verification before opening administration or changing settings.",
+      "tabIdp": "External IdP",
+      "tabApps": "SSO apps"
     },
     "scim": {
       "title": "SCIM provisioning",
@@ -2722,7 +2775,7 @@
       "usernameAttrHint": "Choose the value that matches the usernames in Duo. Otherwise users are treated as not enrolled.",
       "breakGlass": "Emergency accounts",
       "breakGlassAdd": "Add an emergency account",
-      "breakGlassHint": "Local administrator accounts that skip Duo. The other administrators are notified when one signs in. Accounts with an OTP app are recommended.",
+      "breakGlassHint": "Local administrator accounts that skip Duo. They can also sign in while password sign-in is blocked. All other administrators are notified on sign-in. Accounts with an OTP app are recommended.",
       "authApiTitle": "Re-authentication push (Auth API, optional)",
       "authApiDesc": "With the credentials of an Auth API application, re-authentication uses a Duo Mobile push without leaving the page. If empty, people go to the Duo screen.",
       "offTitle": "Turn off Duo two-step verification?",
@@ -2804,6 +2857,350 @@
       "revokeTitle": "End the session?",
       "revokeBody": "Ends this session of {u}. That browser is signed out immediately.",
       "revokeFailed": "Could not end the session"
+    },
+    "localLogin": {
+      "title": "Password sign-in and emergency accounts",
+      "desc": "You can block password sign-in so that only external IdPs or LDAP are used.",
+      "loadError": "Could not load the password sign-in settings",
+      "saveFailed": "Could not save",
+      "glassHint": "Local administrator accounts that can sign in with a password even when an external IdP or Duo is down. Shared with the Duo settings. All other administrators are notified on sign-in. Accounts with an OTP app are recommended.",
+      "glassUnusable": "{names} cannot serve as an emergency account while password sign-in is blocked. It must be an active local administrator.",
+      "disable": "Block password sign-in",
+      "disableDesc": "Local accounts other than emergency accounts cannot sign in with a password. This also applies to account passwords in mail apps, LDAP, and CalDAV; app passwords keep working. LDAP account passwords are not affected.",
+      "rescue": "If emergency accounts cannot sign in either, lift the block with this command in the backend container on the server:"
+    },
+    "idp": {
+      "title": "External identity providers",
+      "desc": "Let people sign in to this workspace with their organization account. Any OpenID Connect service works.",
+      "empty": "No external IdP yet",
+      "add": "Add external IdP",
+      "pickDesc": "Choose your service and its addresses and claims are filled in for you.",
+      "back": "External IdPs",
+      "loadError": "Could not load the external IdP settings",
+      "rowMeta": "{issuer} · {n} linked · last sign-in {last}",
+      "trustBadge": "MFA trusted",
+      "newTitle": "Add {name}",
+      "saved": "External IdP settings saved.",
+      "saveFailed": "Could not save the external IdP settings",
+      "deleteTitle": "Delete {name}?",
+      "deleteBody": "{n} linked account(s) are unlinked and are not restored if you add it again. To pause it, turn it off instead.",
+      "deleteOnly": "{n} of them have no password and will be unable to sign in. Issue reset links in Admin › Users.",
+      "deleteFailed": "Could not delete the external IdP",
+      "linksTitle": "Keep the {n} linked account(s)?",
+      "linksBody": "The issuer or the unique ID claim is changing. Keep the links if only the address of the same IdP changed. If this is a different IdP, remove them: someone else with the same unique ID could sign in to an existing account.",
+      "linksKeep": "Keep",
+      "linksReset": "Unlink and save",
+      "trial": "Test sign-in",
+      "trialSaveFirst": "Save your changes first",
+      "trialFailed": "Could not complete the test sign-in",
+      "enabled": "Show on the sign-in screen",
+      "enabledDesc": "When off, nobody can sign in with this IdP. Links are kept and test sign-in still works.",
+      "name": "Button label",
+      "nameHint": "Shown on the button on the sign-in screen.",
+      "id": "Identifier",
+      "idHint": "Part of the redirect URI. It cannot be changed after saving.",
+      "paramInvalid": "Invalid format",
+      "redirectUri": "Redirect URI",
+      "connection": "Connection and claims",
+      "issuerPending": "The issuer is completed from the values above",
+      "override": "Edit manually",
+      "overrideDesc": "Use your own values instead of the template. Turning this off restores the template values.",
+      "discover": "Check",
+      "discovered": "Issuer verified. {n} signing key(s).",
+      "noPkce": "This IdP does not advertise PKCE (S256). It is always included in requests.",
+      "accounts": "Account linking",
+      "accountsDesc": "Rules for users who have not been linked yet. Existing password accounts and administrators are never linked automatically, even if the name or email matches. Those users sign in and link it themselves in Settings › Security.",
+      "link_by_email": "Link directory accounts by verified email",
+      "link_by_emailDesc": "If the email verified by the IdP matches an LDAP account, link to that account.",
+      "jit": "Create an account on first sign-in",
+      "jitDesc": "Create a new account when there is none to link. It is active without approval, and no mailbox is created.",
+      "trust_email": "Treat emails from this IdP as verified",
+      "trust_emailDesc": "Only for company directories that do not report whether an email is verified.",
+      "trust_emailWarn": "If users can change their own email at this IdP, they could create or link an account under someone else's address.",
+      "block_local_password": "Block password sign-in for linked users",
+      "block_local_passwordDesc": "Local accounts linked to this IdP cannot sign in with a password. Requires an emergency account. Use app passwords in mail apps.",
+      "domains": "Allowed email domains",
+      "domainsHint": "Only verified emails in these domains can sign in. Leave empty for no limit.",
+      "groups": "Group mapping",
+      "groupAdd": "Add mapping",
+      "groupValue": "Group value at the IdP",
+      "groupTarget": "Workspace group",
+      "groupsHint": "Membership of the groups listed here is synchronized at every sign-in. Other groups and group managers are not changed.",
+      "mfa": "Authentication policy",
+      "trust_mfa": "Trust multi-factor authentication at this IdP",
+      "trust_mfaDesc": "Skip two-step verification here when the IdP reports that it was performed. When off, it always applies.",
+      "trust_mfaNone": "This IdP does not report whether MFA was performed, so it cannot be trusted.",
+      "method": {
+        "amr": "amr claim",
+        "acr": "acr claim",
+        "none": "Not reported"
+      },
+      "field": {
+        "issuer": "Issuer",
+        "scopes": "Scopes",
+        "token_auth_method": "Token endpoint authentication",
+        "subject_claim": "Unique ID claim",
+        "username_claim": "Username claim",
+        "email_claim": "Email claim",
+        "email_verified_claim": "Email verified claim",
+        "name_claim": "Name claim",
+        "groups_claim": "Groups claim",
+        "mfa_method": "How MFA is reported",
+        "mfa_amr": "amr values that count as MFA",
+        "mfa_acr": "acr values that count as MFA"
+      },
+      "param": {
+        "tenant": "Tenant ID",
+        "host": "Host name",
+        "realm": "Realm"
+      },
+      "test": {
+        "title": "Test sign-in result",
+        "desc": "No account was created or linked. This is what a real sign-in would do.",
+        "email": "Email",
+        "verified": "verified",
+        "unverified": "not verified",
+        "name": "Name · username",
+        "groups": "Groups at the IdP",
+        "mapped": "Mapped groups",
+        "mfa": "MFA",
+        "mfaNo": "Not reported by the IdP",
+        "mfaTrusted": "Performed at the IdP; two-step verification is skipped here",
+        "mfaIgnored": "Performed at the IdP, but not trusted",
+        "how": {
+          "linked": "Signs in as the linked account {user}",
+          "email": "Links to the directory account {user} with the same email",
+          "jit": "Creates a new account"
+        }
+      },
+      "tpl": {
+        "google": {
+          "note": "Google accounts. MFA status and groups are not reported.",
+          "docs": "In Google Cloud Console › APIs & Services › Credentials, create an OAuth client ID of type Web application and enter its values. To keep personal Google accounts out, set the allowed email domains.",
+          "paste": "Enter this under Authorized redirect URIs of the OAuth client."
+        },
+        "entra": {
+          "note": "Microsoft 365 organization accounts",
+          "docs": "In Entra admin center › App registrations, create an app and enter the application (client) ID and the value of a client secret. To use emails, add the optional claims email and xms_edov under Token configuration.",
+          "paste": "Enter this as a redirect URI of the Web platform under Authentication."
+        },
+        "okta": {
+          "note": "Okta organization accounts",
+          "docs": "In Okta Admin Console › Applications, create an OIDC Web Application and enter its values. For a custom authorization server, turn on manual editing and enter the issuer including /oauth2/default.",
+          "paste": "Enter this under Sign-in redirect URIs of the app."
+        },
+        "duo": {
+          "note": "Duo Single Sign-On",
+          "docs": "In the Duo Admin Panel, create a Generic OIDC Relying Party application and enter its values. The host name is the host part of the Issuer. If you only want Duo as the second step, use the Two-step verification (Duo) tab instead.",
+          "paste": "Enter this under Sign-In Redirect URLs of the application."
+        },
+        "keycloak": {
+          "note": "Self-hosted Keycloak",
+          "docs": "In the realm › Clients, create an OpenID Connect client with Client authentication on and enter the secret from Credentials. The acr value that counts as MFA is the one set in ACR to LoA Mapping of the realm.",
+          "paste": "Enter this under Valid redirect URIs of the client."
+        },
+        "oidc": {
+          "note": "Any other OpenID Connect service",
+          "docs": "Create a confidential web client at the service and enter the issuer and its values.",
+          "paste": "Enter this as the redirect (callback) URI at the service."
+        }
+      }
+    },
+    "sso": {
+      "title": "Apps that sign in with workspace accounts",
+      "desc": "Let external services sign people in with accounts from this workspace. Apps registered in the configuration file (.env) keep working.",
+      "empty": "No connected apps",
+      "add": "Register app",
+      "pickDesc": "Choose the service to connect. Services that need no input are registered right away.",
+      "pickDescNoSaml": "Choose the service to connect. SAML services become available after you add SSO & LDAP in Admin › Zones.",
+      "back": "SSO apps",
+      "loadError": "Could not load the SSO apps",
+      "samlEnvError": "SAML_SPS_JSON in the configuration file cannot be read. Check its format.",
+      "lastLogin": "Last sign-in {date}",
+      "trusted": "1st-party",
+      "trustedHint": "Marked as trusted in the configuration file. Its tokens can call the workspace API with the user's permissions.",
+      "import": "Manage here",
+      "importTitle": "Manage {name} here?",
+      "importBody": "Copies the values from the configuration file. The client secret stays the same, so nothing changes at the service. Later changes to the configuration file are ignored.",
+      "dupTitle": "{name} is already registered",
+      "dupBody": "Registered: {apps}. If you are reconnecting the same service, use the existing app.",
+      "dupOpen": "Open existing",
+      "dupNew": "Register another",
+      "registered": "App registered.",
+      "register": "Register",
+      "newTitle": "Register {name}",
+      "saveFailed": "Could not save",
+      "deleteTitle": "Delete {name}?",
+      "deleteBody": "Nobody can sign in to this app any more. Registering it again creates a new client ID and secret.",
+      "deleteFailed": "Could not delete",
+      "dynamicDeleteBody": "Deletes consents and disconnects the app. Access tokens already issued remain valid for up to one hour. The app is registered again when it reconnects.",
+      "pasteTitle": "Values to enter in {name}",
+      "secretOnce": "The client secret is shown only now",
+      "secretOnceBody": "Copy it before you leave this page. It cannot be shown again; if you lose it, issue a new one.",
+      "secretHidden": "Issued (ends with {last4}). Cannot be shown again",
+      "secretIssued": "Client secret issued on {date}",
+      "notAvailable": "Not available",
+      "regenerate": "Issue new secret",
+      "regenerateTitle": "Issue a new client secret?",
+      "regenerateBody": "The old secret stops working immediately. Sign-in fails until you enter the new one at the service.",
+      "enabled": "Enabled",
+      "enabledDesc": "When off, nobody can sign in to this app, even if the configuration file has the same entry.",
+      "name": "App name",
+      "redirectUris": "Redirect URIs",
+      "scopes": "Scopes",
+      "skip_consent": "Skip the consent screen",
+      "skip_consentDesc": "For apps your organization runs. This does not grant access to the workspace API.",
+      "public": "Public client",
+      "publicDesc": "For desktop, mobile, or browser apps that cannot keep a secret. Verified by PKCE only. Cannot be changed after registration.",
+      "backchannel": "Back-channel logout URI (optional)",
+      "backchannelHint": "Notified when the workspace session ends (OpenID Connect Back-Channel Logout).",
+      "metadata": "Read from SP metadata file",
+      "metadataInvalid": "No SP entity ID and ACS URL found in the metadata",
+      "sloHint": "Needed for single logout.",
+      "nameId": "NameID format",
+      "cert": "SP certificate",
+      "certHint": "Needed to verify signed requests and for single logout.",
+      "certKeep": "A certificate is stored. Enter a new one to replace it.",
+      "advanced": "Attributes and authentication level",
+      "attributes": "Attribute mapping",
+      "attributeName": "Attribute name",
+      "attributesHint": "Sent in addition to the default attributes (uid, mail, displayName, groups). A matching name replaces the default.",
+      "mfaContext": "MFA level (AuthnContextClassRef)",
+      "mfaContextHint": "Used for sessions with two-step verification. Leave empty to follow the SAML setting.",
+      "want_authn_requests_signed": "Require signed requests",
+      "want_authn_requests_signedDesc": "Requires the SP certificate.",
+      "honor_login_hint": "Honor the requested user",
+      "honor_login_hintDesc": "Ask for a new sign-in when the service names a different user than the one signed in.",
+      "allow_idp_initiated": "Allow IdP-initiated sign-in",
+      "allow_idp_initiatedDesc": "Accept sign-ins the service did not request. This is open to login forgery; enable it only if needed.",
+      "access": "Allowed groups",
+      "accessAdd": "Add group",
+      "accessAdmin": "Administrators",
+      "accessAll": "Every user can sign in.",
+      "accessSome": "Only members of these groups can sign in. Administrators are not exempt.",
+      "deletedGroup": "Deleted group",
+      "checkTitle": "Check",
+      "check": "Check",
+      "checkFailed": "Could not run the check",
+      "checkUser": "Username (optional)",
+      "checkUserHint": "Leave empty to check your own account.",
+      "launch": "Start sign-in to this app",
+      "param": {
+        "host": "Host name",
+        "source": "Authentication source name",
+        "workspace": "Slack workspace"
+      },
+      "source": {
+        "screen": "Registered here",
+        "config": "Configuration file",
+        "builtin": "Built-in",
+        "dynamic": "Self-registered"
+      },
+      "nameIds": {
+        "persistent": "Persistent (different per service)",
+        "emailaddress": "Email address",
+        "unspecified": "Username"
+      },
+      "sources": {
+        "username": "Username",
+        "email": "Email",
+        "display_name": "Display name",
+        "first_name": "First name",
+        "last_name": "Last name",
+        "groups": "Groups"
+      },
+      "checks": {
+        "enabledOk": "The app is enabled.",
+        "enabledBad": "The app is off, so nobody can sign in.",
+        "redirectOk": "Redirect URIs are registered.",
+        "redirectBad": "No redirect URI.",
+        "secretOk": "A client secret exists or is not needed.",
+        "secretBad": "There is no client secret. Issue one.",
+        "acsOk": "The ACS URL is registered.",
+        "acsBad": "No ACS URL.",
+        "saml_serviceOk": "The SAML service responds.",
+        "saml_serviceBad": "The SAML service (ws-sso) does not respond.",
+        "accessOk": "{user} may sign in.",
+        "accessBad": "{user} is not in an allowed group or is inactive."
+      },
+      "keys": {
+        "title": "OIDC signing keys",
+        "desc": "Keys that sign tokens. They rotate automatically every 90 days, so you normally do nothing.",
+        "loadError": "Could not load the signing keys",
+        "failed": "Could not change the signing keys",
+        "created": "Created {date}",
+        "rotates": "Rotates {date}",
+        "removes": "Removed {date}",
+        "prepublish": "Publish next key",
+        "promote": "Rotate now",
+        "promoteTitle": "Rotate the signing key?",
+        "promoteBody": "New tokens are signed with the new key. The old key is kept for verification for 7 days. If a service caches keys for long, publish the next key a day ahead.",
+        "revoke": "Revoke all",
+        "revokeTitle": "Revoke all signing keys?",
+        "revokeBody": "Use this only if a key leaked. Issued tokens stop working at once, and sign-in at connected services may fail until they fetch the new key.",
+        "state": {
+          "active": "Active",
+          "next": "Next",
+          "retired": "Retired"
+        }
+      },
+      "saml": {
+        "title": "SAML settings",
+        "desc": "Applies to every SAML app.",
+        "cert": "Signing certificate expires on {date}",
+        "down": "The SAML service (ws-sso) does not respond, so the signing certificate could not be read.",
+        "slo": "Single logout",
+        "sloDesc": "Signing out of the workspace also signs out of every SAML app with an SLO URL, and a signed logout request from a SAML app ends the workspace session. If the browser blocks third-party cookies, some app sessions may remain.",
+        "mfa": "Issue an MFA level for sessions with two-step verification",
+        "mfaDesc": "Uses https://refeds.org/profile/mfa for sign-ins with two-step verification. When off, the password level is used, except when an app registered here asks for a level."
+      },
+      "tpl": {
+        "grafana": {
+          "note": "Monitoring dashboards",
+          "docs": "Enter the address of Grafana and the redirect URI is filled in.",
+          "paste": "Enter these in the [auth.generic_oauth] section of the Grafana configuration."
+        },
+        "gitea": {
+          "note": "A Gitea server other than the bundled one",
+          "docs": "Gitea in the Git zone is connected by the installer; do not register it here. The source name must match the one you create in Gitea.",
+          "paste": "Enter these in Gitea under Site Administration › Authentication Sources › Add (OAuth2, OpenID Connect)."
+        },
+        "tailscale": {
+          "note": "VPN (tailnet) sign-in. Registered right away; nothing to enter.",
+          "docs": "Tailscale finds this server through WebFinger on your email domain. https://<mail domain>/.well-known/webfinger must reach this server.",
+          "paste": "On the Tailscale sign-up screen, enter your workspace email, choose Other as the provider, and enter these. Leave Prompts empty."
+        },
+        "aws": {
+          "note": "AWS account sign-in",
+          "docs": "In IAM Identity Center › Settings › Identity source, switch to an external identity provider, download the service provider metadata, and read it here.",
+          "paste": "Enter these under Identity provider metadata on the same screen. Users are matched by email."
+        },
+        "atlassian": {
+          "note": "Jira · Confluence",
+          "docs": "Enter the values shown when you set up SAML single sign-on in Atlassian Administration › Security › Identity providers.",
+          "paste": "Enter these in the identity provider details on the same screen."
+        },
+        "slack": {
+          "note": "Messaging",
+          "docs": "Enter the first part of your Slack workspace address and the ACS URL is filled in.",
+          "paste": "Enter these in the SSO settings under Slack administration › Security."
+        },
+        "duo": {
+          "note": "Use workspace accounts as the Duo SSO authentication source",
+          "docs": "Enter the values shown when you add a SAML identity provider as an authentication source in Duo Admin Panel › Single Sign-On.",
+          "paste": "Enter these in the identity provider settings on the same screen."
+        },
+        "oidc": {
+          "note": "Any other OpenID Connect app",
+          "docs": "Enter the exact redirect (callback) URI of the app. Every app must use PKCE (S256).",
+          "paste": "Enter these in the OpenID Connect settings of the app. If it supports discovery, the issuer is enough."
+        },
+        "saml": {
+          "note": "Any other SAML app",
+          "docs": "Read the SP metadata file of the app, or enter the values yourself.",
+          "paste": "Enter these in the SAML settings of the app. If it accepts a metadata URL, that is enough."
+        }
+      }
     }
   },
   "mail": {
@@ -8745,9 +9142,7 @@
       "dragHandle": "Drag to reorder",
       "dragHandleTitle": "Drag to reorder (↑↓ keys)",
       "configure": "Settings",
-      "ssoUnsupported": "SSO is not supported yet",
       "useLocal": "Use local accounts",
-      "localAlwaysOn": "Local accounts can't be turned off",
       "useLdap": "Use LDAP",
       "useSso": "Use SSO (OIDC)",
       "ldapTitle": "LDAP connection",
@@ -8767,7 +9162,9 @@
       "testing": "Testing…",
       "test": "Test",
       "timeout": "Response timeout (seconds)",
-      "timeoutHint": "1 to 120 seconds. If the server is an authentication proxy that waits for a push approval, such as Duo Authentication Proxy, 60 to 90 seconds is recommended."
+      "timeoutHint": "1 to 120 seconds. If the server is an authentication proxy that waits for a push approval, such as Duo Authentication Proxy, 60 to 90 seconds is recommended.",
+      "localBlocked": "Password sign-in blocked (except emergency accounts)",
+      "idpManaged": "Change this in Security & SSL › External IdP"
     },
     "mailOAuth": {
       "saveError": "Couldn't save",
@@ -9375,6 +9772,20 @@
       "taskAppPassword": "Issuing app passwords",
       "taskToken": "Issuing personal tokens",
       "taskAdmin": "Administration"
+    },
+    "idp": {
+      "title": "Linked external accounts",
+      "desc": "Once linked, you can sign in to this workspace with the external account.",
+      "linked": "The external account is linked.",
+      "linkFailed": "Could not link the external account",
+      "link": "Link",
+      "none": "Not linked",
+      "off": "Currently unavailable",
+      "locked": "Only an administrator can unlink it",
+      "unlink": "Unlink",
+      "unlinkTitle": "Unlink this external account?",
+      "unlinkBody": "You will no longer be able to sign in with {name}. Use your password instead.",
+      "unlinkFailed": "Could not unlink the account"
     }
   },
   "aiAdmin": {

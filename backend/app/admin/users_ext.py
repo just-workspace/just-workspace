@@ -19,7 +19,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.admin import audit
+from app.admin import audit, user_transfer
 from app.admin.router import _client_ip, activate_user, require_admin, user_status, _status_clause
 from app.config import get_settings
 from app.db.models import Base, TaskDB, User, UserInvite
@@ -156,20 +156,23 @@ async def bulk_users(
 #
 # 처리 방침(삭제 응답·사전 점검 응답의 "policy" 로도 동일하게 반환한다):
 #   1. 자기 자신·마지막 활성 관리자는 삭제 금지. 오조작 방지를 위해 confirm=<사용자명> 이 일치해야 한다.
-#   2. 공동 사용 데이터(채널 개설자·위키 공간 소유·위키 문서/버전 작성자·게시글/댓글 작성자)는
-#      transfer_to(인수 사용자) 가 지정되면 해당 사용자에게 이전한다. 미지정 상태에서 해당 데이터가 있으면 409 로
-#      목록을 반환하고 중단한다(게시글·댓글은 DB 규칙상 삭제 시 함께 삭제되므로 이전하지 않으면 소실된다).
-#   3. 개인 데이터(작업·알림·캘린더·연락처·채팅 멤버십·기기·푸시 구독·메일 서명·공유 링크 등)는 삭제.
-#   4. 타 사용자가 생성한 작업의 담당자였으면 담당자만 NULL 처리한다. 접속·감사 로그는 행위자 id 를 포함하여 그대로 보존한다.
-#   5. 디스크의 개인 파일(storage/users/<id>)·메일 사서함·Git 계정은 **삭제하지 않는다** — 복원 불가이므로
-#      관리자가 확인 후 직접 정리한다. 응답에 경로를 포함한다.
+#   2. 공동 사용 데이터(채널 개설자·위키 공간 소유·위키 문서/버전 작성자·게시글/댓글 작성자·예정 회의 주최·공유 캘린더·
+#      다른 참석자가 있는 앞으로의 일정·그룹에 공유한 AI 프로젝트)는 transfer_to(인수 사용자) 가 지정되면 해당 사용자에게
+#      이전한다. 미지정 상태에서 해당 데이터가 있으면 409 로 목록을 반환하고 중단한다(DB 규칙상 함께 삭제되므로 이전하지
+#      않으면 소실된다). 회의·일정·AI·파일의 이전 규칙은 app/admin/user_transfer.py 에 있다.
+#   3. 개인 데이터(작업·알림·개인 일정·연락처·채팅 멤버십·기기·푸시 구독·메일 서명과 필터·앱 비밀번호·AI 대화와 기억 등)는 삭제.
+#   4. 타 사용자의 작업 담당자·일정 참석자였으면 해당 칸만 NULL 처리한다. 접속·감사 로그는 행위자 id 를 포함하여 그대로 보존한다.
+#   5. 디스크의 개인 파일(storage/users/<id>)은 transfer_files=true 이면 인수자의 이관 폴더로 옮기고 공유·댓글·링크·채널 연결
+#      폴더를 함께 변경한다(외부 메일 보관 폴더 제외). 아니면 폴더를 남긴다. 어느 경우에도 파일을 삭제하지 않는다.
+#      메일 사서함·Git 계정은 **삭제하지 않는다** — 복원 불가이므로 관리자가 확인 후 직접 정리한다. 응답에 경로를 포함한다.
 
 POLICY = [
     "자기 자신·마지막 활성 관리자는 삭제할 수 없습니다",
-    "공동 콘텐츠(채널·위키·게시글/댓글)는 transfer_to 사용자에게 인계합니다(없으면 중단)",
-    "개인 데이터(작업·알림·일정·연락처·채팅 멤버십·기기·푸시 구독 등)는 삭제됩니다",
-    "타인의 작업 담당자였으면 담당만 비우고, 접속·감사 로그는 행위자를 포함해 그대로 보존합니다",
-    "개인 파일 폴더·메일 사서함·Git 계정은 삭제하지 않습니다 — 관리자가 직접 정리",
+    "공동 콘텐츠(채널·위키·게시글/댓글·예정 회의·공유 캘린더·다른 참석자가 있는 일정·그룹 공유 AI 프로젝트)는 transfer_to 사용자에게 인계합니다(없으면 중단)",
+    "개인 데이터(작업·알림·개인 일정·연락처·채팅 멤버십·기기·푸시 구독·앱 비밀번호·AI 대화 등)는 삭제됩니다",
+    "타인의 작업 담당·일정 참석 칸만 비우고, 접속·감사 로그는 행위자를 포함해 그대로 보존합니다",
+    "개인 파일은 transfer_files 를 지정하면 인계받을 사용자의 이관 폴더로 옮기고(메일 보관 폴더 제외), 아니면 폴더를 남깁니다",
+    "메일 사서함·Git 계정은 삭제하지 않습니다 — 관리자가 직접 정리",
 ]
 
 # (테이블, 컬럼) — 인수 사용자에게 소유를 이전할 공동 콘텐츠
@@ -182,13 +185,18 @@ TRANSFER_COLUMNS = [
     ("post_comments", "author_id"),
 ]
 # 사용자 칸만 NULL 처리할 기록(nullable)
-NULLIFY_COLUMNS = [("tasks", "assignee_id")]
+NULLIFY_COLUMNS = [("tasks", "assignee_id"), ("calendar_event_attendees", "user_id")]
 # 행위자 id 를 그대로 보존하는 기록(FK 없음) — 비우면 삭제된 사용자의 행위를 식별할 수 없다
 KEEP_LOG_COLUMNS = [("access_logs", "user_id"), ("audit_logs", "actor_id")]
 # FK 없이 사용자 id 를 보유한 개인 데이터 — 직접 삭제한다
 EXTRA_DELETE_COLUMNS = [
     ("group_members", "user_id"), ("user_devices", "user_id"),
     ("app_passwords", "user_id"), ("mcp_personal_tokens", "user_id"), ("oauth_consents", "user_id"),
+    ("mcp_write_requests", "user_id"), ("mail_filter_rules", "user_id"), ("dash_briefings", "user_id"),
+    ("meeting_invite_mail_log", "user_id"),
+    ("ai_messages", "user_id"), ("ai_message_feedback", "user_id"), ("ai_attachments", "user_id"),
+    ("ai_conversations", "user_id"), ("ai_memories", "user_id"),
+    ("ai_artifact_jobs", "user_id"), ("ai_artifacts", "user_id"),
 ]
 
 
@@ -206,14 +214,11 @@ def _user_fk_columns() -> list[tuple[str, str, str | None, bool]]:
 
 
 async def _count(db: AsyncSession, table: str, col: str, uid: str) -> int:
+    """건수. 조회 오류를 0건으로 처리하지 않는다 — 인계가 필요한 데이터를 없는 것으로 판정하면 함께 삭제된다."""
     t = Base.metadata.tables.get(table)
     if t is None or col not in t.c:
         return 0
-    try:
-        return (await db.execute(select(func.count()).select_from(t).where(t.c[col] == uid))).scalar() or 0
-    except Exception:
-        await db.rollback()
-        return 0   # 해당 테이블이 본 설치에 없음(모듈 미사용 등)
+    return (await db.execute(select(func.count()).select_from(t).where(t.c[col] == uid))).scalar() or 0
 
 
 async def delete_impact(db: AsyncSession, user: User) -> dict:
@@ -223,6 +228,10 @@ async def delete_impact(db: AsyncSession, user: User) -> dict:
         n = await _count(db, t, c, user.id)
         if n:
             transfer[f"{t}.{c}"] = n
+    shared_required, shared_optional = await user_transfer.shared_impact(db, user.id)
+    ai_required, ai_deleted = await user_transfer.ai_impact(db, user.id)
+    transfer.update(shared_required)
+    transfer.update(ai_required)
     nullify = {}
     for t, c in NULLIFY_COLUMNS:
         n = await _count(db, t, c, user.id)
@@ -240,16 +249,23 @@ async def delete_impact(db: AsyncSession, user: User) -> dict:
         n = await _count(db, t, c, user.id)
         if n:
             deleted[f"{t}.{c}"] = n
+    deleted.update(ai_deleted)
     files = Path(settings.storage_root) / "users" / user.id
     return {
         "user": {"id": user.id, "username": user.username, "status": user_status(user), "is_admin": user.is_admin},
         "transfer_required": transfer,
+        # 인수자를 지정하면 함께 이전되는 항목(지난 회의를 포함한 회의 전체 등). 지정하지 않으면 삭제된다
+        "transfer_optional": shared_optional,
+        # 인수자를 지정하면 deleted 에서 제외되는 건수(CASCADE 대신 이전)
+        "heir_saves": await user_transfer.heir_saves(db, user.id),
         "nullified": nullify,
         "deleted": deleted,
+        # 옮길 수 있는 최상위 항목(숨김·메일 보관 폴더 제외)의 수와 이름, 옮기지 않고 남는 항목
+        "files": user_transfer.files_impact(user.id),
         "kept_outside_db": {
             "files_dir": str(files) if files.exists() else None,
             "mail_account": user.email,
-            "note": "파일 폴더·메일 사서함·Git 계정은 남는다 — 확인 후 직접 정리",
+            "note": "파일 폴더(transfer_files 를 지정하지 않은 경우)·메일 사서함·Git 계정은 남는다 — 확인 후 직접 정리",
         },
         "policy": POLICY,
     }
@@ -281,16 +297,49 @@ async def user_delete_impact(
     return impact
 
 
+async def _update_column(db: AsyncSession, table: str, col: str, uid: str, value: str | None) -> None:
+    t = Base.metadata.tables.get(table)
+    if t is not None and col in t.c:
+        await db.execute(update(t).where(t.c[col] == uid).values({col: value}))
+
+
+async def _delete_personal_rows(db: AsyncSession, uid: str) -> None:
+    """이전하지 않는 참조를 정리한다 — 사용자 칸 NULL 처리, FK 가 없는 개인 데이터와 CASCADE 가 없는 행의 삭제."""
+    md = Base.metadata.tables
+    for t, c in NULLIFY_COLUMNS:
+        await _update_column(db, t, c, uid, None)
+    for t, c in EXTRA_DELETE_COLUMNS:
+        if t in md and c in md[t].c:
+            await db.execute(delete(md[t]).where(md[t].c[c] == uid))
+    ow = md["chat_permission_overwrites"]
+    await db.execute(delete(ow).where(ow.c.subject_kind == "user", ow.c.subject_id == uid))
+    # FK 가 있으나 DB 에 CASCADE 가 없는 개인 데이터는 먼저 삭제한다(예: push_subscriptions, mail_signatures).
+    # 인계 대상 컬럼은 제외한다 — 인수자가 없으면 해당 행도 없다(409 로 중단)
+    skip = {f"{t}.{c}" for t, c in TRANSFER_COLUMNS + NULLIFY_COLUMNS}
+    for t, c, ondelete, nullable in _user_fk_columns():
+        if f"{t}.{c}" in skip or ondelete in ("CASCADE", "SET NULL"):
+            continue
+        if nullable:
+            await _update_column(db, t, c, uid, None)
+        else:
+            await db.execute(delete(md[t]).where(md[t].c[c] == uid))
+
+
 @router.delete("/users/{user_id}")
 async def delete_user(
     user_id: str,
     request: Request,
     confirm: str | None = None,
     transfer_to: str | None = None,
+    transfer_files: bool = False,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    """사용자 삭제. confirm=<사용자명> 필수. 공동 콘텐츠가 있으면 transfer_to=<사용자 id> 필수."""
+    """사용자 삭제. confirm=<사용자명> 필수. 공동 콘텐츠가 있으면 transfer_to=<사용자 id> 필수.
+
+    transfer_files=true 이면 개인 파일을 인수자의 이관 폴더로 옮기고 공유·댓글·링크를 함께 변경한다(transfer_to 필요).
+    기본값은 파일 폴더를 남긴다.
+    """
     user = await db.get(User, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="사용자를 찾을 수 없습니다")
@@ -306,44 +355,83 @@ async def delete_user(
         heir = await db.get(User, transfer_to)
         if heir is None or not heir.is_active:
             raise HTTPException(status_code=400, detail="인계받을 사용자를 찾을 수 없습니다(활성 사용자여야 함)")
+    if transfer_files and heir is None:
+        raise HTTPException(status_code=400, detail="파일을 옮기려면 인계받을 사용자(transfer_to)가 필요합니다")
     if impact["transfer_required"] and heir is None:
         raise HTTPException(status_code=409, detail={
             "message": "공동 콘텐츠가 있어 인계받을 사용자(transfer_to)가 필요합니다",
             "transfer_required": impact["transfer_required"],
         })
 
+    if transfer_files:
+        try:
+            await user_transfer.check_heir_quota(db, user, heir)
+        except user_transfer.HeirQuotaExceeded as e:
+            raise HTTPException(status_code=409, detail=(
+                f"인계받을 사용자의 파일 할당({e.quota_gb}GB)이 부족합니다 — 옮길 크기 {e.need // (1024 * 1024)}MB, "
+                f"남은 용량 {e.room // (1024 * 1024)}MB. 할당을 늘리거나 파일 옮기기를 해제하십시오"))
+
+    from app.auth.oauth_store import revoke_user_refresh_tokens
+    from app.chat import service as chat_service
+    from app.files import indexer
+
     username = user.username
-    md = Base.metadata.tables
+    shared_moved: dict = {}
+    file_moved: user_transfer.FileTransfer | None = None
+    committing = False
     try:
-        if heir is not None:
-            for t, c in TRANSFER_COLUMNS:
-                if t in md and c in md[t].c:
-                    await db.execute(update(md[t]).where(md[t].c[c] == user.id).values({c: heir.id}))
-        for t, c in NULLIFY_COLUMNS:
-            if t in md and c in md[t].c:
-                await db.execute(update(md[t]).where(md[t].c[c] == user.id).values({c: None}))
-        for t, c in EXTRA_DELETE_COLUMNS:
-            if t in md and c in md[t].c:
-                await db.execute(delete(md[t]).where(md[t].c[c] == user.id))
-        # FK 가 있으나 DB 에 CASCADE 가 없는 개인 데이터는 먼저 삭제한다(예: push_subscriptions, mail_signatures)
-        transfer_keys = {f"{t}.{c}" for t, c in TRANSFER_COLUMNS + NULLIFY_COLUMNS}
-        for t, c, ondelete, nullable in _user_fk_columns():
-            if f"{t}.{c}" in transfer_keys or ondelete in ("CASCADE", "SET NULL"):
-                continue
-            if nullable:
-                await db.execute(update(md[t]).where(md[t].c[c] == user.id).values({c: None}))
+        try:
+            # 소유한 채팅 채널 — 멤버 행이 계정과 함께 삭제되기 전에 남은 멤버에게 소유권을 승계한다
+            for cid in await chat_service.channels_owned_by(db, user.id):
+                await chat_service.ensure_channel_owner(db, cid, leaving_user_id=user.id, commit=False)
+            if heir is not None:
+                for t, c in TRANSFER_COLUMNS:
+                    await _update_column(db, t, c, user.id, heir.id)
+                shared_moved = await user_transfer.transfer_meetings_and_events(db, user, heir)
+            shared_moved.update(await user_transfer.transfer_or_delete_ai(db, user, heir))
+            if transfer_files:
+                file_moved = await user_transfer.transfer_files(db, user, heir)
             else:
-                await db.execute(delete(md[t]).where(md[t].c[c] == user.id))
-        # users.id 를 FK 없이 보유한 OAuth 리프레시 토큰 — 행은 남더라도 사용할 수 없도록 폐기한다
-        from app.auth.oauth_store import revoke_user_refresh_tokens
-        await revoke_user_refresh_tokens(db, user.id)
-        await db.delete(user)
-        await db.commit()
+                # 폴더는 남지만 소유자가 없으므로 검색 색인에서 제외한다
+                await indexer.drop_scope(db, user.id)
+            await _delete_personal_rows(db, user.id)
+            # users.id 를 FK 없이 보유한 OAuth 리프레시 토큰 — 행은 남더라도 사용할 수 없도록 폐기한다
+            await revoke_user_refresh_tokens(db, user.id)
+            await db.delete(user)
+            rooms = shared_moved.pop("rooms", [])
+            files_summary = file_moved.summary() if file_moved else None
+            audit.stage_action(
+                db, admin.id, "user.delete", "user", user_id,
+                {"username": username, "transfer_to": transfer_to,
+                 "transferred": impact["transfer_required"], "deleted": impact["deleted"],
+                 "shared_moved": shared_moved, "files_moved": files_summary},
+                _client_ip(request),
+            )
+            await db.flush()
+            committing = True
+            await db.commit()
+        except BaseException as e:      # 요청 취소(CancelledError)도 디스크를 되돌린다
+            settled = file_moved is None
+            if not settled and (not committing or isinstance(e, IntegrityError)):
+                file_moved.journal.undo()
+                settled = True
+            await db.rollback()
+            if not settled:
+                await user_transfer.settle_after_commit_error(db, file_moved)
+            raise
+        if file_moved:
+            file_moved.journal.finish()
+    except user_transfer.TransferBusy:
+        raise HTTPException(status_code=409, detail="이 사용자의 파일을 옮기는 중입니다. 잠시 후 다시 시도하십시오")
     except IntegrityError as e:
-        await db.rollback()
         logger.warning("사용자 삭제 실패(%s): %s", username, e)
         raise HTTPException(status_code=409, detail="연결된 데이터 때문에 삭제하지 못했습니다 — 대신 정지(suspend)를 사용하십시오")
+    finally:
+        if file_moved:
+            file_moved.journal.release()
 
+    if heir is not None:
+        await user_transfer.after_commit_meetings(rooms, heir)
     try:
         from app.auth import sessions as sess_mod
         await sess_mod.revoke_user_sessions(user_id)
@@ -355,13 +443,8 @@ async def delete_user(
     # 삭제된 계정이 열어 둔 격리 브라우저 세션도 즉시 종료한다(실패해도 삭제는 유지)
     from app.rbi.service import enforce_access_quietly
     await enforce_access_quietly(db, user_id=user_id, actor_id=admin.id, ip=_client_ip(request))
-    await audit.log_action(
-        db, admin.id, "user.delete", "user", user_id,
-        {"username": username, "transfer_to": transfer_to,
-         "transferred": impact["transfer_required"], "deleted": impact["deleted"]},
-        _client_ip(request),
-    )
-    return {"message": f"{username} 사용자를 삭제했습니다", "transfer_to": transfer_to, **impact}
+    return {"message": f"{username} 사용자를 삭제했습니다", "transfer_to": transfer_to, **impact,
+            "shared_moved": shared_moved, "files_moved": files_summary}
 
 
 # ════════════════════════════════════════════

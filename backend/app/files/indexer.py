@@ -388,14 +388,45 @@ async def _sync_scope(db: AsyncSession, root: Path, scope: str) -> dict:
 
 
 async def reindex_all() -> list[dict]:
-    """모든 scope(사용자별 + shared)를 1회 순회한다."""
+    """모든 scope(사용자별 + shared)를 1회 순회하고, 소유자가 없는 scope 의 행을 삭제한다.
+
+    정지된 사용자도 포함한다 — 제외하면 정지 중에 관리자가 폴더를 정리해도 색인이 갱신되지 않는다.
+    """
     stats: list[dict] = []
     async with async_session() as db:
-        uids = (await db.execute(select(User.id).where(User.is_active.is_(True)))).scalars().all()
+        # 중단된 사용자 삭제의 파일 이전을 먼저 정리한다(app/admin/user_transfer.py)
+        from app.admin.user_transfer import recover_interrupted
+        await recover_interrupted(db)
+        uids = (await db.execute(select(User.id))).scalars().all()
         for uid in uids:
             stats.append(await _sync_scope(db, STORAGE_ROOT / "users" / uid, uid))
         stats.append(await _sync_scope(db, STORAGE_ROOT / "shared", "shared"))
+        removed = await purge_orphan_scopes(db)
+        if removed:
+            stats.append({"scope": "(orphans)", "updated": 0, "removed": removed, "total": 0})
     return stats
+
+
+async def purge_orphan_scopes(db: AsyncSession) -> int:
+    """users 에 없는 scope('shared' 제외)의 색인 행을 삭제한다. 반환: 삭제 수.
+
+    사용자 목록은 이 시점에 다시 읽는다 — 순회 중에 생성된 사용자의 scope 를 소유자 없음으로 판정하지 않기 위함이다.
+    """
+    res = await db.execute(delete(FileIndex).where(
+        FileIndex.scope != "shared", FileIndex.scope.not_in(select(User.id))))
+    n = int(res.rowcount or 0)
+    if n:
+        await db.commit()
+        logger.info("[indexer] 소유자가 없는 색인 %d행을 삭제했습니다", n)
+    return n
+
+
+async def drop_scope(db: AsyncSession, scope: str) -> int:
+    """한 scope 의 색인 행을 모두 삭제한다(사용자 삭제). 커밋은 호출자가 수행한다. 반환: 삭제 수."""
+    if not scope or scope == "shared":
+        return 0
+    res = await db.execute(delete(FileIndex).where(FileIndex.scope == scope))
+    return int(res.rowcount or 0)
 
 
 # ─── 즉시 색인(업로드·폴더 생성·이름 변경·이동 직후) ───

@@ -34,6 +34,8 @@ export class ShellWindow {
   private currentPath = '/';
   /** 웹의 이동 명령 구독 여부(window.jwShell.onNavigate). 참이면 재로드하지 않고 SPA 라우터로 이동한다. */
   private bridgeReady = false;
+  /** 본문을 앱의 계정으로 열었는지 여부. 서버에 연결할 수 없어 링크 로그인 없이 열었으면 거짓이며, 연결된 후 다시 로드한다 */
+  linked = false;
   /** 회의 방 진입 시도 시 호출된다. 창 표시 여부는 메인이 결정한다. */
   onEnterRoom: ((room: string) => void) | null = null;
 
@@ -210,6 +212,8 @@ export class ShellWindow {
     if (!this.view) return;
 
     const t = await sessionTarget(appPath);
+    if (!this.view) return; // 기다리는 동안 창이 닫혔다(로그아웃)
+    this.linked = !!t.options;
     await this.view.webContents.loadURL(t.url, t.options).catch((e) => {
       this.win.webContents.send('shell:content-error', String(e?.message ?? e));
     });

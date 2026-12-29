@@ -114,13 +114,16 @@ export async function patchSync(patch: Partial<SyncSettings>): Promise<SyncSetti
 export async function setAsideSyncForNewOwner(): Promise<void> {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const dir = app.getPath('userData');
-  for (const name of ['sync.json', 'sync-state']) {
-    try {
-      await fs.rename(path.join(dir, name), path.join(dir, `${name}.prev-${stamp}`));
-    } catch (e) {
-      // 없는 파일은 무시한다. 그 밖의 실패(잠김 등)는 호출부로 전달한다 — 무시하면 이전 사용자의 목록이 새 계정으로 동기화된다
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+  try {
+    for (const name of ['sync.json', 'sync-state']) {
+      try {
+        await fs.rename(path.join(dir, name), path.join(dir, `${name}.prev-${stamp}`));
+      } catch (e) {
+        // 없는 파일은 무시한다. 그 밖의 실패(잠김 등)는 호출부로 전달한다 — 무시하면 이전 사용자의 목록이 새 계정으로 동기화된다
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+      }
     }
+  } finally {
+    cache = null; // 목록만 옮기고 실패한 경우에도 이전 사용자의 목록을 메모리에 남기지 않는다
   }
-  cache = null;
 }

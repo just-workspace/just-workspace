@@ -170,3 +170,36 @@ test('권한 회수(403)는 진행 중인 세션을 종료한다', async t => {
   await until(() => sessions[0].reason, '종료');
   assert.equal(sessions[0].reason, 'module_disabled');
 });
+
+test('동의 창에 표시 중인 요청을 같은 요청자의 새 요청이 대체하면 이전 창을 닫고 새 창을 표시한다', async t => {
+  const { host, polls, decisions, reply, pending } = await setup(t);
+  const asks = [];
+  t.mock.method(windows, 'askConsent', () => { const p = Promise.withResolvers(); asks.push(p); return p.promise; });
+  t.mock.method(windows, 'answerConsent', (v) => asks.at(-1).resolve(v));
+  await host.start();
+  reply([pending('s1')]);
+  await until(() => asks.length === 1 && polls.length === 2, '첫 동의 창');
+  reply([pending('s2')]);
+  await until(() => asks.length === 2, '새 동의 창');
+  await until(() => decisions.length === 1, '이전 요청 정리');
+  asks[1].resolve(true);
+  await until(() => decisions.length === 2, '새 요청 허용');
+  assert.deepEqual(decisions, [['s1', false], ['s2', true]]);
+});
+
+test('원격 허용을 켜는 동안 로그아웃하면 온라인이 되지 않는다', async t => {
+  const { host, m, polls } = await setup(t);
+  await host.start();
+  await until(() => polls.length === 1, '온라인');
+  await host.setPrefs({ allowRemote: false });
+  const patch = Promise.withResolvers();
+  const before = m.patch.mock.callCount();
+  m.patch.mock.mockImplementation(() => patch.promise);
+  const on = host.setPrefs({ allowRemote: true });
+  await until(() => m.patch.mock.callCount() > before, '설정 전송');
+  await host.stop();
+  patch.resolve({ device: { name: 'PC' } });
+  await on;
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(polls.length, 1);
+});

@@ -20,7 +20,7 @@ import { HttpError, pluginEnabled, RemoteApi, type Cred, type SessionOut } from 
 import type { InputAddon } from './inject';
 import { osName } from './os-name';
 import { HostSession } from './session';
-import { askConsent } from './windows';
+import { answerConsent, askConsent } from './windows';
 
 export interface RemotePrefs { allowRemote: boolean; unattended: boolean }
 export interface RemoteStatus extends RemotePrefs { available: boolean; registered: boolean; inSession: boolean; deviceName: string }
@@ -80,6 +80,8 @@ export class RemoteHost {
   private gen = 0;
   private session: HostSession | null = null;
   private deciding = new Set<string>();
+  /** 동의 창에 표시 중인 요청 */
+  private asking: string | null = null;
   /** 사용자가 원격 허용을 직접 켠 횟수 — 자동 재등록이 받은 409 로 그 결정을 덮어쓰지 않게 비교한다 */
   private enableSeq = 0;
   private org = { name: '', domain: '' };
@@ -93,8 +95,10 @@ export class RemoteHost {
   /** 로그인 직후·앱 시작 시 — 플러그인 유무를 확인하고 설정에 따라 활성화한다 */
   async start(): Promise<void> {
     const g = this.gen;
-    this.prefs = await loadPrefs();
-    this.cred = await loadCred();
+    const [prefs, cred] = [await loadPrefs(), await loadCred()];
+    if (g !== this.gen) return;  // 읽는 동안 로그아웃·계정 전환 — 이전 사용자의 자격을 복원하지 않는다
+    this.prefs = prefs;
+    this.cred = cred;
     const available = await pluginEnabled(this.serverUrl, this.token);
     if (g !== this.gen) return;  // 확인하는 동안 로그아웃하였다
     this.available = available;
@@ -111,6 +115,13 @@ export class RemoteHost {
   private halt(): void {
     this.gen++;
     this.running = false;
+    this.dismissConsent();
+  }
+
+  private dismissConsent(): void {
+    if (!this.asking) return;
+    this.asking = null;
+    answerConsent(false);
   }
 
   /**
@@ -170,8 +181,9 @@ export class RemoteHost {
   }
 
   async setPrefs(p: Partial<RemotePrefs>): Promise<RemoteStatus> {
+    const g = this.gen;
     if (!this.available) this.available = await pluginEnabled(this.serverUrl, this.token);
-    if (!this.available) return this.status();
+    if (!this.available || g !== this.gen) return this.status();
     if (p.allowRemote) this.enableSeq++;  // 사용자가 직접 활성화하였다 — 진행 중인 자동 재등록의 409 가 이 결정을 되돌리지 않게
     this.prefs = { ...this.prefs, ...p };
     if (!this.prefs.allowRemote) this.prefs.unattended = false;
@@ -179,7 +191,7 @@ export class RemoteHost {
     if (this.prefs.allowRemote) {
       // 가진 자격이 아직 유효한지 먼저 확인한다(해지 직후 낡은 자격이면 삭제하고 새로 등록)
       if (this.cred && !(await this.pushDevicePrefs())) await this.dropCred(this.cred.secret);
-      await this.goOnline(true);  // 사용자가 직접 켬 — 해지된 기기여도 새로 등록한다
+      if (g === this.gen) await this.goOnline(true);  // 사용자가 직접 켬 — 해지된 기기여도 새로 등록한다
     } else {
       this.halt();
       await this.session?.stop('host_disabled');
@@ -274,13 +286,19 @@ export class RemoteHost {
         // 나중에 처리하면 재접속 요청이 "이미 진행 중" 으로 거부된다
         if (this.session?.active && !r.sessions.some(s => s.status === 'active')) {
           await this.session.stop('server_ended');
+          if (g !== this.gen) break;
         }
+        // 동의 창의 요청이 취소되었거나 같은 요청자의 새 요청으로 대체되었다 — 이전 창을 닫아야 새 요청의 창이 표시된다
+        if (this.asking && !r.sessions.some(s => s.id === this.asking && s.status === 'pending')) this.dismissConsent();
         for (const s of r.sessions) if (s.status === 'pending') void this.onRequest(cred, s, g);
       } catch (e) {
+        if (g !== this.gen) break;  // 이미 정지되었다 — 다시 등록하거나 다음 세대의 상태를 변경하지 않는다
         if (e instanceof HttpError && (e.status === 401 || e.status === 404)) {
           // 비밀이 변경되었거나 기기가 해지됨 → 재등록(그동안 사용자가 다시 켜서 새 자격을 발급받았으면 해당 자격을 사용한다)
           await this.dropCred(secret);
-          if (!(await this.ensureRegistered()) && !this.cred) { this.running = false; await this.session?.stop('device_revoked'); break; }
+          const registered = await this.ensureRegistered();
+          if (g !== this.gen) break;
+          if (!registered && !this.cred) { this.running = false; await this.session?.stop('device_revoked'); break; }
         } else if (e instanceof HttpError && e.status === 403) {
           // 플러그인이 비활성화되었거나 소유자가 권한을 상실함 — 진행 중인 세션도 종료한다(서버에서도 종료된 상태이다)
           this.available = false;
@@ -301,9 +319,13 @@ export class RemoteHost {
       let allow: boolean;
       if (this.session?.active) allow = false;
       else if (s.auto_allow && this.prefs.unattended) allow = true;
-      else allow = await askConsent({
-        requester: s.requester_name, email: s.requester_email ?? '', org: this.org.name, domain: this.org.domain, kind: 'device', timeoutS: 30,
-      });
+      else {
+        this.asking = s.id;
+        allow = await askConsent({
+          requester: s.requester_name, email: s.requester_email ?? '', org: this.org.name, domain: this.org.domain, kind: 'device', timeoutS: 30,
+        });
+        if (this.asking === s.id) this.asking = null;
+      }
       // 동의 창을 기다리는 사이 로그아웃·끔·해지되었으면 승인하지 않는다
       if (g !== this.gen || !this.running) allow = false;
       const r = await this.api.hostDecision(cred, s.id, allow);

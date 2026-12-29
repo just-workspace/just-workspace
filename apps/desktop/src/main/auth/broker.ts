@@ -35,6 +35,17 @@ class TokenBroker {
   private tokens: Tokens | null = null;
   /** 진행 중인 갱신. 동시 호출자는 이를 공유한다 — 큐가 아닌 병합 방식. */
   private inFlight: Promise<Tokens> | null = null;
+  /** 로그인·로그아웃할 때마다 증가한다. 그 전에 보낸 갱신의 늦은 응답은 폐기한다(로그아웃 후 다시 로그인되거나 다음 계정이 로그아웃되지 않게) */
+  private gen = 0;
+  /** 저장소의 기록·삭제는 요청한 순서대로 하나씩 수행한다 — 늦게 완료된 저장이 삭제한 토큰을 복원하지 않게 한다 */
+  private store: Promise<unknown> = Promise.resolve();
+
+  private save(token: string, g: number): Promise<void> {
+    const p = this.store.then(() => (g === this.gen ? saveRefreshToken(token) : undefined));
+    this.store = p.catch(() => {});
+    return p;
+  }
+
   /**
    * 상태 변화 구독자들. 0.5.11 까지는 하나만 저장하여 나중 등록이 앞의 것(자동 시작 등록)을 덮어썼다.
    * 등록 순서대로 호출하고, 한 구독자의 예외가 다른 구독자를 막지 않도록 한다.
@@ -53,13 +64,15 @@ class TokenBroker {
 
   /** 로그인 직후 호출. 리프레시 토큰을 OS 저장소에 저장한다. */
   async adopt(accessToken: string, expiresIn: number, refreshToken: string, scope: string) {
+    const g = ++this.gen;
+    this.inFlight = null;
     this.tokens = {
       accessToken,
       expiresAt: Date.now() + expiresIn * 1000,
       scope,
     };
-    await saveRefreshToken(refreshToken);
-    this.onStateChange('signed-in');
+    await this.save(refreshToken, g);
+    if (g === this.gen) this.onStateChange('signed-in');
   }
 
   /**
@@ -92,14 +105,18 @@ class TokenBroker {
     // 병합 지점. 갱신이 진행 중이면 새 요청을 보내지 않고 동일한 결과를 대기한다.
     if (this.inFlight) return this.inFlight;
 
-    this.inFlight = this.doRefresh().finally(() => {
-      this.inFlight = null;
+    const p = this.doRefresh().finally(() => {
+      if (this.inFlight === p) this.inFlight = null;
     });
-    return this.inFlight;
+    this.inFlight = p;
+    return p;
   }
 
   private async doRefresh(): Promise<Tokens> {
+    const g = this.gen;
+    const current = () => { if (g !== this.gen) throw new Error('로그인 상태가 변경되었습니다'); };
     const rt = await loadRefreshToken();
+    current();
     if (!rt) throw new Error('로그인이 필요합니다');
 
     const body = new URLSearchParams({
@@ -113,9 +130,11 @@ class TokenBroker {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body,
     });
+    current();
 
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
+      current();
       // invalid_grant = 토큰 폐기(재사용 탐지, 기기 해지, 비밀번호 변경).
       // 재시도가 무의미하므로 저장된 토큰을 삭제하고 재로그인을 유도한다.
       if (res.status === 400 || res.status === 401) {
@@ -130,16 +149,19 @@ class TokenBroker {
       refresh_token?: string;
       scope?: string;
     };
+    current();
 
     // 서버가 회전시킨 새 토큰을 즉시 저장한다. 저장에 실패하면 다음 갱신 시
     // 이전 토큰을 송신하여 재사용 탐지에 해당하므로, 저장 실패는 로그아웃으로 처리한다.
     if (json.refresh_token) {
       try {
-        await saveRefreshToken(json.refresh_token);
+        await this.save(json.refresh_token, g);
       } catch (e) {
+        current();
         await this.signOut();
         throw e;
       }
+      current();
     }
 
     this.tokens = {
@@ -152,9 +174,13 @@ class TokenBroker {
   }
 
   async signOut(): Promise<void> {
+    const g = ++this.gen;
+    this.inFlight = null;
     this.tokens = null;
-    await clearRefreshToken();
-    this.onStateChange('signed-out');
+    const p = this.store.then(() => clearRefreshToken());
+    this.store = p.catch(() => {});
+    await p;
+    if (g === this.gen) this.onStateChange('signed-out');
   }
 
   get state(): AuthState {

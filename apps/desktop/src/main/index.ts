@@ -119,7 +119,7 @@ const quick = new QuickService({
   shellViewId: () => shellWin?.viewId ?? -1,
   openInApp: (p) => void openInApp(p),
   openRecent: () => void openRecentConversation(),
-  signedIn: () => broker.state === 'signed-in',
+  signedIn: () => broker.state === 'signed-in' || offlineRestore,
   showApp: () => {
     if (shellWin || loginWin) focusExisting();
     else showLogin();
@@ -221,7 +221,7 @@ async function showShell(): Promise<void> {
 /** 본문 창을 앞으로 가져와 해당 앱 경로를 연다(퀵런처 "앱에서 이어 보기"·긴 작업 알림 버튼). 창이 없으면 먼저 표시한다 */
 async function openInApp(appPath: string): Promise<void> {
   if (!shellWin) {
-    if (broker.state !== 'signed-in') return showLogin();
+    if (broker.state !== 'signed-in' && !offlineRestore) return showLogin();
     await showShell();
   }
   shellWin?.navigate(appPath);
@@ -253,6 +253,7 @@ async function openMeeting(room: string): Promise<void> {
 
 /** 내 정보(이름·id) — 트레이 메뉴 이름·본인 메시지 필터링·토스트 멘션 표기에 사용한다. 셸 기동 시 1회 조회한다. */
 async function loadMe(): Promise<void> {
+  const gen = ownerGen;
   try {
     const token = await broker.getAccessToken();
     const res = await fetch(`${CONFIG.serverUrl}/oauth/userinfo`, {
@@ -260,6 +261,7 @@ async function loadMe(): Promise<void> {
     });
     if (!res.ok) return;
     const u = (await res.json()) as { sub: string; preferred_username?: string; name?: string };
+    if (gen !== ownerGen) return; // 조회하는 동안 로그아웃하였다 — 이전 사용자의 정보이다
     shellState.userId = u.sub;
     shellState.displayName = u.name ?? u.preferred_username ?? '';
     pushTrayMenu();
@@ -333,7 +335,7 @@ const syncFolderStates = new Map<string, string>();
 
 /** 소유 계정 확인 결과(로그인 세션마다 한 번). 로그아웃하면 초기화한다. */
 let ownerOk = false;
-let ownerChecking: Promise<boolean> | null = null;
+let ownerChecking: { gen: number; result: Promise<boolean> } | null = null;
 /** 로그아웃할 때마다 증가한다 — 로그아웃 전에 시작된 확인의 결과를 다음 로그인에 적용하지 않는다 */
 let ownerGen = 0;
 
@@ -344,9 +346,13 @@ let ownerGen = 0;
  */
 function ensureOwner(): Promise<boolean> {
   if (ownerOk) return Promise.resolve(true);
-  if (ownerChecking) return ownerChecking;
+  if (ownerChecking?.gen === ownerGen) return ownerChecking.result;
   const gen = ownerGen;
-  const check: Promise<boolean> = (async () => {
+  const before = ownerChecking?.result;
+  const result: Promise<boolean> = (async () => {
+    // 이전 로그인의 확인(목록 보관 등)이 진행 중이면 완료된 후 수행한다 — 겹치면 소유자 기록이 뒤바뀐다
+    await before;
+    if (gen !== ownerGen) return false;
     // 이전 세션의 사용자 id 가 남아 있으면 오프라인일 때 이전 사용자로 오판한다 — 초기화한 뒤 새로 조회한다
     shellState.userId = '';
     await loadMe();
@@ -372,14 +378,18 @@ function ensureOwner(): Promise<boolean> {
   })().catch((e) => {
     console.warn('[owner] 확인 실패', e);
     return false;
-  }).finally(() => { if (ownerChecking === check) ownerChecking = null; });
-  ownerChecking = check;
-  return check;
+  }).finally(() => { if (ownerChecking?.result === result) ownerChecking = null; });
+  ownerChecking = { gen, result };
+  return result;
 }
 
 /** 동기화 목록·원격 설정을 변경하기 전에 소유 계정을 확인한다. 확인 전에는 파일에 이전 사용자의 값이 남아 있을 수 있다 */
 async function requireOwner(): Promise<void> {
-  if (!(await ensureOwner())) throw new Error('로그인한 계정을 확인하지 못했습니다. 서버 연결을 확인한 후 다시 시도하십시오.');
+  if (await ensureOwner()) return;
+  // 설정 창은 IPC 의 오류를 표시하지 않으므로 알림으로 통지한다
+  const body = '로그인한 계정을 확인하지 못했습니다. 서버 연결을 확인한 후 다시 시도하십시오.';
+  showToast({ id: 'owner-check', kind: 'sync', at: Date.now(), title: '설정을 변경하지 못했습니다', body });
+  throw new Error(body);
 }
 
 /**
@@ -407,24 +417,23 @@ async function refreshQuick(): Promise<void> {
 /** 설정에서 자동 시작이 활성화된 경우에만 동기화를 실행한다. */
 async function startSyncIfEnabled(): Promise<void> {
   const s = await loadSync();
-  if (!s.startWithOs || s.folders.length === 0) return;
+  if (!ownerOk || !s.startWithOs || s.folders.length === 0) return;
   startSync(shellState.displayName || '나');
 }
 
+/** 저장된 로그인은 있으나 서버에 연결할 수 없어 아직 복원하지 못한 상태(부팅 직후 등). 로그인 창 대신 본문을 표시하고 다시 시도한다 */
+let offlineRestore = false;
 const RESTORE_RETRY_MS = 15_000;
 
-/** 서버에 연결될 때까지 세션 복원을 다시 시도한다. 연결되면 열려 있던 창을 다시 로드한다 */
+/** 서버에 연결될 때까지 세션 복원을 다시 시도한다. 연결되면 링크 로그인 없이 열린 본문을 다시 로드한다 */
 function retryRestore(): void {
   setTimeout(() => {
-    void broker.restore().then(async (r) => {
+    void (async () => {
+      // 그동안 다른 경로(새로 고침 등)가 토큰을 받았거나 로그아웃하였으면 다시 갱신하지 않는다
+      const r = offlineRestore ? await broker.restore() : broker.state;
       if (r === 'offline') return retryRestore();
-      if (r === 'signed-in' && shellWin) {
-        const visible = shellWin.win.isVisible();
-        shellWin.destroy();
-        shellWin = null;
-        if (visible) await showShell();
-      }
-    });
+      if (r === 'signed-in' && shellWin && !shellWin.linked) shellWin.reload();
+    })();
   }, RESTORE_RETRY_MS);
 }
 
@@ -588,6 +597,7 @@ function register(): void {
       ? await dialog.showOpenDialog(owner, opts)
       : await dialog.showOpenDialog(opts);
     if (r.canceled || r.filePaths.length === 0) return null;
+    await requireOwner(); // 폴더를 선택하는 동안 계정이 전환되었을 수 있다
     return addFolder(r.filePaths[0]);
   });
 
@@ -634,11 +644,11 @@ function register(): void {
     switch (action) {
       case 'open':
         if (shellWin) focusExisting();
-        else if (broker.state === 'signed-in') void showShell();
+        else if (broker.state === 'signed-in' || offlineRestore) void showShell();
         else showLogin();
         break;
       case 'sync':
-        void syncNow(shellState.displayName || '나');
+        void requireOwner().then(() => syncNow(shellState.displayName || '나')).catch(() => {});
         showSettings(shellWin?.win ?? null);
         break;
       case 'settings':
@@ -858,19 +868,19 @@ app.whenReady().then(async () => {
   });
 
   broker.addStateListener((s) => {
+    offlineRestore = false;
     if (s === 'signed-in') {
       startEvents();
       void refreshQuick();
       // 동기화·원격 접속은 이 설치본의 소유 계정이 확인된 뒤에만 활성화한다(계정 전환 시 이전 사용자 것 재사용 방지)
       void ensureOwner().then((ok) => {
-        if (!ok) return;
+        if (!ok || !ownerOk) return;
         void startSyncIfEnabled();
         void remoteHost.start().catch((e) => console.warn('[remote] 시작 실패', e));
       });
     } else {
       ownerGen += 1;
       ownerOk = false;
-      ownerChecking = null;
       syncFolderStates.clear();
       stopEvents();
       stopSync();
@@ -881,12 +891,17 @@ app.whenReady().then(async () => {
 
   const restored = await broker.restore();
   if (restored === 'signed-out') {
-    showLogin();
+    // 서버가 저장된 토큰을 거부한 경우에는 정리를 마친 후 로그인 창이 표시된다
+    if (signedOutCleanup) await signedOutCleanup;
+    else showLogin();
   } else {
+    // 부팅 직후 네트워크가 준비되지 않은 경우 등 — 로그인을 유지하고 연결될 때까지 다시 시도한다
+    if (restored === 'offline') {
+      offlineRestore = true;
+      retryRestore();
+    }
     // 자동 시작으로 기동한 경우 창을 열지 않는다. 트레이에만 상주한다.
     if (!startedHidden()) await showShell();
-    // 부팅 직후 네트워크가 준비되지 않은 경우 등 — 로그인을 유지하고 연결될 때까지 다시 시도한다
-    if (restored === 'offline') retryRestore();
   }
 });
 

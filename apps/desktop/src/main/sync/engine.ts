@@ -401,6 +401,7 @@ async function syncFolder(folder: SyncFolder, who: string): Promise<{
   const total = all.size;
 
   for (const rel of all) {
+    assertRunning(); // 전송이 없는 항목(로컬 삭제 등)도 정지된 이후에는 처리하지 않는다
     const l = localMap.get(rel);
     const r = remoteMap.get(rel);
     const s = snap[rel];
@@ -544,7 +545,7 @@ export async function syncNow(who: string): Promise<void> {
           bytes: r.bytes,
         });
       } catch (e) {
-        if (e instanceof SyncStopped) return;
+        if (mine !== epoch) return; // 정지 직후의 다른 오류(토큰 없음 등)도 이전 사용자의 폴더 상태로 표시하지 않는다
         console.warn('[sync] 폴더 실패:', folder.name, e);
         folder.state = 'error';
         handlers?.onProgress({

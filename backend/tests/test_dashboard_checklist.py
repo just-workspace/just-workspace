@@ -8,12 +8,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.dashboard import checklist as cl
 from app.db.models import (
-    Base, Channel, ChannelMember, FileIndex, MeetingDB, MeetingInvitee, Message, PushSubscription, User,
+    Base, Channel, ChannelMember, FileIndex, MeetingDB, MeetingInvitee, Message, PushSubscription, SystemSetting, User,
     UserDevice, UserInvite, UserPref,
 )
+from app.groups.models import Group, GroupMember, ModuleGrant
 
 TABLES = [t.__table__ for t in (User, Channel, ChannelMember, Message, MeetingDB, MeetingInvitee, FileIndex,
-                                UserDevice, PushSubscription, UserInvite, UserPref)]
+                                UserDevice, PushSubscription, UserInvite, UserPref, SystemSetting, Group, GroupMember,
+                                ModuleGrant)]
 
 
 @pytest.fixture()

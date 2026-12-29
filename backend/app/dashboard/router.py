@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
 from app.dashboard import sources
+from app.dashboard.access import blocked_modules
 from app.db.models import (
     Notification, Post, Message, ShareLink, TaskDB, User,
     CalendarEventDB, CalendarDB,
@@ -105,12 +106,17 @@ async def dashboard_summary(
         )
     ) or 0
 
-    # 아래 모듈별 값은 해당 모듈이 활성화된 경우에만 조회하여 응답에 포함한다 — 비활성화되었거나 미설치된 구역의
-    # 값은 0 이 아니라 키 자체가 없다.
+    # 아래 모듈별 값은 해당 모듈이 활성화되어 있고 그룹 제한을 충족하는 경우에만 조회하여 응답에 포함한다 — 그 외에는
+    # 값이 0 이 아니라 키 자체가 없다.
+    blocked = await blocked_modules(db, user)
+
+    def on(module_id: str) -> bool:
+        return is_module_enabled(module_id) and module_id not in blocked
+
     out: dict = {"status": "ok", "unread_notifications": unread_notifs}
 
     # Tasks by status
-    if is_module_enabled("tasks"):
+    if on("tasks"):
         task_rows = (await db.execute(
             select(TaskDB.status, func.count(TaskDB.id))
             .where(TaskDB.user_id == uid)
@@ -127,13 +133,13 @@ async def dashboard_summary(
         out["tasks_overdue"] = overdue
 
     # Recent posts (last 7 days)
-    if is_module_enabled("board"):
+    if on("board"):
         out["recent_posts_7d"] = await db.scalar(
             select(func.count(Post.id)).where(Post.created_at >= week_ago)
         ) or 0
 
     # Recent chat messages (last 7 days)
-    if is_module_enabled("chat"):
+    if on("chat"):
         out["recent_messages_7d"] = await db.scalar(
             select(func.count(Message.id)).where(Message.created_at >= week_ago)
         ) or 0
@@ -148,11 +154,11 @@ async def dashboard_summary(
         )
     ) or 0
 
-    if is_module_enabled("files"):
+    if on("files"):
         out["active_share_links"] = active_shares
 
     # Upcoming events (next 7 days)
-    if is_module_enabled("calendar"):
+    if on("calendar"):
         next_week = now + timedelta(days=7)
         my_calendars = (await db.execute(
             select(CalendarDB.id).where(CalendarDB.user_id == uid)
@@ -172,7 +178,7 @@ async def dashboard_summary(
         out["next_meeting"] = sources.next_meeting(events, now)
 
     # ── 오늘 브리핑 줄 ──
-    if is_module_enabled("mail"):
+    if on("mail"):
         out["mail_unread"] = await sources.mail_unread(db, user)
     out["mentions_unread"] = int(mentions_unread)
     out["admin"] = await _admin_block(db) if getattr(user, "is_admin", False) else None

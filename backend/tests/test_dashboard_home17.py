@@ -16,11 +16,12 @@ from app.db.models import (
     Base, Board, Channel, ChannelMember, Message, Post, PostBookmark, SystemSetting, TaskDB, User, UserPref,
     WikiPage, WikiPageVersion, WikiSpace, WikiSpaceMember,
 )
+from app.groups.models import Group, GroupMember, ModuleGrant
 from app.me import prefs as mp
 
 TABLES = [t.__table__ for t in (
     User, UserPref, SystemSetting, Channel, ChannelMember, Message, TaskDB, Board, Post, PostBookmark,
-    WikiSpace, WikiPage, WikiPageVersion, WikiSpaceMember, DashBriefing,
+    WikiSpace, WikiPage, WikiPageVersion, WikiSpaceMember, DashBriefing, Group, GroupMember, ModuleGrant,
 )]
 _seq = itertools.count(1)
 NOW = datetime.now(timezone.utc)
@@ -192,7 +193,7 @@ async def test_continue_all_returns_three_tabs_in_one_response(db, monkeypatch):
     async def recent_files(_db, _u, _n): return await rows("f", "2026-01-02")
     async def recent_wiki(_db, _uid, _n): return await rows("w", "2026-01-03")
     async def unread(_db, _uid, _n): return []
-    async def favorites(_db, _u, _n): return await rows("s", "2026-01-01")
+    async def favorites(_db, _u, _n, _blocked): return await rows("s", "2026-01-01")
     async def shared(_db, _u): return []
 
     monkeypatch.setattr(home, "_recent_files", recent_files)
@@ -251,3 +252,59 @@ async def test_discover_channels_public_not_joined_and_join_only_public(db, monk
     assert r["joined"] is True
     assert [i["id"] for i in await home.discover_channels(db, "alice")] == ["pub2"]
     assert (await home.join_discover_channel("pub1", user=alice, db=db))["joined"] is False
+
+
+@pytest.mark.asyncio
+async def test_home_cards_respect_module_group_restriction(db, monkeypatch):
+    """그룹으로 제한된 모듈의 자료는 허용 그룹 밖의 사용자의 홈에 포함하지 않는다(관리자·구성원은 그대로)."""
+    from app.dashboard import checklist
+    from app.dashboard.access import blocked_modules
+
+    monkeypatch.setattr(home, "is_module_enabled", lambda m: True)
+
+    async def one(kind):
+        return [{"key": kind, "at": "2026-01-01"}]
+
+    monkeypatch.setattr(home, "_recent_files", lambda *_a: one("files"))
+    monkeypatch.setattr(home, "_recent_wiki", lambda *_a: one("wiki"))
+    monkeypatch.setattr(home, "_unread_channels", lambda *_a: one("chat"))
+    monkeypatch.setattr(home, "_shared", lambda *_a: one("shared"))
+    db.add_all([Channel(id="pub1", name="개발", type="public", created_by="bob"), ChannelMember(channel_id="pub1", user_id="bob"),
+                Board(id="b1", name="게시판", slug="b"), Post(id="po1", board_id="b1", author_id="bob", title="글", content="x"),
+                PostBookmark(post_id="po1", user_id="alice"),
+                Group(id="g1", name="staff"), GroupMember(group_id="g1", user_id="bob"),
+                *(ModuleGrant(group_id="g1", module_id=m) for m in ("chat", "files", "board"))])
+    await db.commit()
+    alice, bob = await db.get(User, "alice"), await db.get(User, "bob")
+
+    async def keys(user):
+        r = await home.continue_items(tab="all", limit=8, user=user, db=db)
+        return {row["key"] for rows in r["tabs"].values() for row in rows}
+
+    assert await blocked_modules(db, alice) == {"chat", "files", "board"} and not await blocked_modules(db, bob)
+    monkeypatch.setattr("app.files.router.list_stars", lambda **_k: (_ for _ in ()).throw(AssertionError("조회하지 않아야 한다")))
+    assert await keys(alice) == {"wiki"}
+    assert {"files", "chat", "shared"} <= await keys(bob)
+    assert (await home.get_discover_channels(limit=3, user=alice, db=db))["items"] == []
+    with pytest.raises(HTTPException) as e:                       # 제한된 사용자가 채널에 참여하는 쓰기 경로
+        await home.join_discover_channel("pub1", user=alice, db=db)
+    assert e.value.status_code == 404
+    assert (await home.team(limit=6, user=alice, db=db)) == {"items": []}
+    assert "upload_file" not in {i for i, _, _ in checklist.visible_items(alice, await blocked_modules(db, alice))}
+
+    db.add(SystemSetting(key="module.tasks.restricted", value="true"))      # 허용 그룹이 없는 제한 = 관리자만
+    alice.is_admin = True
+    await db.commit()
+    assert not await blocked_modules(db, alice) and "tasks" in await blocked_modules(db, bob)
+
+
+@pytest.mark.asyncio
+async def test_summary_omits_restricted_modules(db_session):
+    from app.dashboard.router import dashboard_summary
+
+    user = User(id="u-lim", username="lim", email="lim@x", password_hash="x")
+    db_session.add_all([user, Group(id="g9", name="ops"), ModuleGrant(group_id="g9", module_id="chat"),
+                        ModuleGrant(group_id="g9", module_id="tasks")])
+    await db_session.commit()
+    out = await dashboard_summary(day_start=None, day_end=None, user=user, db=db_session)
+    assert "recent_messages_7d" not in out and "tasks" not in out and "recent_posts_7d" in out

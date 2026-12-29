@@ -25,6 +25,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
+from app.dashboard.access import blocked_modules, usable
 from app.db.models import (
     Board, Channel, ChannelMember, FileShare, Message, Post, PostBookmark, User, WikiPage, WikiPageVersion,
     WikiSpace, WikiSpaceMember,
@@ -153,9 +154,9 @@ async def _unread_channels(db: AsyncSession, user_id: str, limit: int) -> list[d
     return out
 
 
-async def _favorites(db: AsyncSession, user: User, limit: int) -> list[dict]:
+async def _favorites(db: AsyncSession, user: User, limit: int, blocked: frozenset[str] = frozenset()) -> list[dict]:
     out: list[dict] = []
-    if is_module_enabled("files"):
+    if is_module_enabled("files") and "files" not in blocked:
         from app.files.router import list_stars
 
         try:
@@ -164,7 +165,7 @@ async def _favorites(db: AsyncSession, user: User, limit: int) -> list[dict]:
                     out.append(_file_row(it, "starred", it.get("starred_at")))
         except Exception as e:
             logger.debug("파일 즐겨찾기 실패: %s", e)
-    if is_module_enabled("board"):
+    if is_module_enabled("board") and "board" not in blocked:
         rows = (await db.execute(
             select(Post.id, Post.title, Post.board_id, Board.name, PostBookmark.created_at)
             .join(PostBookmark, PostBookmark.post_id == Post.id)
@@ -216,20 +217,27 @@ async def continue_items(
     db: AsyncSession = Depends(get_db),
 ):
     """이어서 하기 — 탭 하나의 목록(시각 최신순). tab=all 이면 세 탭을 한 응답으로 반환한다({"tabs": {탭: 목록}})."""
+    blocked = await blocked_modules(db, user)
     if tab == "all":
-        return {"tab": "all", "tabs": {tb: await _continue_tab(db, user, tb, limit) for tb in TABS}}
+        return {"tab": "all", "tabs": {tb: await _continue_tab(db, user, tb, limit, blocked) for tb in TABS}}
     if tab not in TABS:
         tab = "recent"
-    return {"tab": tab, "items": await _continue_tab(db, user, tab, limit)}
+    return {"tab": tab, "items": await _continue_tab(db, user, tab, limit, blocked)}
 
 
-async def _continue_tab(db: AsyncSession, user: User, tab: str, limit: int) -> list[dict]:
+async def _continue_tab(db: AsyncSession, user: User, tab: str, limit: int, blocked: frozenset[str]) -> list[dict]:
     uid = str(user.id)
+    rows: list[dict] = []
     if tab == "recent":
-        rows = await _recent_files(db, user, limit) + await _recent_wiki(db, uid, limit) + await _unread_channels(db, uid, 3)
+        if "files" not in blocked:
+            rows += await _recent_files(db, user, limit)
+        if "wiki" not in blocked:
+            rows += await _recent_wiki(db, uid, limit)
+        if "chat" not in blocked:
+            rows += await _unread_channels(db, uid, 3)
     elif tab == "favorites":
-        rows = await _favorites(db, user, limit)
-    else:
+        rows = await _favorites(db, user, limit, blocked)
+    elif "files" not in blocked:
         rows = await _shared(db, user)
     return _by_time(rows)[:limit]
 
@@ -286,7 +294,7 @@ async def team(
     db: AsyncSession = Depends(get_db),
 ):
     """자주 대화한 사용자(활성 계정만) + 현재 상태(채팅 프레즌스와 동일한 값)."""
-    if not is_module_enabled("chat"):
+    if not is_module_enabled("chat") or not await usable(db, user, "chat"):
         return {"items": []}
     ranked = await frequent_people(db, str(user.id), limit)
     if not ranked:
@@ -396,7 +404,7 @@ async def get_discover_channels(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    if not is_module_enabled("chat"):
+    if not is_module_enabled("chat") or not await usable(db, user, "chat"):
         return {"items": []}
     return {"items": await discover_channels(db, str(user.id), limit)}
 
@@ -410,7 +418,7 @@ async def join_discover_channel(
     """둘러볼 채널 [참여] — 공개 채널(미보관)에만 본인을 멤버로 추가한다. 비공개·DM 은 404(존재 여부도 노출하지 않음)."""
     from fastapi import HTTPException
 
-    if not is_module_enabled("chat"):
+    if not is_module_enabled("chat") or not await usable(db, user, "chat"):
         raise HTTPException(status_code=404, detail="채널을 찾을 수 없습니다")
     ch = await db.get(Channel, channel_id)
     if ch is None or ch.type != "public" or ch.is_archived:

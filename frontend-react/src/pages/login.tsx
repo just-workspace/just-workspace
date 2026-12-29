@@ -7,6 +7,7 @@ import { $fetch } from '~/lib/api'
 import { navigateTo, useRoute } from '~/lib/router'
 import { useHead } from '~/lib/head'
 import { useI18n } from '~/i18n'
+import { safeAfterLoginTarget } from '~/lib/safeRedirect'
 import { useAuth, nativeLogin, verify2fa } from '~/composables/useAuth'
 import { useSiteConfig } from '~/composables/useSiteConfig'
 import { NuxtLink } from '~/components/NuxtLink'
@@ -57,21 +58,7 @@ export default function Page() {
   const [useRecovery, setUseRecovery] = useState(false)
 
   // 로그인 후 이동 대상(쿼리 redirect, 없으면 대시보드)
-  const redirectQ = route.query.redirect as string | undefined
-  const redirectTo = (() => {
-    const r = redirectQ
-    if (!r) return '/'
-    // 상대 경로 허용(예: /oauth/authorize?...)
-    if (r.startsWith('/')) return r
-    // 본 서비스 도메인의 HTTPS 주소만 허용(호스트명 엄격 비교)
-    if (r.startsWith('https://')) {
-      try {
-        const parsed = new URL(r)
-        if (parsed.hostname === window.location.hostname || parsed.hostname.endsWith(`.${window.location.hostname}`)) return r
-      } catch { /* invalid URL */ }
-    }
-    return '/'
-  })()
+  const redirectTo = safeAfterLoginTarget(route.query.redirect)
 
   function goAfterLogin() {
     const dest = redirectTo

@@ -30,11 +30,11 @@ export type AuthSrc = 'local' | 'ldap' | 'sso'
 const LDAP_EMPTY = {
   enabled: false, host: '', port: 389 as number | string, use_ssl: false, bind_dn: '', bind_password: '',
   base_dn: '', user_filter: '(sAMAccountName={username})', attr_email: 'mail',
-  attr_name: 'displayName', auto_provision: true, has_bind_password: false,
+  attr_name: 'displayName', auto_provision: true, deprovision: false, has_bind_password: false,
 }
 /** LDAP 설정(서버 /api/admin/auth/ldap 형식) */
 export type LdapCfg = typeof LDAP_EMPTY
-const LDAP_FIELDS: (keyof LdapCfg)[] = ['host', 'port', 'use_ssl', 'bind_dn', 'bind_password', 'base_dn', 'user_filter', 'attr_email', 'attr_name', 'auto_provision']
+const LDAP_FIELDS: (keyof LdapCfg)[] = ['host', 'port', 'use_ssl', 'bind_dn', 'bind_password', 'base_dn', 'user_filter', 'attr_email', 'attr_name', 'auto_provision', 'deprovision']
 
 /** LDAP 연결 카드 변경 건수(비밀번호는 입력 시 1, enabled 는 스위치이므로 제외) */
 export function ldapChangeCount(ldap: LdapCfg, orig: LdapCfg): number {
@@ -260,7 +260,8 @@ export function AdminLoginMethods() {
             <UiInput modelValue={ldap.user_filter} onUpdateModelValue={v => setL('user_filter', v)} label={t('adminParts.loginMethods.userFilter')} hint={t('adminParts.loginMethods.userFilterHint')} mono className="sm:col-span-2" />
             <UiInput modelValue={ldap.attr_email} onUpdateModelValue={v => setL('attr_email', v)} label={t('adminParts.loginMethods.attrEmail')} mono />
             <UiInput modelValue={ldap.attr_name} onUpdateModelValue={v => setL('attr_name', v)} label={t('adminParts.loginMethods.attrName')} mono />
-            <UiCheckbox modelValue={ldap.auto_provision} onUpdateModelValue={v => setL('auto_provision', v)} label={t('adminParts.loginMethods.autoProvision')} className="sm:col-span-2" />
+            <UiCheckbox modelValue={ldap.auto_provision} onUpdateModelValue={v => setL('auto_provision', v)} label={t('adminParts.loginMethods.autoProvision')} description={t('adminParts.loginMethods.autoProvisionHint')} className="sm:col-span-2" />
+            <UiCheckbox modelValue={ldap.deprovision} onUpdateModelValue={v => setL('deprovision', v)} label={t('adminParts.loginMethods.deprovision')} description={t('adminParts.loginMethods.deprovisionHint')} className="sm:col-span-2" />
             <button type="submit" className="hidden" />
           </form>
         )}

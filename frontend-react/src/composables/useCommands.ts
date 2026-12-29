@@ -58,7 +58,7 @@ export function useCommands() {
     list.push({ id: 'shortcuts', label: t('shell.userMenu.shortcuts'), icon: 'keyboard', keys: ['Ctrl', '/'], aliases: ['키보드', 'shortcut'], run: () => openShortcuts() })
     list.push({ id: 'settings', label: t('shell.cmd.openSettings'), icon: 'settings', aliases: ['프로필', 'settings'], run: () => navigateTo('/settings') })
     if (isAdmin) list.push({ id: 'admin', label: t('shell.userMenu.adminConsole'), icon: 'shield', aliases: ['admin', '관리'], run: () => navigateTo('/admin') })
-    list.push({ id: 'logout', label: t('auth.logout'), icon: 'log-out', aliases: ['logout', '나가기'], run: async () => { await logout(); addToast('info', t('shell.cmd.loggedOut')) } })
+    list.push({ id: 'logout', label: t('auth.logout'), icon: 'log-out', aliases: ['logout', '나가기'], run: async () => { if (await logout()) addToast('info', t('shell.cmd.loggedOut')) } })
     return list
     // colorMode 는 렌더마다 새 객체 — 사용하는 값(value·setPreference)만 참조
     // eslint-disable-next-line react-hooks/exhaustive-deps

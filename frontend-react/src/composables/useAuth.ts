@@ -11,6 +11,8 @@ import { createStore, useStore } from 'zustand'
 import { $fetch } from '~/lib/api'
 import { navigateTo } from '~/lib/router'
 import { storeSessionToken } from '~/lib/runtimeConfig'
+import { addToast } from '~/composables/useToast'
+import { i18n } from '~/i18n'
 
 export interface User {
   id: string
@@ -169,15 +171,33 @@ export async function verify2fa(tempToken: string, code: string): Promise<void> 
   await fetchUser()
 }
 
-export async function logout() {
-  // 앱 전체가 사용하던 실시간 소켓을 닫는다 — 다음 사용자에게 이전 사용자의 이벤트가 전달되지 않도록 함
-  for (const fn of beforeLogout) { try { fn() } catch { /* ignore */ } }
+/**
+ * 로그아웃. 완료되면 true, 서버가 세션을 종료하지 못했으면 false(오류 토스트를 표시하고 화면은 유지한다).
+ *
+ * POST /api/auth/logout 이 실패하면(502·네트워크 단절) 서버 세션은 유효하다. 안내 없이 화면만 남기면 사용자는
+ * 로그아웃된 것으로 오인하고 자리를 비운다(공용 PC). 401 은 이미 로그아웃된 것으로 판정하고 진행한다.
+ * @example if (await logout()) addToast('info', '로그아웃했습니다')
+ */
+export async function logout(): Promise<boolean> {
   // 이 브라우저의 푸시 구독을 먼저 해제한다(아직 로그인 상태이므로 서버에서도 삭제된다) — 해제하지 않으면 다음 사용자에게 이전 사용자의 알림이 표시된다
-  await import('~/composables/usePwa').then(m => m.releasePushOnLogout()).catch(() => {})
-  await $fetch('/api/auth/logout', { method: 'POST' })
+  const released = await import('~/composables/usePwa').then(m => m.releasePushOnLogout()).catch(() => false)
+  try {
+    await $fetch('/api/auth/logout', { method: 'POST' })
+  } catch (e) {
+    if (httpStatus(e) !== 401) {
+      console.error('[logout] failed:', e)
+      addToast('error', i18n.t('auth.logoutFailed'))
+      // 세션이 유효하므로 앞에서 해제한 푸시 구독을 복원한다 — 복원하지 않으면 로그인 상태에서 알림만 중단된다
+      if (released) void import('~/composables/usePwa').then(m => m.subscribePush()).catch(() => {})
+      return false
+    }
+  }
+  // 서버 세션이 종료된 후 앱 전체가 사용하던 실시간 소켓을 닫는다 — 다음 사용자에게 이전 사용자의 이벤트가 전달되지 않도록 함
+  for (const fn of beforeLogout) { try { fn() } catch { /* ignore */ } }
   try { localStorage.removeItem('ws_token') } catch { /* ignore */ }
   authStore.setState({ user: null })
   void navigateTo('/login')
+  return true
 }
 
 export async function register(data: {
@@ -236,10 +256,11 @@ export async function confirmRecoveryEmailChange(token: string): Promise<{ messa
   return res
 }
 
-export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+/** revokeAppPasswords: 앱 비밀번호(메일·DAV)·MCP 개인 토큰도 함께 폐기(서버 기본값과 동일하게 true) */
+export async function changePassword(currentPassword: string, newPassword: string, revokeAppPasswords = true): Promise<void> {
   await $fetch('/api/auth/change-password', {
     method: 'POST',
-    body: { current_password: currentPassword, new_password: newPassword },
+    body: { current_password: currentPassword, new_password: newPassword, revoke_app_passwords: revokeAppPasswords },
   })
 }
 

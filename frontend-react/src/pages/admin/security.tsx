@@ -33,7 +33,7 @@ import { AdminCertCard } from '~/components/admin/AdminCertCard'
 
 interface Effective { not_after: string | null; days_left: number | null; source: string | null; name?: string | null; issuer?: string | null }
 interface Ssl { installed: boolean; subject?: string; issuer?: string; not_before?: string; not_after?: string; has_key?: boolean; error?: string; effective?: Effective }
-interface Policy { require_2fa: 'off' | 'admins' | 'all'; lockout_enabled: boolean; new_device_alert: boolean; idle_timeout_minutes: number; lockout_threshold: number; lockout_minutes: number; idle_choices: number[] }
+interface Policy { require_2fa: 'off' | 'admins' | 'all'; lockout_enabled: boolean; new_device_alert: boolean; idle_timeout_minutes: number; lockout_threshold: number; lockout_minutes: number; idle_choices: number[]; protocol_ip_fail_limit: number; protocol_ip_block_minutes: number; ldap_ip_fail_limit: number; protocol_ip_fail_choices?: number[] }
 interface Shown { name: string; issuer: string; notAfter: string; source: string }
 
 const SRC_KEY: Record<string, string> = { file: 'srcFile', local: 'srcLocal', probe: 'srcProbe', remote: 'srcRemote' }
@@ -130,6 +130,10 @@ export default function AdminSecurityPage() {
   const sessChanges = Number(sess.remember !== sessOrig.remember) + Number(sess.idle !== sessOrig.idle)
   const rememberOptions = [1, 7, 14, 30, 60, 90].map(d => ({ value: String(d), label: t('admin.sslPage.days', { n: d }) }))
   if (!rememberOptions.some(o => o.value === sess.remember)) rememberOptions.push({ value: sess.remember, label: t('admin.sslPage.days', { n: sess.remember }) })
+  const ipFailOptions = (pol?.protocol_ip_fail_choices ?? [0, 10, 20, 50, 100]).map(n => ({
+    value: String(n),
+    label: n === 0 ? t('admin.sslPage.idleOff') : t('admin.sslPage.ipFailTimes', { n }),
+  }))
   const idleOptions = (pol?.idle_choices ?? [0, 15, 30, 60, 120, 240, 480]).map(m => ({
     value: String(m),
     label: m === 0 ? t('admin.sslPage.idleOff') : m < 60 ? t('admin.sslPage.minutes', { n: m }) : t('admin.sslPage.hours', { n: m / 60 }),
@@ -234,6 +238,22 @@ export default function AdminSecurityPage() {
               </span>
               <UiSwitch modelValue={pol.lockout_enabled} ariaLabel={t('admin.sslPage.lockout', { n: pol.lockout_threshold, m: pol.lockout_minutes })} onUpdateModelValue={v => { void putPolicy({ lockout_enabled: v }) }} />
             </div>
+            {([['protocol_ip_fail_limit', 'mailIp'], ['ldap_ip_fail_limit', 'ldapIp']] as const).map(([key, label]) => (
+              <div key={key} className="flex min-h-[52px] flex-wrap items-center gap-3 border-t border-border px-5 py-2 text-[13px]">
+                <span className="min-w-0 flex-1">
+                  <b className="block font-semibold text-foreground">{t(`admin.sslPage.${label}`, { m: pol.protocol_ip_block_minutes })}</b>
+                  <span className="block text-xs text-muted-foreground">{t(`admin.sslPage.${label}Desc`)}</span>
+                </span>
+                <UiSelect
+                  modelValue={String(pol[key])}
+                  onUpdateModelValue={v => { void putPolicy({ [key]: Number(v) }) }}
+                  options={ipFailOptions}
+                  size="sm"
+                  aria-label={t(`admin.sslPage.${label}`, { m: pol.protocol_ip_block_minutes })}
+                  className="w-40"
+                />
+              </div>
+            ))}
             <div className="flex min-h-[52px] items-center gap-3 border-t border-border px-5 py-2 text-[13px]">
               <span className="min-w-0 flex-1">
                 <b className="block font-semibold text-foreground">{t('admin.sslPage.newDevice')}</b>

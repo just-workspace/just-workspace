@@ -126,18 +126,22 @@ export async function unsubscribePush(): Promise<boolean> {
  * 로그아웃 직전에 호출한다 — 이 브라우저의 푸시 구독을 서버(로그인 상태가 유지되는 동안)와 브라우저 양쪽에서 해제한다.
  * 해제하지 않으면 로그아웃한 사용자의 알림(제목·본문)이 이 브라우저에 계속 표시된다(공용 PC).
  * 서비스 워커가 없거나 응답이 지연되어도 로그아웃이 지연되지 않도록 최대 2초만 대기하며, 실패는 무시한다.
+ * 해제할 구독이 있었으면 true 를 반환한다 — 서버 로그아웃이 실패하면 호출자가 subscribePush 로 복원한다.
  */
-export async function releasePushOnLogout(): Promise<void> {
-  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
+export async function releasePushOnLogout(): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return false
+  let found = false
   const work = (async () => {
     const registration = await navigator.serviceWorker.getRegistration()
     const subscription = await registration?.pushManager?.getSubscription()
     if (!subscription) return
+    found = true
     await $fetch('/api/push/unsubscribe', { method: 'POST', body: subscription.toJSON() }).catch(() => {})
     await subscription.unsubscribe().catch(() => false)
     pwaStore.setState({ pushSubscribed: false })
   })().catch(() => {})
   await Promise.race([work, new Promise<void>(r => setTimeout(r, 2000))])
+  return found
 }
 
 export async function checkPushSubscription() {

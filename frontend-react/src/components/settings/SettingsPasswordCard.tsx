@@ -19,6 +19,7 @@ import { AuthPasswordRules } from '~/components/auth/AuthPasswordRules'
 import { UiPasswordInput } from '~/components/ui/PasswordInput'
 import { UiErrorTile } from '~/components/ui/ErrorTile'
 import { UiButton } from '~/components/ui/Button'
+import { UiCheckbox } from '~/components/ui/Checkbox'
 import { SettingsCard } from './SettingsCard'
 
 /** password_changed_at → YYYY-MM-DD(로컬). 없거나 형식 오류이면 '' */
@@ -52,6 +53,8 @@ export function SettingsPasswordCard() {
   const [fieldErr, setFieldErr] = useState<{ newPassword?: string }>({})
   const [success, setSuccess] = useState(false)
   const [saving, setSaving] = useState(false)
+  // 앱 비밀번호·MCP 개인 토큰도 폐기(기본 선택) — 탈취 정황이 없는 경우에만 해제하여 메일 앱 재설정을 피한다
+  const [revokeApps, setRevokeApps] = useState(true)
 
   // 흔한 비밀번호 판정 — 입력 정지 후(400ms) 서버에 조회하고, 응답 수신 후에만 표시한다
   const [server, setServer] = useState<PwCheck | null>(null)
@@ -85,7 +88,7 @@ export function SettingsPasswordCard() {
     if (newPassword === current) { setFieldErr({ newPassword: t('settings.password.sameAsOld') }); return }
     setSaving(true)
     try {
-      await changePassword(current, newPassword)
+      await changePassword(current, newPassword, revokeApps)
       reset()
       setSuccess(true)
       setTimeout(() => { setSuccess(false) }, 2000)
@@ -113,6 +116,7 @@ export function SettingsPasswordCard() {
           onInput={() => setFieldErr({})}
         />
         <div className="flex items-end pb-2.5"><AuthPasswordRules results={rules} contextLabel={t('settings.password.contextTarget')} /></div>
+        <UiCheckbox modelValue={revokeApps} onUpdateModelValue={setRevokeApps} label={t('settings.password.revokeApps')} description={t('settings.password.revokeAppsHint')} className="sm:col-span-2" />
         {error && <UiErrorTile title={error} noRetry className="sm:col-span-2" />}
         <button type="submit" className="hidden" />
       </form>

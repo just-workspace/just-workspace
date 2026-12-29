@@ -72,6 +72,15 @@ describe('login', () => {
     const { router } = renderAt(Login, '/login?redirect=https://evil.example.com/x')
     await waitFor(() => expect(router.state.location.pathname).toBe('/'))
   })
+
+  it('로그인 후 이동에서 //외부호스트·/\\외부호스트 는 / 로 처리한다', async () => {
+    for (const bad of ['%2F%2Fevil.example%2Fx', '%2F%5Cevil.example']) {
+      authStore.setState({ user: { id: 'u1', username: 'qa' } as any, loading: false })
+      const { router, unmount } = renderAt(Login, `/login?redirect=${bad}`)
+      await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+      unmount()
+    }
+  })
 })
 
 describe('reset-password', () => {

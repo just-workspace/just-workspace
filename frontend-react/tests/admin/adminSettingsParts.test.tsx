@@ -33,7 +33,7 @@ describe('로그인 방식 순서', () => {
     expect(moveOrder(['local', 'ldap', 'sso'], 'ldap', 1)).toBeNull()
   })
   it('LDAP 변경 건수 — 문자열 비교, 비밀번호는 입력 여부, enabled 제외', () => {
-    const base = { enabled: false, host: 'h', port: 389, use_ssl: false, bind_dn: '', bind_password: '', base_dn: '', user_filter: 'f', attr_email: 'mail', attr_name: 'displayName', auto_provision: true, has_bind_password: false } as LdapCfg
+    const base = { enabled: false, host: 'h', port: 389, use_ssl: false, bind_dn: '', bind_password: '', base_dn: '', user_filter: 'f', attr_email: 'mail', attr_name: 'displayName', auto_provision: true, deprovision: false, has_bind_password: false } as LdapCfg
     expect(ldapChangeCount({ ...base, port: '389' }, base)).toBe(0)
     expect(ldapChangeCount({ ...base, enabled: true }, base)).toBe(0)
     expect(ldapChangeCount({ ...base, host: 'x', bind_password: 'p' }, base)).toBe(2)

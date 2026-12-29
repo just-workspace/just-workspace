@@ -82,10 +82,11 @@ async def _first_party_oauth(db: AsyncSession, token: str) -> tuple[User, dict] 
       1. ``type == "workspace_oauth"``  — 본 프로젝트가 발급한 액세스 토큰인지 여부.
       2. ``aud`` 가 없다               — resource 바인딩된 MCP 토큰은 MCP 엔드포인트
                                          전용이다. 일반 API 용으로 승격하지 않는다.
-      3. ``client_id`` 가 정적·trusted  — OAUTH_CLIENTS_JSON 에 ``trusted: true`` 로
-                                         지정된 1st-party 만 해당. DCR(RFC 7591) 로 누구나
-                                         등록할 수 있는 동적 클라이언트는 영구 제외이며,
-                                         Gitea SSO 등 비-trusted 정적 클라이언트도 제외.
+      3. ``client_id`` 가 1st-party 앱  — oauth_provider.client_api_access 가 참인 경우만
+                                         해당(내장 데스크톱 앱 등). 동의 생략(trusted)만으로는
+                                         허용하지 않으며, Gitea 등 로그인만 연동한 서비스의
+                                         토큰은 UserInfo 전용이다. DCR(RFC 7591) 로 누구나
+                                         등록할 수 있는 동적 클라이언트는 영구 제외.
 
     실패는 모두 ``None`` 을 반환한다 — 호출자가 401 로 변환한다.
     """
@@ -112,7 +113,7 @@ async def _first_party_oauth(db: AsyncSession, token: str) -> tuple[User, dict] 
     if not client_id:
         return None
     cfg = await oauth._lookup_client(db, client_id)
-    if not cfg or not oauth._client_is_trusted(cfg):
+    if not cfg or not oauth.client_api_access(cfg):
         return None
 
     user = await db.get(User, payload.get("sub"))

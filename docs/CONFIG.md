@@ -256,7 +256,7 @@ docker compose exec backend python -m app.cli link-gitea <아이디> --login <�
 
 backend 의 OAuth 제공자에 사전 등록하는 클라이언트 맵이다(Git 로그인 · claude.ai MCP 커넥터 등).
 외부 서비스의 로그인 연동은 관리 › 로그인·보안 › SSO 앱에서 등록할 수 있으므로([operate.md](operate.md#sso-앱)) 이 변수는 화면에서 지정할 수 없는 항목
-(`trusted`, `mcp:*` 스코프, `jwks`, `grant_types`, `resources`)이 필요한 경우에 사용한다. 화면으로 옮긴 항목은 등록부의 값이 우선한다.
+(`trusted`, `api_access`, `mcp:*` 스코프, `jwks`, `grant_types`, `resources`)이 필요한 경우에 사용한다. 화면으로 옮긴 항목은 등록부의 값이 우선한다.
 **동적 클라이언트 등록(DCR, RFC 7591)은 구현되어 있다** — discovery 가 `registration_endpoint`(`APP_URL/oauth/register`)를 광고하며,
 claude.ai 등의 MCP 클라이언트는 커넥터 URL 을 입력하고 로그인하면 자동 등록된다. 동적 클라이언트는 `mcp:read` 전용 및 https 정확 일치
 redirect_uri 로 제한되며 시크릿은 해시로 저장된다. 정적 맵은 Git 로그인 또는 `mcp:write` 가 필요한 고정 클라이언트에 사용한다.
@@ -268,6 +268,7 @@ redirect_uri 로 제한되며 시크릿은 해시로 저장된다. 정적 맵은
 | `redirect_uris` | 예 | 콜백 허용 목록. **정확 일치만 허용**(와일드카드/prefix 금지). public 클라이언트의 루프백은 포트를 무시한다(RFC 8252) |
 | `scopes` | 권장 | 요청 가능한 최대 스코프. 초과 요청은 `/authorize` 에서 거부한다. 생략하면 OIDC 전용 클라이언트로 취급한다 |
 | `public` / `trusted` | 아니오 | public = 시크릿 없이 PKCE 만 사용, trusted = 동의 화면 생략(1st-party) |
+| `api_access` | 아니오 | 이 클라이언트의 액세스 토큰으로 워크스페이스 일반 API(`/api/…`)를 호출할 수 있는지 여부. `trusted` 인 클라이언트에만 적용된다. 생략하면 `public` 인 1st-party 앱(데스크톱 앱 등)만 허용하며, 시크릿을 사용하는 연동 서비스(Git 구역의 `gitea` 포함)의 토큰은 UserInfo 와 introspection 에만 사용할 수 있다 |
 | `pkce_optional` | 아니오 | `true` 이면 PKCE 없는 인가 요청을 허용한다. **모든 클라이언트는 PKCE(S256)가 필수**이며, PKCE 를 전송하지 못하는 기존 비공개 클라이언트에 한해 지정한다(public·MCP 스코프에는 적용되지 않는다). 적용될 때마다 로그를 기록한다. Git 구역의 `gitea` 항목에는 설치 관리자가 지정한다 |
 | `post_logout_redirect_uris` | 아니오 | RP-Initiated Logout(`/oauth/logout`) 후 복귀를 허용할 주소 목록. 정확 일치만 허용한다 |
 | `grant_types` | 아니오 | 허용 grant. 기본 `["authorization_code", "refresh_token"]`. 서버 간 호출용 `client_credentials` 는 여기에 명시한 비공개 클라이언트만 사용할 수 있다(`sub`=client_id, 리프레시·ID 토큰 없음, `openid`·`profile`·`email`·`groups`·`mcp:*` 스코프 제외) |

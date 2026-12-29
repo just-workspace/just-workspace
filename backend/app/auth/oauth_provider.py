@@ -201,8 +201,10 @@ def static_client_cfg(client_id: str, cfg: dict) -> dict:
         "secret": cfg.get("secret"),
         "secret_hash": None,
         "dynamic": False,
-        # 1st-party 클라이언트만 동의를 생략하고 일반 API 를 호출할 수 있다(OAUTH_CLIENTS_JSON 에 명시).
+        # 1st-party 클라이언트만 동의를 생략한다(OAUTH_CLIENTS_JSON 에 명시).
         "trusted": bool(cfg.get("trusted")),
+        # 이 클라이언트의 액세스 토큰으로 일반 API 를 호출할 수 있는지 여부(client_api_access). 생략하면 공개 1st-party 앱만 허용한다
+        "api_access": cfg.get("api_access"),
         "client_name": cfg.get("client_name") or client_id,
         # 공개 클라이언트 = 비밀키를 안전하게 보관할 수 없는 네이티브 앱(RFC 8252).
         # PKCE 로만 증명한다.
@@ -504,6 +506,20 @@ def _client_is_trusted(client_cfg: dict) -> bool:
     DCR 클라이언트는 누구나 등록할 수 있으므로 **절대** 신뢰하지 않는다.
     """
     return bool(client_cfg.get("trusted")) and not client_cfg.get("dynamic")
+
+
+def client_api_access(client_cfg: dict) -> bool:
+    """이 클라이언트에 발급한 액세스 토큰을 워크스페이스 일반 API 의 인증으로 허용할지 여부.
+
+    ``trusted`` 는 동의 화면을 생략한다는 의미이다. 이 값만으로 허용하면 로그인만 연동한 서비스(Git 구역의 Gitea 등)가 받은 토큰으로
+    해당 사용자의 메일·파일·관리 API 를 호출할 수 있다. 비밀값을 사용하는 클라이언트는 ``"api_access": true`` 를 명시한 경우에만
+    허용하고, 생략하면 1st-party 공개 클라이언트(데스크톱 앱 등 네이티브 앱)만 허용한다.
+    """
+    if not _client_is_trusted(client_cfg):
+        return False
+    if client_cfg.get("api_access") is not None:
+        return client_cfg["api_access"] is True
+    return bool(client_cfg.get("public"))
 
 
 async def _has_consent(db: AsyncSession, user_id: str, client_id: str,

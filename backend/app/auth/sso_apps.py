@@ -9,8 +9,8 @@
 
 config 의 형식은 .env 의 항목과 같으므로(docs/CONFIG.md 4절, sso/README.md 2절) 가져온 앱의 설정이 유실되지 않는다. 예외:
   secret        저장하지 않는다. SHA-256 해시로 옮기므로 상대 서비스의 설정을 변경할 필요가 없다
-  trusted       일반 API 를 사용자 권한으로 호출할 수 있는 1st-party 표식이다. .env 에서 가져온 값만 유지하고 화면에서는 지정할 수
-                없다. 동의 화면의 생략은 별도의 값(skip_consent)으로 지정한다
+  trusted·api_access  1st-party 표식과 일반 API 의 호출 허용이다(oauth_provider.client_api_access). .env 에서 가져온 값만 유지하고
+                화면에서는 지정할 수 없다. 동의 화면의 생략은 별도의 값(skip_consent)으로 지정한다
   pkce_optional PKCE 를 지원하지 않는 서비스의 템플릿만 지정한다
 
 설치 관리자가 관리하는 클라이언트(MANAGED)는 가져올 수 없다. 가져오면 설치 관리자가 이후에 변경한 비밀값과 주소가 적용되지 않는다.

@@ -99,6 +99,29 @@ async def test_skipping_consent_does_not_grant_the_workspace_api(env, admin):  #
         assert "trusted" not in (await db.get(SsoApp, app["id"])).config
 
 
+async def test_workspace_api_needs_a_native_app_or_explicit_access(env, admin):  # noqa: F811
+    """동의만 생략하는 연동 서비스(Git 구역의 gitea 등)의 토큰으로 사용자의 일반 API 를 호출할 수 없다."""
+    uid = await _user()
+
+    async def me(client_id="netlab", secret="lab-secret", cb=LAB_CB):
+        tok, _ = await _flow(env, uid, client_id, "openid profile", cb, secret=secret)
+        env["client"].cookies.clear()
+        h = {"Authorization": f"Bearer {tok['access_token']}"}
+        assert (await env["client"].get("/oauth/userinfo", headers=h)).status_code == 200
+        return (await env["client"].get("/api/auth/me", headers=h)).status_code
+
+    assert await me() == 401
+    lab = {**env["clients"]["netlab"], "api_access": True}
+    env["monkeypatch"].setattr(op.settings, "oauth_clients_json", json.dumps({"netlab": lab}))
+    assert await me() == 200
+    await admin("POST", "/import", 201, protocol="oidc", key="netlab")          # 등록부로 가져와도 유지한다
+    assert await me() == 200
+    allowed = op.client_api_access
+    assert allowed(op.static_client_cfg("desktop-app", op.BUILTIN_CLIENTS["desktop-app"]))
+    assert not allowed(op.static_client_cfg("x", {"public": True})) and not allowed(op.static_client_cfg("x", {"api_access": True}))
+    assert not allowed({"trusted": True, "public": True, "dynamic": True})
+
+
 async def test_auto_template_registers_once(env, admin):  # noqa: F811
     """입력할 것이 없는 템플릿은 바로 등록하고, 같은 템플릿의 앱이 있으면 알린다."""
     t = {x["id"]: x for x in (await admin("GET", "/templates"))["templates"]}
@@ -246,9 +269,9 @@ async def test_import_keeps_every_setting_and_the_secret(env, admin):  # noqa: F
     tok, _ = await _flow(env, uid, "netlab", "openid groups", LAB_CB, secret="lab-secret")
     env["client"].cookies.clear()
     assert set(tok) == set(before[0])
-    # trusted·백채널 로그아웃도 유지된다
+    # trusted(동의 생략·리프레시 토큰)·백채널 로그아웃도 유지된다. 비밀값을 사용하는 앱이므로 일반 API 는 호출할 수 없다
     h = {"Authorization": f"Bearer {tok['access_token']}"}
-    assert (await env["client"].get("/api/auth/me", headers=h)).status_code == 200
+    assert (await env["client"].get("/api/auth/me", headers=h)).status_code == 401
     from app.auth import backchannel
     assert (await backchannel.all_clients())["netlab"] == {"uri": LAB_BCL, "session_required": True}
     # 가져온 후에는 등록부가 우선한다

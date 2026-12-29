@@ -88,8 +88,8 @@ def fake_digest(seed: str) -> str:
 # 테스트용 다이제스트 표 — 실제 조회 값이 아님.
 PINS = {
     "postgres:16.16-alpine": fake_digest("postgres"),
-    "redis:8.8.4-alpine": fake_digest("redis"),
-    "nginx:1.31.8-alpine": fake_digest("nginx"),
+    "redis:8.12.2-alpine": fake_digest("redis"),
+    "nginx:1.31.11-alpine": fake_digest("nginx"),
     "livekit/egress:v1.15.0": fake_digest("egress"),
 }
 

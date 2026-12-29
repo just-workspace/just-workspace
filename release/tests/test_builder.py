@@ -53,7 +53,7 @@ def test_unpinned_third_party_filled_from_pins(make_manifest, unpinned_compose_t
 
 def test_unpinned_third_party_filled_by_resolver(make_manifest, unpinned_compose_text):
     m = make_manifest(pins=None, compose_text=unpinned_compose_text, resolver=lambda ref: fake_digest("r:" + ref.by_tag()))
-    assert m.third_party["core"]["nginx"] == "nginx@" + fake_digest("r:nginx:1.31.8-alpine")
+    assert m.third_party["core"]["nginx"] == "nginx@" + fake_digest("r:nginx:1.31.11-alpine")
 
 
 def test_version_must_match_digests(compose_text, zones_raw, settings):

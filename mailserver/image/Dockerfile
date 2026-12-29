@@ -1,11 +1,11 @@
 # ws-mailserver — docker-mailserver 공식 릴리스에 데비안 보안 갱신만 추가한 파생 이미지.
 #
-# 사유: 업스트림 릴리스(현재 base = 17.0.0-r2, 2026-11-14) 이후 데비안 보안 공지(DSA-6526-1 dovecot,
+# 사유: 업스트림 릴리스(현재 base = 17.0.0 재빌드, 2026-12-16) 이후 데비안 보안 공지(DSA-6526-1 dovecot,
 #   DSA-6531-1 openssl 등)가 누적되었으나 신규 릴리스가 아직 없다. edge 태그는 운영 사용 금지이므로
 #   릴리스 digest 를 고정한 상태로 보안 저장소(trixie-security) 패키지만 갱신한다.
 #   rspamd 는 업스트림이 사용하는 rspamd 공식 저장소의 최신 안정판으로 함께 갱신한다.
 # 다음 DMS 릴리스가 나오면 base digest 를 해당 릴리스로 교체하고 이 갱신의 대상이 없어지는지 확인한다.
-FROM mailserver/docker-mailserver@sha256:6cd2d4dbfb41ce3b8108968d266fb41b950ad27220979c67bda8a31bd1f6611d
+FROM mailserver/docker-mailserver@sha256:38b84af8852c578a9a1cc8a5fbd5f2c9b6caddfac7048d0c2b46b4d2f5b122b7
 RUN apt-get update -qq \
     && PKGS="$(apt list --upgradable 2>/dev/null | awk -F/ '/-security|^rspamd\// {print $1}')" \
     && echo "upgrading: $PKGS" \

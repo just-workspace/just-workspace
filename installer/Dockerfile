@@ -10,7 +10,7 @@
 #     -e JW_HOST_DIR=/opt/just-workspace just-workspace-installer:<버전>
 
 # ─── 설치 마법사 화면 — frontend-react 의 독립 번들(본 앱 이미지와 동일한 Node·동일한 lock) ───
-FROM node:26.13.1-alpine AS ui
+FROM node:26.15.1-alpine AS ui
 WORKDIR /ui
 COPY frontend-react/package.json frontend-react/package-lock.json ./
 RUN npm ci

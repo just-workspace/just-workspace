@@ -28,9 +28,9 @@
 | iptables · iproute2 · procps | 베이스 배포판 제공 버전 | GPL-2.0-or-later · GPL-2.0 · GPL-2.0+/LGPL-2.1+ | rbi-netfilter | 격리 브라우저 네트워크 규칙 |
 | libvips (`@img/sharp-libvips-linux-x64`) | 1.3.4 | LGPL-3.0-or-later | rbi-mirror | 이미지 재인코딩 — sharp 가 동적 링크 |
 | iproute2 | 6.1.0-3 | GPL-2.0 | rbi-mirror | 준비 상태 확인(`ss`) |
-| docker-mailserver 에 포함된 프로그램 | 17.0.0-r2 | 아래 3.2 | mailserver | 원 이미지에 데비안 보안 업데이트를 적용한 **파생 이미지** |
+| docker-mailserver 에 포함된 프로그램 | 17.0.0(2026-12-16 재빌드) | 아래 3.2 | mailserver | 원 이미지에 데비안 보안 업데이트를 적용한 **파생 이미지** |
 | 베이스 이미지의 OS 구성 요소 | — | GPL·LGPL 다수 | 전 이미지 | 아래 3.3 |
-| dompurify | 3.4.17 | MPL-2.0 OR Apache-2.0 | frontend-react(번들) | HTML 정화 — Apache-2.0 선택 가능 |
+| dompurify | 3.5.2 | MPL-2.0 OR Apache-2.0 | frontend-react(번들) | HTML 정화 — Apache-2.0 선택 가능 |
 
 ### 1.2 비오픈소스 구성 요소
 
@@ -40,9 +40,9 @@
 
 | 이미지 | 라이선스 | 사용 구역 |
 |---|---|---|
-| `redis:8.8.4-alpine` | RSALv2 / SSPLv1 / AGPL-3.0 삼중(8.0 부터. 이용자가 택일) | 기본 |
+| `redis:8.12.2-alpine` | RSALv2 / SSPLv1 / AGPL-3.0 삼중(8.0 부터. 이용자가 택일) | 기본 |
 | `onlyoffice/documentserver` 10.0.0.1 | **AGPL-3.0** | 문서 편집 구역 |
-| `searxng/searxng` 2026.11.13 | **AGPL-3.0** | AI 도우미 구역 |
+| `searxng/searxng` 2026.12.20 | **AGPL-3.0** | AI 도우미 구역 |
 | `kasmweb/chromium:1.18.0` | 이미지 레시피 MIT · 내장 KasmVNC **GPL-2.0** · Chromium BSD-3-Clause 외 | 격리 브라우저(compose 프로파일 `rbi`) |
 
 ## 2. 자체 빌드 이미지 — 언어 의존성
@@ -150,7 +150,7 @@ apt: `fonts-nanum`(OFL-1.1), `fonts-noto-cjk`(OFL-1.1). GPL 계열 파이썬 패
 
 apt: `docker-ce-cli` · `docker-compose-plugin`(Apache-2.0), `ca-certificates`. 설치 마법사 화면은 frontend-react 소스에서 별도로 빌드한 산출물(`build:installer`)이 포함된다. `release/jwrelease` 의 일부 파일도 복사되며 그 의존성은 `cryptography` 1건이다(`release/requirements.txt`). GPL·LGPL 파이썬 패키지는 없다. 전이 의존성 중 비허용적 라이선스: certifi(MPL-2.0).
 
-### 2.7 audiorelay (`audiorelay/go.mod`, Go 1.27.4) — 회의 구역
+### 2.7 audiorelay (`audiorelay/go.mod`, Go 1.27.5) — 회의 구역
 
 | 모듈 | 버전 | 라이선스 |
 |---|---|---|
@@ -161,11 +161,11 @@ apt: `docker-ce-cli` · `docker-compose-plugin`(Apache-2.0), `ca-certificates`. 
 | github.com/dunglas/httpsfv (간접) | 1.1.2 | BSD-3-Clause |
 | golang.org/x/{crypto,net,sys,text} (간접) | 0.59.0 · 0.62.0 · 0.50.0 · 0.44.0 | BSD-3-Clause |
 
-`golang:1.27.4-alpine` 에서 정적 빌드(`CGO_ENABLED=0`)하여 `gcr.io/distroless/static-debian13:nonroot` 에 실행 파일 1개만 포함한다. 전부 허용적 라이선스이며, 최종 이미지에 GPL 프로그램은 없다. Go 표준 라이브러리는 BSD-3-Clause 이다.
+`golang:1.27.5-alpine` 에서 정적 빌드(`CGO_ENABLED=0`)하여 `gcr.io/distroless/static-debian13:nonroot` 에 실행 파일 1개만 포함한다. 전부 허용적 라이선스이며, 최종 이미지에 GPL 프로그램은 없다. Go 표준 라이브러리는 BSD-3-Clause 이다.
 
 ### 2.8 frontend-react (`frontend-react/package.json`)
 
-`node:26.13.1-alpine` 에서 빌드하여 정적 파일만 `nginxinc/nginx-unprivileged:1.30.6-alpine` 에 포함한다. `dependencies` 는 웹 번들에 포함되어 브라우저로 전송되며, `devDependencies` 는 빌드에만 사용되어 이미지에 포함되지 않는다.
+`node:26.15.1-alpine` 에서 빌드하여 정적 파일만 `nginxinc/nginx-unprivileged:1.31.7-alpine` 에 포함한다. `dependencies` 는 웹 번들에 포함되어 브라우저로 전송되며, `devDependencies` 는 빌드에만 사용되어 이미지에 포함되지 않는다.
 
 | 패키지 (`dependencies`) | 버전 | 라이선스 | 용도 |
 |---|---|---|---|
@@ -179,7 +179,7 @@ apt: `docker-ce-cli` · `docker-compose-plugin`(Apache-2.0), `ca-certificates`. 
 | yjs · y-websocket · y-protocols | 13.6.33 · 3.1.0 · 1.0.7 | MIT | 공동 편집 |
 | livekit-client · @livekit/track-processors | 2.24.0 · 0.8.3 | Apache-2.0 | 회의·배경 처리 |
 | chart.js · react-chartjs-2 | 4.6.1 · 5.3.1 | MIT | 차트 |
-| dompurify | 3.4.17 | MPL-2.0 OR Apache-2.0 | HTML 정화 |
+| dompurify | 3.5.2 | MPL-2.0 OR Apache-2.0 | HTML 정화 |
 | markdown-it | 15.0.3 | MIT | 마크다운(+ argparse 3.0.4 Python-2.0) |
 | shiki | 4.6.0 | MIT | 코드 강조 |
 | katex | 0.19.1 | MIT (글꼴 OFL-1.1) | 수식 |
@@ -233,21 +233,21 @@ apt: `docker-ce-cli` · `docker-compose-plugin`(Apache-2.0), `ca-certificates`. 
 | 이미지 | 버전 | 라이선스 | 사용 구역 |
 |---|---|---|---|
 | `postgres` (alpine) | 16.16 | PostgreSQL License | 기본 |
-| `redis` (alpine) | 8.8.4 | RSALv2 / SSPLv1 / AGPL-3.0 삼중 | 기본 |
-| `nginx` (alpine) | 1.31.8 | BSD-2-Clause | 기본 |
-| `certbot/certbot` | 5.10.0 | Apache-2.0 | 기본(compose 프로파일 `certbot`) |
-| `gitea/gitea` | compose 주석 기준 28.3.0 | MIT | 코드 저장소 구역 |
-| `livekit/livekit-server` | 1.13.11 | Apache-2.0 | 회의 구역 |
+| `redis` (alpine) | 8.12.2 | RSALv2 / SSPLv1 / AGPL-3.0 삼중 | 기본 |
+| `nginx` (alpine) | 1.31.11 | BSD-2-Clause | 기본 |
+| `certbot/certbot` | 5.12.1 | Apache-2.0 | 기본(compose 프로파일 `certbot`) |
+| `gitea/gitea` | compose 주석 기준 28.5.0 | MIT | 코드 저장소 구역 |
+| `livekit/livekit-server` | 1.14.1 | Apache-2.0 | 회의 구역 |
 | `livekit/egress` | 1.15.0 | Apache-2.0 (Chrome·GStreamer(LGPL) 등 내장) | 회의 구역 |
 | `onlyoffice/documentserver` | 10.0.0.1 | **AGPL-3.0** | 문서 편집 구역 |
-| `searxng/searxng` | 2026.11.13 | **AGPL-3.0** | AI 도우미 구역 |
+| `searxng/searxng` | 2026.12.20 | **AGPL-3.0** | AI 도우미 구역 |
 | `kasmweb/chromium` | 1.18.0 | 레시피 MIT · KasmVNC **GPL-2.0** · Chromium BSD-3-Clause 외 · Ubuntu 패키지는 각 라이선스 | 격리 브라우저 픽셀 모드 — compose 에 포함되지 않으며 backend 가 세션마다 기동한다(`RBI_IMAGE`) |
 
 "Kasm" 은 Kasm Technologies 의 상표이며, 본 프로젝트는 Kasm Workspaces 제품을 포함하지 않는다.
 
 ### 3.2 mailserver — 외부 이미지의 파생 이미지(재배포)
 
-`mailserver/image/Dockerfile` 은 `mailserver/docker-mailserver` 17.0.0-r2(다이제스트 고정) 에 데비안 보안 업데이트와 Rspamd 업데이트만 적용한다. 결과물은 **본 프로젝트의 레지스트리에 `just-workspace-mailserver` 로 게시되는 파생 이미지**이다.
+`mailserver/image/Dockerfile` 은 `mailserver/docker-mailserver` 17.0.0(2026-12-16 재빌드, 다이제스트 고정) 에 데비안 보안 업데이트와 Rspamd 업데이트만 적용한다. 결과물은 **본 프로젝트의 레지스트리에 `just-workspace-mailserver` 로 게시되는 파생 이미지**이다.
 
 | 포함 구성 요소 | 라이선스 |
 |---|---|
@@ -269,9 +269,9 @@ apt: `docker-ce-cli` · `docker-compose-plugin`(Apache-2.0), `ca-certificates`. 
 | `python:3.14-slim` (Debian) | backend · sso · ldap · sandbox · installer | glibc(LGPL-2.1+), bash·coreutils(GPL-3.0+), dpkg·apt(GPL-2.0+) 등. Python 자체는 PSF-2.0 |
 | `debian:trixie-slim` · `debian:13-slim` | docconv · rbi-netfilter | 〃 |
 | `node:22.23.5-bookworm-slim` (Debian 12) | rbi-mirror | 〃. Node.js 는 MIT |
-| `nginxinc/nginx-unprivileged:1.30.6-alpine` | frontend-react | BusyBox(GPL-2.0-only). nginx 는 BSD-2-Clause, musl 은 MIT |
+| `nginxinc/nginx-unprivileged:1.31.7-alpine` | frontend-react | BusyBox(GPL-2.0-only). nginx 는 BSD-2-Clause, musl 은 MIT |
 | `gcr.io/distroless/static-debian13:nonroot` | audiorelay | 없음(인증서·시간대 데이터만 포함) |
-| `node:26.13.1-alpine` · `golang:1.27.4-alpine` | 빌드 단계 한정 | 최종 이미지에 미포함 |
+| `node:26.15.1-alpine` · `golang:1.27.5-alpine` | 빌드 단계 한정 | 최종 이미지에 미포함 |
 
 ## 4. 글꼴·아이콘·데이터
 

@@ -38,4 +38,4 @@ go vet ./... && go test ./...
 
 ## 이미지
 
-`Dockerfile`: `golang:1.27.4-alpine` 빌드 → `gcr.io/distroless/static-debian13:nonroot`(셸 없음, 65532). 헬스체크는 바이너리의 `-check` 를 사용한다.
+`Dockerfile`: `golang:1.27.5-alpine` 빌드 → `gcr.io/distroless/static-debian13:nonroot`(셸 없음, 65532). 헬스체크는 바이너리의 `-check` 를 사용한다.

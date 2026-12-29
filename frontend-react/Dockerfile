@@ -1,6 +1,6 @@
 # just-workspace 프런트(React) — 빌드 후 정적 서빙(포트 3000, SPA fallback).
 # 번들 2종: 워크스페이스 앱(dist → 3000) · 격리 브라우저 단독 앱(dist-rbi → 3001, rbi 전용 출처 한정 — nginx/nginx.conf 의 rbi server 블록).
-FROM node:26.13.1-alpine AS build
+FROM node:26.15.1-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -13,7 +13,7 @@ ENV APP_NAME=$APP_NAME BRAND_COLOR=$BRAND_COLOR VITE_API_BASE=$VITE_API_BASE
 RUN npm run build && npm run build:rbi
 
 # 정적 서빙: 비특권 nginx(uid 101, 1024 미만 포트 미사용)
-FROM nginxinc/nginx-unprivileged:1.30.6-alpine
+FROM nginxinc/nginx-unprivileged:1.31.7-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 COPY --from=build /app/dist-rbi /usr/share/nginx/rbi

@@ -72,7 +72,7 @@ services:
 
   # ─── 2. Redis 7 ───
   redis:
-    image: redis:8.8.4-alpine@sha256:1273af45b299d2b8b60d0e400d90aa6c2c5b1794f01d6a7ca60ff3ba6e65efb5   # 7.4 RDB/AOF 를 그대로 읽지만 8 에서 저장한 뒤에는 7 로 복귀할 수 없다(롤백=백업 복원)
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2   # 7.4 RDB/AOF 를 그대로 읽지만 8 에서 저장한 뒤에는 7 로 복귀할 수 없다(롤백=백업 복원)
     container_name: ws-redis
     logging: *default-logging
     command: redis-server --appendonly yes --appendfsync everysec
@@ -217,7 +217,7 @@ services:
 
   # ─── 5. Nginx (내장 리버스 프록시, 항상 기동) ───
   nginx:
-    image: nginx:1.31.8-alpine@sha256:fed7e14be83cbd2661a75cdc5b872d936cf155d46c327084d30b8df19ae88d72
+    image: nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
     container_name: ws-nginx
     logging: *default-logging
     security_opt: ["no-new-privileges:true"]
@@ -255,7 +255,7 @@ services:
 
   # ─── 5-1. Certbot (TLS 인증서 자동 발급/갱신) — profiles: certbot ───
   certbot:
-    image: certbot/certbot@sha256:c5698da859429ccee0fcc299a8000368198222d1f9e789ab6e388b491e8ce06d  # v5.10.0
+    image: certbot/certbot@sha256:413b8d8eecba42541b89c2e0fa9bcc858ac110447371a7f4fd79b789283344dc  # v5.12.1
     container_name: ws-certbot
     logging: *default-logging
     security_opt: ["no-new-privileges:true"]
@@ -347,7 +347,7 @@ services:
   # ─── 7. Gitea — profiles: gitea ───
   gitea:
     # GITEA_IMAGE 를 비우면 아래 고정 버전(검증된 버전)을 사용한다.
-    image: ${GITEA_IMAGE:-gitea/gitea@sha256:8967bf9deaf3c5c4adae13519436dc1b20c646ac83fe37ae810c933a1045227d}  # 28.3.0 (1.27.3 에서 DB 마이그레이션 343~357 — 다운그레이드 불가, 롤백 시 백업 복원 필요)
+    image: ${GITEA_IMAGE:-gitea/gitea@sha256:619803f3608fee9d3689e7747343f09ca341230a0c32122740802609b097fa3d}  # 28.5.0 (1.27.3 에서 DB 마이그레이션 343~357 — 다운그레이드 불가, 롤백 시 백업 복원 필요)
     container_name: ws-gitea
     logging: *default-logging
     security_opt: ["no-new-privileges:true"]
@@ -496,7 +496,7 @@ services:
 
   # ─── 8. LiveKit — profiles: livekit ───
   livekit:
-    image: livekit/livekit-server@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20  # v1.13.11
+    image: livekit/livekit-server@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c  # v1.14.1
     container_name: ws-livekit
     logging: *default-logging
     security_opt: ["no-new-privileges:true"]
@@ -752,7 +752,7 @@ services:
 
   # ─── 11. SearXNG (10번 Collabora 는 제거됨 — OnlyOffice 단일화) — self-hosted metasearch for LLM web_search tool ───
   searxng:
-    image: searxng/searxng@sha256:048e613ce4a7ddc35dfb05a0b8ede795a054187b3c3b89518adc37d5e03a8297  # 2026.11.13-219b63b20
+    image: searxng/searxng@sha256:2b47da01dfc34514f5ccd2f1e20e0577393ab357647e1aeeef3154b8b34275e7  # 2026.12.20-7338ddb46
     container_name: ws-searxng
     logging: *default-logging
     security_opt: ["no-new-privileges:true"]

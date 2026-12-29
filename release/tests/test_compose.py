@@ -262,7 +262,7 @@ def test_unpinned_third_party_fails_by_default(unpinned_images, zones_raw):
     with pytest.raises(ComposeError) as e:
         compose.third_party_by_zone(unpinned_images, json.loads(zones_raw))
     message = str(e.value)
-    for needle in ("postgres:16.16-alpine", "redis:8.8.4-alpine", "nginx:1.31.8-alpine", "livekit/egress:v1.15.0"):
+    for needle in ("postgres:16.16-alpine", "redis:8.12.2-alpine", "nginx:1.31.11-alpine", "livekit/egress:v1.15.0"):
         assert needle in message
 
 
@@ -285,20 +285,20 @@ def test_unpinned_filled_by_resolver_only_for_missing(unpinned_images, zones_raw
         asked.append(ref.by_tag())
         return fake_digest(ref.by_tag())
 
-    out = compose.third_party_by_zone(unpinned_images, json.loads(zones_raw), pins={"redis:8.8.4-alpine": PINS["redis:8.8.4-alpine"]}, resolver=resolver)
-    assert sorted(asked) == ["livekit/egress:v1.15.0", "nginx:1.31.8-alpine", "postgres:16.16-alpine"]
-    assert out["core"]["redis"] == "redis@" + PINS["redis:8.8.4-alpine"]
-    assert out["core"]["nginx"] == "nginx@" + fake_digest("nginx:1.31.8-alpine")
+    out = compose.third_party_by_zone(unpinned_images, json.loads(zones_raw), pins={"redis:8.12.2-alpine": PINS["redis:8.12.2-alpine"]}, resolver=resolver)
+    assert sorted(asked) == ["livekit/egress:v1.15.0", "nginx:1.31.11-alpine", "postgres:16.16-alpine"]
+    assert out["core"]["redis"] == "redis@" + PINS["redis:8.12.2-alpine"]
+    assert out["core"]["nginx"] == "nginx@" + fake_digest("nginx:1.31.11-alpine")
 
 
 def test_partial_pins_still_fail_listing_the_rest(unpinned_images, zones_raw):
     with pytest.raises(ComposeError) as e:
-        compose.third_party_by_zone(unpinned_images, json.loads(zones_raw), pins={"redis:8.8.4-alpine": PINS["redis:8.8.4-alpine"]})
+        compose.third_party_by_zone(unpinned_images, json.loads(zones_raw), pins={"redis:8.12.2-alpine": PINS["redis:8.12.2-alpine"]})
     assert "redis" not in str(e.value) and "postgres" in str(e.value)
 
 
 def test_bad_pin_value_rejected(unpinned_images, zones_raw):
-    pins = dict(PINS, **{"redis:8.8.4-alpine": "latest"})
+    pins = dict(PINS, **{"redis:8.12.2-alpine": "latest"})
     with pytest.raises(ComposeError):
         compose.third_party_by_zone(unpinned_images, json.loads(zones_raw), pins=pins)
 

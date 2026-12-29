@@ -29,6 +29,7 @@ import { AdminUserCard } from '~/components/admin/AdminUserCard'
 import { AdminUserSessionsModal } from '~/components/admin/AdminUserSessionsModal'
 import { AdminUserDeleteModal } from '~/components/admin/AdminUserDeleteModal'
 import { AdminUserGitModal } from '~/components/admin/AdminUserGitModal'
+import { AdminIdentityMailModal } from '~/components/admin/AdminIdentityMailModal'
 import { AdminUserIdpModal } from '~/components/admin/AdminUserIdpModal'
 import { AdminInviteModal } from '~/components/admin/AdminInviteModal'
 import {
@@ -269,6 +270,7 @@ export default function AdminUsersPage() {
   const [inviteOpen, setInviteOpen] = useState(false)
   const [gitLinking, setGitLinking] = useState<AdminUser | null>(null)
   const [idpLinking, setIdpLinking] = useState<AdminUser | null>(null)
+  const [identityMailing, setIdentityMailing] = useState<AdminUser | null>(null)
   const gitOn = useZoneInstalled('git')
 
   function onMenu(u: AdminUser, key: string) {
@@ -277,6 +279,7 @@ export default function AdminUsersPage() {
       role: () => toggleAdmin(u), sessions: () => openSessions(u), logout: () => logoutUser(u),
       reset: () => issueResetLink(u), reset2fa: () => reset2fa(u), suspend: () => suspend(u), delete: () => { setDeleting(u) },
       git: () => { setGitLinking(u) }, idp: () => { setIdpLinking(u) },
+      identity: () => { setIdentityMailing(u) },
     } as Record<string, () => unknown>)[key]?.()
   }
   const menuItems = (u: AdminUser) => userMenuItems(u, user?.id, t, gitOn)
@@ -403,6 +406,7 @@ export default function AdminUsersPage() {
       {/* 사용자 삭제 · 초대 */}
       {deleting && <AdminUserDeleteModal user={deleting} onClose={() => setDeleting(null)} onDeleted={onDeleted} />}
       {gitLinking && <AdminUserGitModal user={gitLinking} onClose={() => setGitLinking(null)} />}
+      {identityMailing && <AdminIdentityMailModal user={identityMailing} onClose={() => setIdentityMailing(null)} />}
       {idpLinking && <AdminUserIdpModal user={idpLinking} onClose={() => setIdpLinking(null)} />}
       {inviteOpen && <AdminInviteModal groups={groups} onClose={() => setInviteOpen(false)} onChanged={() => void refreshOps()} />}
 

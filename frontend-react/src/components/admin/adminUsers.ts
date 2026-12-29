@@ -83,6 +83,8 @@ export function userMenuItems(u: AdminUser, meId: string | undefined, t: T, gitO
   const items: UiMenuItem[] = []
   if (st === 'pending') {
     items.push({ key: 'approve', label: t('admin.users.approve'), icon: 'check' }, { key: 'reject', label: t('admin.users.menuRejectSignup'), icon: 'close', danger: true })
+    // 신청자에게 복구 이메일로 신원을 확인한다
+    if (u.recovery_email) items.push({ key: 'identity', label: t('admin.users.identity.menu'), icon: 'mail' })
     if (u.email_verified === false) items.push({ key: 'resend', label: t('admin.users.resendVerification'), icon: 'send' })
     return items
   }

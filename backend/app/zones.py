@@ -148,6 +148,7 @@ ROUTERS: list[tuple[str, str]] = [
     ("core", "app.apps.router:router"),
     ("core", "app.admin.router:router"),
     ("core", "app.admin.users_ext:router"),          # 관리 사용자 일괄·삭제·초대·운영 요약
+    ("core", "app.admin.identity_mail:router"),      # 가입 승인 전의 신원 확인 메일
     ("core", "app.admin.settings_ext:router"),       # 관리 로그인 보호 정책·저장소 요약·사용자 할당
     ("core", "app.scim_push.router:router"),         # 관리 › SCIM 프로비저닝(외부 서비스로 사용자·그룹 내보내기)
     ("core", "app.system.router:router"),            # 관리 › 구역 활성화·비활성화·설정(설치 관리자 대리 호출) · 저장소 상태

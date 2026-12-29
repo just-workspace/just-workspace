@@ -44,6 +44,9 @@ describe('adminUsers', () => {
     // 2단계 인증을 활성화한 사용자에게만 초기화 메뉴 표시(승인 대기는 제외)
     expect(userMenuItems({ ...base, status: 'active', has_2fa: true }, 'other', t).map(i => i.key)).toEqual(['role', 'sessions', 'logout', 'reset', 'reset2fa', 'suspend', 'delete'])
     expect(userMenuItems({ ...base, status: 'pending', has_2fa: true }, 'me', t).map(i => i.key)).not.toContain('reset2fa')
+    // 신원 확인 메일 — 복구 이메일이 있는 승인 대기 사용자에게만
+    expect(userMenuItems({ ...base, status: 'pending', recovery_email: 'a@example.net' }, 'me', t).map(i => i.key)).toEqual(['approve', 'reject', 'identity'])
+    expect(userMenuItems({ ...base, status: 'active', recovery_email: 'a@example.net' }, 'other', t).map(i => i.key)).not.toContain('identity')
   })
 
   it('deviceHint·fmtLast·rangeText', () => {

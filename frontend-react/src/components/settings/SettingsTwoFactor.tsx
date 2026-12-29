@@ -16,7 +16,7 @@
  */
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useI18n } from '~/i18n'
-import { $fetch } from '~/lib/api'
+import { $fetch, errorStatus } from '~/lib/api'
 import { fetchUser } from '~/composables/useAuth'
 import { useSiteConfig } from '~/composables/useSiteConfig'
 import { addToast } from '~/composables/useToast'
@@ -65,6 +65,16 @@ export function recoveryCodesText(appName: string, codes: string[]): string {
   return [`${appName} — 2FA recovery codes`, '', ...codes.map((c, i) => `${String(i + 1).padStart(2, '0')}  ${c}`), ''].join('\n')
 }
 
+/** 요청 수 제한(429)이면 잠시 후 다시 시도한다 — 등록이 필요한 계정은 화면을 연속하여 열면 매번 등록 창을 여는 요청을 보낸다 */
+async function retryLimited<T>(fn: () => Promise<T>, times = 3): Promise<T> {
+  for (let left = times; ; left--) {
+    try { return await fn() } catch (e) {
+      if (left <= 0 || errorStatus(e) !== 429) throw e
+      await new Promise(r => setTimeout(r, 2000))
+    }
+  }
+}
+
 type Dialog = null | 'on1' | 'codes' | 'off' | 'regen'
 
 /** 등록 후 복귀할 주소 — 서버의 인가·SAML 재개 경로만 허용한다(열린 리디렉션 방지). */
@@ -83,7 +93,7 @@ export function SettingsTwoFactor({ autoEnroll, onEnrolled, onChanged }: Setting
   const [loadError, setLoadError] = useState(false)
   async function load(): Promise<Status | null> {
     setLoadError(false)
-    try { const s = await $fetch<Status>('/api/auth/2fa/status'); setSt(s); return s } catch { setLoadError(true); return null }
+    try { const s = await retryLimited(() => $fetch<Status>('/api/auth/2fa/status')); setSt(s); return s } catch { setLoadError(true); return null }
   }
 
   const [dialog, setDialog] = useState<Dialog>(null)
@@ -99,7 +109,7 @@ export function SettingsTwoFactor({ autoEnroll, onEnrolled, onChanged }: Setting
 
   async function openSetup() {
     try {
-      setSetup(await $fetch<SetupData>('/api/auth/2fa/setup', { method: 'POST' }))
+      setSetup(await retryLimited(() => $fetch<SetupData>('/api/auth/2fa/setup', { method: 'POST' })))
       open('on1')
     } catch (e) { addToast('error', errDetail(e) || t('settings.twoFactor.setupFailed')) }
   }

@@ -261,6 +261,20 @@ def _attendee_to_dict(a: CalendarEventAttendee) -> dict:
     }
 
 
+def _own_email(user) -> str:
+    """참석자 행과 대조할 수 있는 이 계정의 주소(소문자). 본인이 변경할 수 없는 주소만 해당하며 없으면 "".
+
+    LDAP 계정의 email 은 디렉터리 값으로 갱신되므로, 그 값을 변경할 수 있는 사람이 다른 사용자의 주소로 지정하여
+    초대 일정을 열람·응답할 수 있다. 회의(meetings.repo._own_email)와 동일하게 로컬 계정의 주소만 인정하고,
+    외부 인증 계정은 user_id 로 연결된 참석자 행만 본인으로 판정한다.
+    """
+    email = (getattr(user, "email", None) or "").strip().lower()
+    if not email:
+        return ""
+    from app.auth.router import is_local_account
+    return email if is_local_account(user) else ""
+
+
 def _event_to_dict(
     event: CalendarEventDB,
     color: str | None = None,
@@ -270,7 +284,7 @@ def _event_to_dict(
     att = [_attendee_to_dict(a) for a in (attendees or [])]
     my_response = None
     if me is not None:
-        my_email = (me.email or "").lower()
+        my_email = _own_email(me)
         for a in attendees or []:
             if (a.user_id and a.user_id == me.id) or (my_email and a.email == my_email):
                 my_response = a.response or "needs-action"
@@ -491,7 +505,7 @@ async def _collect_events(
 
 
 async def _invited_event_ids(db: AsyncSession, user: User, response_in: set[str] | None = None) -> list[str]:
-    email = (user.email or "").lower()
+    email = _own_email(user)
     conds = [CalendarEventAttendee.user_id == user.id]
     if email:
         conds.append(CalendarEventAttendee.email == email)
@@ -596,7 +610,7 @@ async def _can_read_calendar(db: AsyncSession, user_id: str, cal: CalendarDB | N
 
 
 async def _is_attendee(db: AsyncSession, user: User, event_id: str) -> bool:
-    email = (user.email or "").lower()
+    email = _own_email(user)
     conds = [CalendarEventAttendee.user_id == user.id]
     if email:
         conds.append(CalendarEventAttendee.email == email)
@@ -693,8 +707,15 @@ async def _set_attendees(
 
     new_user_ids: list[str] = []
     if wanted:
-        ures = await db.execute(select(User).where(func.lower(User.email).in_(list(wanted))))
-        users = {(u.email or "").lower(): u for u in ures.scalars().all()}
+        # 주소와 계정의 연결은 초대 시점에, 해당 주소와 일치하는 활성 계정이 하나뿐일 때만 수행한다(인증 방식 무관).
+        # 외부 인증 계정은 이 연결로 초대를 받는다 — 조회·응답 시의 주소 대조는 로컬 계정만 인정한다(_own_email).
+        ures = await db.execute(select(User).where(
+            func.lower(User.email).in_(list(wanted)), User.is_active.is_(True),
+        ))
+        by_email: dict[str, list[User]] = {}
+        for u in ures.scalars().all():
+            by_email.setdefault((u.email or "").strip().lower(), []).append(u)
+        users = {k: v[0] for k, v in by_email.items() if len(v) == 1}
     else:
         users = {}
     for email, a in wanted.items():
@@ -1254,7 +1275,7 @@ async def cancellation_targets(
     res = await db.execute(
         select(CalendarEventAttendee).where(CalendarEventAttendee.event_id == event.id)
     )
-    me = (actor.email or "").lower()
+    me = _own_email(actor)
     out = [a for a in res.scalars().all()
            if not ((a.user_id and a.user_id == actor.id) or (me and a.email == me))]
     return event, out
@@ -1377,7 +1398,7 @@ async def rsvp(db: AsyncSession, user: User, event_id: str, response: str) -> di
             event = await db.get(CalendarEventDB, occ[0])
     if event is None:
         return None
-    email = (user.email or "").lower()
+    email = _own_email(user)
     conds = [CalendarEventAttendee.user_id == user.id]
     if email:
         conds.append(CalendarEventAttendee.email == email)

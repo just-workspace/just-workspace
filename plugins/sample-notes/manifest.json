@@ -7,6 +7,7 @@
   "author": "just-workspace",
   "icon": "edit-3",
   "route": "/p/notes",
+  "category": "content",
   "api_prefix": "/api/plugins/notes",
   "requires": [],
   "frontend": true

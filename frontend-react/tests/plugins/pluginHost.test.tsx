@@ -127,7 +127,7 @@ describe('v1(Vue) 어댑터 — 공개 sample-notes 실제 번들', () => {
     // 번들 안 문구: 목록 머리 '메모', 서버에서 받은 메모 제목, 편집기 안내
     await waitFor(() => expect(screen.getByText('첫 메모')).toBeTruthy())
     expect(screen.getByText('메모')).toBeTruthy()
-    expect(screen.getByText('메모를 선택하거나 새로 만드세요')).toBeTruthy()
+    expect(screen.getByText('메모를 선택하거나 새로 만드십시오')).toBeTruthy()
     expect(imported).toEqual(['/api/plugin-assets/notes/bundle.mjs'])
     expect(fetchCalls.some(c => c.url === '/api/plugins/notes' && !c.opts)).toBe(true)
     expect(container.querySelector('[data-plugin-api="1"]')).toBeTruthy()

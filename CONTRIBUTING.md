@@ -89,6 +89,28 @@ cd ldap && <venv>/bin/python -m pytest -q
 
 DB 없이 실행된다(사용자·그룹 조회는 모의 함수로 대체한다).
 
+### 플러그인
+
+견본 플러그인의 시험은 backend 의 시험 이미지에서 단독으로 실행한다. 시험 파일이 임시 DB 와 환경변수를 직접 설정하므로 `backend/tests` 와 함께 실행하지 않는다.
+
+```bash
+docker run --rm --entrypoint sh -e PYTHONPATH=/src/backend -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/src:ro" just-workspace-backend-test \
+  -c 'cd /tmp && python -m pytest -q -p no:cacheprovider -o asyncio_mode=auto --rootdir /tmp /src/plugins/sample-notes/backend/tests'
+```
+
+`plugins/remote-desktop/backend/tests` 도 같은 방법으로 실행한다. 행 잠금 시험은 `REMOTE_TEST_DATABASE_URL`(일회용 PostgreSQL)을 지정한 경우에만 실행된다.
+프런트를 수정하면 `frontend/dist/plugin.mjs` 를 다시 빌드하여 함께 커밋한다([docs/extensions.md](docs/extensions.md) "빌드").
+
+### 데스크톱 앱
+
+```bash
+cd apps/desktop
+npm ci
+npm run build && npm test   # 빌드 결과(dist)를 대상으로 시험한다
+```
+
+네이티브 애드온이 필요한 시험은 애드온이 없으면 건너뛴다. 설치 파일의 생성은 [apps/desktop/README.md](apps/desktop/README.md) 를 참조한다.
+
 ### 릴리스 도구
 
 ```bash

@@ -250,6 +250,9 @@ async def delete_impact(db: AsyncSession, user: User) -> dict:
         if n:
             deleted[f"{t}.{c}"] = n
     deleted.update(ai_deleted)
+    # 플러그인 개인 데이터(별도 metadata·FK 없음) — 플러그인 훅 user_data_count 가 집계한다
+    from app.plugins.loader import plugin_user_data_impact
+    deleted.update(await plugin_user_data_impact(db, user.id))
     files = Path(settings.storage_root) / "users" / user.id
     return {
         "user": {"id": user.id, "username": user.username, "status": user_status(user), "is_admin": user.is_admin},
@@ -374,6 +377,7 @@ async def delete_user(
     from app.auth.oauth_store import revoke_user_refresh_tokens
     from app.chat import service as chat_service
     from app.files import indexer
+    from app.plugins.loader import PluginUserDeleteError, run_user_delete_hooks
 
     username = user.username
     shared_moved: dict = {}
@@ -395,6 +399,12 @@ async def delete_user(
                 # 폴더는 남지만 소유자가 없으므로 검색 색인에서 제외한다
                 await indexer.drop_scope(db, user.id)
             await _delete_personal_rows(db, user.id)
+            # 플러그인의 개인 데이터 — 같은 트랜잭션에서 삭제한다. 실패하면 삭제 전체를 되돌린다
+            try:
+                await run_user_delete_hooks(db, user.id)
+            except PluginUserDeleteError as e:
+                raise HTTPException(status_code=409, detail=(
+                    f"플러그인({e.plugin_id}) 데이터를 정리하지 못하여 삭제하지 않았습니다 — 대신 정지(suspend)를 사용하십시오"))
             # users.id 를 FK 없이 보유한 OAuth 리프레시 토큰 — 행은 남더라도 사용할 수 없도록 폐기한다
             await revoke_user_refresh_tokens(db, user.id)
             # 사서함 주소를 예약한다. 메일 데이터가 남으므로 같은 주소를 다른 사람에게 부여하면 이전 메일이 노출된다

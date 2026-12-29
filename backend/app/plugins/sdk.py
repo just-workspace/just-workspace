@@ -12,6 +12,10 @@
     async def on_disable(db): ...      # 비활성화 시
     async def on_uninstall(db): ...    # 삭제 시(정리)
 
+    # 계정 삭제 훅(선택): 플러그인 테이블이 users 에 대한 FK 없이 user_id 를 보유하면 반드시 구현한다
+    async def user_data_count(db, user_id): return {"plugin_x.user_id": n}  # 삭제 영향 점검 화면의 건수
+    async def on_user_delete(db, user_id): ...  # 코어의 삭제 트랜잭션 안에서 행을 삭제한다(커밋 금지, 실패 시 삭제 전체 취소)
+
     # AI 도구 등록(선택): 내장 AI 와 외부 MCP 커넥터가 동일한 게이트를 경유하여 호출한다.
     # 도구는 본 플러그인의 모듈에 귀속된다 — 모듈이 비활성이거나 사용자에게 모듈 권한이 없으면 노출되지 않는다.
     async def _summarize(user, text: str):

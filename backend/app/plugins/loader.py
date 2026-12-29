@@ -44,6 +44,62 @@ async def run_plugin_hook(plugin_id: str, hook_name: str) -> None:
         logger.error("[Plugins] %s: hook %s failed: %s", plugin_id, hook_name, e)
 
 
+async def _call_user_hook(fn, db, user_id: str):
+    import inspect
+    res = fn(db, user_id)
+    if inspect.isawaitable(res):
+        res = await res
+    return res
+
+
+async def plugin_user_data_impact(db, user_id: str) -> dict[str, int]:
+    """계정 삭제 영향 점검 — 플러그인 훅 user_data_count(db, user_id) -> {"테이블.열": 건수} 를 집계한다.
+
+    활성 여부와 무관하게 로드된 모든 플러그인을 대상으로 한다(비활성 플러그인에도 개인 데이터가 남는다).
+    점검은 변경을 수행하지 않으므로 훅이 실패하면 로그만 기록한다.
+    """
+    out: dict[str, int] = {}
+    for pid, mod in list(_hook_modules.items()):
+        fn = getattr(mod, "user_data_count", None)
+        if not callable(fn):
+            continue
+        try:
+            # 저장점 안에서 호출한다 — 실패해도 세션 전체를 되돌리지 않는다(되돌리면 호출자가 보유한 객체가 만료된다)
+            async with db.begin_nested():
+                res = await _call_user_hook(fn, db, user_id) or {}
+            for k, v in dict(res).items():
+                if int(v or 0) > 0:
+                    out[str(k)] = int(v)
+        except Exception as e:
+            logger.error("[Plugins] %s: user_data_count 실패: %s", pid, e)
+    return out
+
+
+class PluginUserDeleteError(RuntimeError):
+    """플러그인 개인 데이터 정리 실패 — 계정 삭제를 되돌려야 한다."""
+
+    def __init__(self, plugin_id: str, cause: Exception):
+        super().__init__(f"{plugin_id}: {cause}")
+        self.plugin_id = plugin_id
+
+
+async def run_user_delete_hooks(db, user_id: str) -> None:
+    """계정 삭제 — 플러그인 훅 on_user_delete(db, user_id) 를 코어의 삭제 트랜잭션 안에서 호출한다.
+
+    훅은 커밋하지 않는다. 하나라도 실패하면 PluginUserDeleteError 를 발생시켜 계정 삭제 전체를 되돌린다
+    (개인 데이터를 남긴 채 계정만 삭제되는 것을 방지한다).
+    """
+    for pid, mod in list(_hook_modules.items()):
+        fn = getattr(mod, "on_user_delete", None)
+        if not callable(fn):
+            continue
+        try:
+            await _call_user_hook(fn, db, user_id)
+        except Exception as e:
+            logger.error("[Plugins] %s: on_user_delete 실패: %s", pid, e)
+            raise PluginUserDeleteError(pid, e) from e
+
+
 async def run_startup_hooks() -> None:
     """활성화된 플러그인의 on_startup(db) 를 호출한다. 모듈 상태를 읽은 후에 호출해야 한다."""
     from app.modules.registry import is_module_enabled

@@ -474,3 +474,56 @@ def test_auto_migrate_carries_string_server_default():
         conn.execute(text("CREATE TABLE users (id VARCHAR(36) PRIMARY KEY)"))
         stmts = {(t, c): sql for t, c, _ty, sql in baseline._diff_columns(conn)}
     assert stmts[("users", "auth_source")].endswith("DEFAULT 'local'")
+
+
+@pytest.mark.asyncio
+async def test_delete_runs_plugin_user_hooks(db, monkeypatch):
+    """플러그인 개인 데이터 — 점검 화면에 건수가 나오고, 삭제 트랜잭션 안에서 훅이 지운다."""
+    import types
+    from app.plugins import loader
+
+    calls: list = []
+
+    async def count(_db, uid):
+        return {"plugin_x.user_id": 3 if uid == "kim" else 0}
+
+    async def purge(_db, uid):
+        calls.append(uid)
+
+    monkeypatch.setattr(loader, "_hook_modules", {
+        "x": types.SimpleNamespace(user_data_count=count, on_user_delete=purge),
+        "plain": types.SimpleNamespace(),  # 훅 없는 플러그인은 건너뛴다
+    })
+    admin = await _admin(db)
+    impact = await ux.user_delete_impact("kim", admin=admin, db=db)
+    assert impact["deleted"]["plugin_x.user_id"] == 3
+    await ux.delete_user("kim", _Req(), confirm="kim", admin=admin, db=db)
+    assert calls == ["kim"]
+    db.expire_all()
+    assert await db.get(User, "kim") is None
+
+
+@pytest.mark.asyncio
+async def test_delete_aborts_when_plugin_purge_fails(db, monkeypatch):
+    """플러그인 정리가 실패하면 계정 삭제 전체를 되돌린다(개인 데이터만 남는 일 방지)."""
+    import types
+    from app.plugins import loader
+
+    async def broken_count(_db, uid):
+        raise RuntimeError("count 실패")
+
+    async def broken_purge(_db, uid):
+        raise RuntimeError("purge 실패")
+
+    monkeypatch.setattr(loader, "_hook_modules", {
+        "x": types.SimpleNamespace(user_data_count=broken_count, on_user_delete=broken_purge),
+    })
+    admin = await _admin(db)
+    impact = await ux.user_delete_impact("kim", admin=admin, db=db)   # 점검은 실패를 건너뛴다
+    assert "plugin_x.user_id" not in impact["deleted"]
+    with pytest.raises(HTTPException) as e:
+        await ux.delete_user("kim", _Req(), confirm="kim", admin=admin, db=db)
+    assert e.value.status_code == 409 and "x" in e.value.detail
+    db.expire_all()
+    assert await db.get(User, "kim") is not None
+    assert (await db.execute(select(GroupMember).where(GroupMember.user_id == "kim"))).first() is not None

@@ -1,6 +1,12 @@
 // 메뉴 구성 — 레일 묶음(플러그인은 manifest category), 개인 설정·관리 콘솔의 묶음, 도달할 수 없는 화면의 부재,
 // 미설치 구역·비활성 모듈의 숨김, 이전 주소의 이동, 관리 셸(묶음 탭·설정 검색·모바일 칩), 명령 팔레트.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+
+const shell = vi.hoisted(() => ({ desktop: false }))
+vi.mock('~/composables/useDesktopShell', async (orig) => ({
+  ...await orig<typeof import('~/composables/useDesktopShell')>(),
+  isDesktopShellNow: () => shell.desktop,
+}))
 import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import type { ReactNode } from 'react'
@@ -112,7 +118,11 @@ describe('개인 설정과 관리 콘솔의 메뉴', () => {
   })
 
   it('설정·관리의 모든 화면이 메뉴에 있고, 메뉴의 모든 항목에 해당하는 화면이 있다', () => {
+    // 설정 › 데스크톱 앱은 데스크톱 앱 안에서만 표시한다
+    expect(nav('settings').flat.some(i => i.to === '/settings/desktop')).toBe(false)
+    shell.desktop = true
     const items = [...nav('settings').flat, ...nav('admin').flat].map(i => i.to)
+    shell.desktop = false
     const screens = ROUTES.filter(r => /^\/(admin|settings)\//.test(r.path) && !r.redirect).map(r => r.path.replace(/\/\*$/, ''))
     // 하위 경로가 있는 화면(/admin/security/*)은 그 아래의 항목으로 도달한다
     expect(screens.filter(p => !items.some(to => to === p || to.startsWith(p + '/')))).toEqual([])

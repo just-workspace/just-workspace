@@ -36,3 +36,14 @@ async def test_capabilities_no_sensitive_fields(client):
         assert key not in data
     # 기능 플래그는 이름만 포함한다. 값(URL·키)이 혼입되면 안 된다.
     assert all("://" not in f for f in data["features"])
+
+
+def test_desktop_quick_only_with_ai_zone(monkeypatch):
+    """데스크톱 앱은 이 플래그로 전역 단축키의 등록 여부를 판정한다 — AI 도우미 구역이 없으면 제공하지 않는다."""
+    from app import zones
+    from app.modules.router import _server_features
+
+    monkeypatch.setattr(zones, "zone_installed", lambda z: z == "ai")
+    assert "desktop.quick" in _server_features()
+    monkeypatch.setattr(zones, "zone_installed", lambda z: z != "ai")
+    assert "desktop.quick" not in _server_features()

@@ -48,8 +48,9 @@ import { PwaInstallBanner } from '~/components/pwa/InstallBanner'
 import { LayoutStorageDownBanner } from '~/components/layout/StorageDownBanner'
 import { LayoutUpdateCountdownBanner } from '~/components/layout/UpdateCountdownBanner'
 import { CommandPalette } from '~/components/CommandPalette'
-import { connectDesktopBridge } from '~/lib/desktopBridge'
-import { ensureAiArtifacts } from '~/composables/useAiArtifacts'
+import { connectDesktopBridge, routeShellPath } from '~/lib/desktopBridge'
+import { aiStreamStore } from '~/composables/useAiStreams'
+import { AI_OPEN_CONVERSATION_EVENT, ensureAiArtifacts } from '~/composables/useAiArtifacts'
 import { AiArtifactToasts } from '~/components/ai/AiArtifactToasts'
 
 function readDismissed(): string | null {
@@ -163,7 +164,11 @@ export function DefaultLayout({ children }: { children?: ReactNode }) {
       : 'bg-primary/10 border-primary/30 text-primary'
 
   // 데스크톱 앱(0.5.0+)의 이동 명령(트레이·알림 클릭) — 재로드 없이 라우터로 이동한다(통화 단절 방지)
-  useEffect(() => connectDesktopBridge(p => { void navigateTo(p) }) ?? undefined, [])
+  useEffect(() => connectDesktopBridge(p => routeShellPath(p, {
+    aiMounted: () => aiStreamStore.getState().view.mounted,
+    openConversation: id => window.dispatchEvent(new CustomEvent(AI_OPEN_CONVERSATION_EVENT, { detail: id })),
+    navigate: to => { void navigateTo(to) },
+  })) ?? undefined, [])
 
   useEffect(() => {
     initSidebar()

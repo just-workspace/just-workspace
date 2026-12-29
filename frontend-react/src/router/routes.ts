@@ -92,4 +92,7 @@ export const ROUTES: AppRouteDef[] = [
   { path: '/tasks', file: 'tasks.tsx', layout: 'default', ownMobileHeader: true },
   { path: '/verify-email', file: 'verify-email.tsx', layout: false },
   { path: '/wiki', file: 'wiki.tsx', layout: 'default', ownMobileHeader: true },
+  // 데스크톱 앱 — 설정 › 데스크톱 앱(앱 안에서만 내비에 보인다) · 퀵런처 창 화면
+  { path: '/settings/desktop', file: 'settings/desktop.tsx', layout: 'settings', reactOnly: true },
+  { path: '/desktop/quick', file: 'desktop/quick.tsx', layout: false, reactOnly: true },
 ]

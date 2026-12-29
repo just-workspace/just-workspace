@@ -44,6 +44,7 @@ def _server_features() -> list[str]:
     """
     from app.config import get_settings
     from app.meetings.livekit import is_configured as livekit_configured
+    from app.zones import zone_installed
 
     s = get_settings()
     flags: list[str] = [
@@ -57,6 +58,9 @@ def _server_features() -> list[str]:
         # 재접속 복구 커서 /api/chat/changes?since_seq= (메시지 seq)
         "chat.seq_resume",
     ]
+    if zone_installed("ai"):
+        # 데스크톱 앱의 퀵런처 화면 /desktop/quick. 앱은 이 플래그가 있을 때만 전역 단축키를 등록한다
+        flags.append("desktop.quick")
     if livekit_configured():
         flags.append("meetings.livekit")
     if s.onlyoffice_jwt_secret:

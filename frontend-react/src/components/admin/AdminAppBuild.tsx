@@ -21,7 +21,7 @@ import { UiButton } from '~/components/ui/Button'
 import { UiBadge } from '~/components/ui/Badge'
 
 interface Cfg { target_url: string; app_name: string; build_status: string; build_finished: string; build_error: string; builder_ready: boolean }
-interface Artifact { platform: 'android' | 'desktop'; available: boolean; size_bytes: number; modified_at: string | null; download_url: string }
+interface Artifact { platform: 'android' | 'desktop' | 'desktop-msi'; available: boolean; size_bytes: number; modified_at: string | null; download_url: string }
 
 /** 바이트 → "12 MB"(반올림) */
 export function fmtAppSize(n: number) {
@@ -36,7 +36,7 @@ export function fmtDay(s: string | null) {
   if (Number.isNaN(d.getTime())) return ''
   return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`
 }
-const KIND: Record<string, string> = { android: 'APK', desktop: 'EXE' }
+const KIND: Record<string, string> = { android: 'APK', desktop: 'EXE', 'desktop-msi': 'MSI' }
 
 export function AdminAppBuild() {
   const { t } = useI18n()
@@ -107,7 +107,7 @@ export function AdminAppBuild() {
     }
   }
 
-  const NAME: Record<string, string> = { android: 'Android', desktop: t('adminParts.appBuild.desktop') }
+  const NAME: Record<string, string> = { android: 'Android', desktop: t('adminParts.appBuild.desktop'), 'desktop-msi': t('adminParts.appBuild.desktopMsi', '데스크톱 일괄 배포(MSI)') }
   function artDesc(a: Artifact) {
     return a.available ? `${fmtDay(a.modified_at)} · ${KIND[a.platform]} ${fmtAppSize(a.size_bytes)}` : t('adminParts.appBuild.notUploaded')
   }

@@ -253,6 +253,7 @@ _ARTIFACTS = (
     # platform, 파일명(storage_root/apps/), 공개 다운로드 주소
     ("android", "workspace-android.apk", "/api/apps/android"),
     ("desktop", "workspace-desktop-setup.exe", "/api/apps/desktop"),
+    ("desktop-msi", "workspace-desktop.msi", "/api/apps/desktop-msi"),
 )
 
 

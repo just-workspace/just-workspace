@@ -8990,6 +8990,7 @@
         "notifications": "Notifications",
         "display": "Display",
         "apps": "Connected apps",
+        "desktop": "Desktop app",
         "mail": "Mail",
         "ai": "AI settings",
         "calendar": "Calendar",
@@ -9003,6 +9004,7 @@
         "notifications": "push,email notifications,browser,do not disturb,mentions",
         "display": "density,theme,dark,light,language,week start,time zone,font",
         "apps": "MCP,claude,token,PAT,connector,OAuth",
+        "desktop": "shortcut,quick launcher,capture,notification,desktop",
         "mail": "accounts,signature,filters,IMAP,SMTP,archive,forwarding",
         "ai": "models,API key,OpenAI,Anthropic,Ollama,consent",
         "calendar": "view,week start,default reminder,time zone,subscribe,ics,iCal,webcal,holidays",
@@ -9226,6 +9228,7 @@
       "buildsTitle": "Builds",
       "buildsDesc": "Latest builds and downloads",
       "desktop": "Windows · desktop",
+      "desktopMsi": "Desktop bulk deploy (MSI)",
       "notUploaded": "No file yet",
       "download": "Download",
       "iosDesc": "There is no iOS build path yet",
@@ -9355,6 +9358,7 @@
         "code": "OTP app code",
         "passwordRequired": "Enter your current password",
         "codeRequired": "Enter your OTP app code",
+        "codeOrRecoveryHint": "Accounts with two-factor authentication also need an OTP app code. If you cannot use the app, enter a recovery code.",
         "proofHint": "Changing the recovery email requires verification. After saving, a confirmation email goes to the new address; the change applies once you open its link.",
         "noReauth": "This account has no way to verify identity, so it can't be changed here. Ask an administrator.",
         "pendingTitle": "Confirmation email sent",
@@ -10602,6 +10606,88 @@
       "emptyFilteredDesc": "Try a longer period or clear filters.",
       "loadFailed": "Could not load feedback",
       "snapshotFailed": "Could not load the attached conversation"
+    }
+  },
+  "desktopApp": {
+    "quick": {
+      "title": "AI quick launcher",
+      "dialogLabel": "AI quick launcher",
+      "inputLabel": "Ask AI",
+      "placeholder": "Ask anything",
+      "attachCapture": "Attach screen capture",
+      "attachFile": "Attach file",
+      "removeAttachment": "Remove attachment",
+      "capture": {
+        "region": "Region capture",
+        "window": "Window capture",
+        "screen": "Screen capture"
+      },
+      "localOnly": "Nothing is uploaded until you send.",
+      "lengthLabel": "Answer length",
+      "short": "Short",
+      "long": "Detailed",
+      "recent": "Recent:",
+      "thinking": "Writing an answer…",
+      "continueInApp": "Continue in app",
+      "aiGenerated": "AI generated",
+      "send": "Send",
+      "openInApp": "Open in app",
+      "close": "Close",
+      "disconnected": "Disconnected",
+      "offline": "Cannot reach the workspace server. Your question was not sent.",
+      "reconnect": "Reconnect",
+      "reconnecting": "Connecting…",
+      "captureDenied": "Screen recording permission is off, so the screen could not be captured.",
+      "captureFailed": "Could not capture the screen.",
+      "openPermission": "Open permission settings",
+      "notConfigured": "No AI provider is configured. Contact your administrator.",
+      "noVision": "This model cannot read images.",
+      "uploadFailed": "Could not upload the attachment: {name}",
+      "sendFailed": "Could not send: {msg}",
+      "desktopOnly": "This screen is only used in the desktop app."
+    },
+    "settings": {
+      "title": "Desktop app",
+      "subtitle": "Shortcut, capture and notification settings are stored on this computer only.",
+      "shortcutsTitle": "Shortcuts and capture",
+      "action": {
+        "launcher": {
+          "title": "Open quick launcher",
+          "desc": "Shows a small input box over any app"
+        },
+        "capture": {
+          "title": "Capture and ask",
+          "desc": "Captures the screen and attaches it to the quick launcher"
+        },
+        "recent": {
+          "title": "Open recent conversation",
+          "desc": "Opens the most recent AI conversation in the app"
+        }
+      },
+      "change": "Change",
+      "cancel": "Cancel",
+      "none": "Not set",
+      "pressKeys": "Press the new shortcut…",
+      "escCancel": "(Esc to cancel · Backspace to clear)",
+      "conflict": "Another app is using this shortcut. Use Change to pick another combination.",
+      "duplicate": "Another shortcut in this app already uses this combination.",
+      "invalid": "This combination cannot be used.",
+      "needsModifier": "Press it together with a modifier such as Ctrl or Alt.",
+      "unsupportedKey": "This key cannot be used as a shortcut.",
+      "captureMode": "Default capture mode",
+      "modes": {
+        "screen": "Full screen",
+        "window": "Window",
+        "region": "Region"
+      },
+      "longTask": "Desktop notification when a long task finishes",
+      "longTaskDesc": "Only for work that took longer than 30 seconds, such as document generation and compression.",
+      "permissionDenied": "Screen recording permission is off, so captures are not possible.",
+      "openPermission": "Open permission settings",
+      "notInApp": "Open this page in the desktop app to set shortcuts, capture and notifications.",
+      "updateApp": "This app version does not support these settings. Download and install the desktop app again.",
+      "aiUnavailable": "AI is not available in this workspace, so the quick launcher shortcuts are not active. Your settings are kept.",
+      "loadFailed": "Could not read the settings."
     }
   }
 }

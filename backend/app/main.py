@@ -371,6 +371,10 @@ def _desktop_path() -> Path:
     return Path(settings.storage_root) / "apps" / "workspace-desktop-setup.exe"
 
 
+def _desktop_msi_path() -> Path:
+    return Path(settings.storage_root) / "apps" / "workspace-desktop.msi"
+
+
 @_site.get("/api/apps/android")
 async def app_android():
     p = _apk_path()
@@ -391,6 +395,15 @@ async def app_desktop():
         str(p), media_type="application/octet-stream",
         filename="JustWorkspace-setup.exe",
     )
+
+
+@_site.get("/api/apps/desktop-msi")
+async def app_desktop_msi():
+    """일괄 배포용 MSI(모든 사용자 설치) — `msiexec /i JustWorkspace.msi /qn`. 개별 설치는 /api/apps/desktop(exe, `/S` 로 무인 설치)."""
+    p = _desktop_msi_path()
+    if not p.is_file():
+        raise HTTPException(status_code=404, detail="데스크탑 MSI 가 아직 업로드되지 않았습니다")
+    return FileResponse(str(p), media_type="application/x-msi", filename="JustWorkspace.msi")
 
 
 @_site.get("/api/apps/android.qr")
@@ -416,6 +429,8 @@ async def app_landing():
     )
     desktop_block = (
         '<br><a class="btn" href="/api/apps/desktop">Windows 데스크탑 앱 다운로드</a>'
+        + ('<p class="s">일괄 배포: <a href="/api/apps/desktop-msi">MSI</a>(모든 사용자, <code>msiexec /i JustWorkspace.msi /qn</code>)'
+           ' · 개별 무인 설치: <code>JustWorkspace-setup.exe /S</code></p>' if _desktop_msi_path().is_file() else '')
         if has_desktop else
         '<p class="s">데스크탑: 브라우저 주소창의 <b>앱 설치</b> 아이콘으로 설치형 사용.</p>'
     )

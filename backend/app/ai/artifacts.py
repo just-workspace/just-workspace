@@ -401,6 +401,13 @@ async def _emit(db, job: AIArtifactJob, finished: bool = False) -> None:
         logger.debug("[artifacts] emit failed", exc_info=True)
 
 
+def job_meta(job: AIArtifactJob, ok: int) -> dict:
+    """알림에 포함하는 작업 정보 — 데스크톱 앱은 30초를 초과한 작업만 별도로 알린다."""
+    start, end = job.created_at, job.finished_at or _now()
+    dur = (_aware(end) - _aware(start)).total_seconds() if start else 0.0
+    return {"kind": job.kind or "docs", "duration_s": dur, "ok": ok > 0, "folder": job.saved_folder}
+
+
 async def _notify_done(db, job: AIArtifactJob) -> None:
     try:
         from app.notifications.service import create_notification
@@ -415,7 +422,8 @@ async def _notify_done(db, job: AIArtifactJob) -> None:
         if ok == 0:
             head = "파일을 만들지 못했습니다"
         link = f"/ai?c={job.conversation_id}" if job.conversation_id else "/ai"
-        await create_notification(db, job.user_id, "system", title=head, body=f"대화 “{title}”", link=link)
+        await create_notification(db, job.user_id, "system", title=head, body=f"대화 “{title}”", link=link,
+                                  job=job_meta(job, ok))
     except Exception:  # noqa: BLE001
         logger.debug("[artifacts] notify failed", exc_info=True)
 

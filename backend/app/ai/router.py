@@ -10,6 +10,7 @@ admin 권한만으로 접근 가능 — 모듈 활성화 전에도 제공자 구
 """
 import json
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
@@ -635,6 +636,22 @@ class ChatRequest(BaseModel):
     attachment_ids: list[str] = []     # POST /api/ai/attachments 로 업로드한 첨부
     # 해당 대화의 모델("<연결 id>:<모델 id>" | "personal" | "" = 기본 모델로). 지정하면 대화에 저장하고 이번 답변부터 사용한다
     model_ref: str | None = None
+    # 데스크톱 퀵런처의 "짧은 답/긴 답". 지정하지 않으면 길이를 지시하지 않는다
+    answer_length: Literal["short", "long"] | None = None
+
+
+# 답 길이 지시(이번 차례의 시스템 맥락 끝에 추가한다)
+ANSWER_LENGTH_HINTS = {
+    "short": "이번 답은 짧게 작성한다 — 핵심만 두세 문장으로 답하고 목록·머리글·서론을 사용하지 않는다.",
+    "long": "이번 답은 자세히 작성한다 — 필요한 배경·순서·확인 방법까지 단계별로 설명한다.",
+}
+
+
+def with_answer_length(system: str | None, length: str | None) -> str | None:
+    hint = ANSWER_LENGTH_HINTS.get(length or "")
+    if not hint:
+        return system
+    return f"{system}\n\n{hint}" if system else hint
 
 
 # ─── 상태(모듈 게이트 없음) — 프론트 진입점: 위저드 vs 채팅 분기 결정 ───
@@ -1457,6 +1474,7 @@ async def chat_send(
     base_msgs = await _provider_history(db, path + [umsg], cfg)
     want_tools = conv.tools_enabled if body.tools_enabled is None else body.tools_enabled
     system, tools, use_tools, memory_tool = await _turn_context(db, user, conv, content, want_tools, cfg=cfg)
+    system = with_answer_length(system, body.answer_length)
     await ai_quota.chat_count(user)
     return await _start_chat(conv_id, user, cfg, external, system, tools, use_tools, base_msgs,
                              parent_id=umsg.id, memory_tool=memory_tool,

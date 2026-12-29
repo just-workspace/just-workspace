@@ -116,8 +116,13 @@ async def create_notification(
     actor_name: str | None = None,
     action_url: str | None = None,
     actions: list[dict] | None = None,
+    job: dict | None = None,
 ) -> dict:
     """Create a notification and return it as a dict.
+
+    `job` — 오래 걸린 서버 작업의 완료 알림이면 해당 정보(데스크톱 앱의 "긴 작업 완료 알림").
+      {kind, duration_s, ok, folder?}. 저장하지 않고 실시간 전달에만 포함한다 — 데스크톱 앱이 30초를 초과한 작업만
+      열기·폴더에서 보기 버튼이 있는 알림으로 표시한다(clean_job 참고).
 
     `push=False` 이면 인앱(실시간·배지)만 수행하고 웹푸시는 생략한다 — 채널 알림 설정이 'none' 인 멘션.
     타입별 알림 설정(NotificationPref)을 따른다:
@@ -154,8 +159,29 @@ async def create_notification(
     await db.commit()
     await db.refresh(notif)
     d = _notif_to_dict(notif)
-    await _deliver(d, push=push and push_on, realtime=in_app)
+    meta = clean_job(job)
+    await _deliver({**d, "job": meta} if meta else d, push=push and push_on, realtime=in_app)
     return d
+
+
+JOB_KINDS = {"docs", "files_zip", "scheduled", "export", "other"}
+
+
+def clean_job(job: dict | None) -> dict | None:
+    """긴 작업 정보 정리 — 종류는 정해진 것만, 시간은 0 이상 초, 폴더는 앱 내부 가상 경로(my/·shared/)만."""
+    if not isinstance(job, dict):
+        return None
+    try:
+        dur = max(0.0, float(job.get("duration_s") or 0))
+    except (TypeError, ValueError):
+        dur = 0.0
+    kind = str(job.get("kind") or "other")
+    out: dict = {"kind": kind if kind in JOB_KINDS else "other", "duration_s": round(dur, 1),
+                 "ok": bool(job.get("ok", True))}
+    folder = job.get("folder")
+    if isinstance(folder, str) and folder and not folder.startswith("/") and ".." not in folder.split("/") and len(folder) <= 1024:
+        out["folder"] = folder
+    return out
 
 
 async def _deliver(d: dict, push: bool = True, realtime: bool = True) -> None:

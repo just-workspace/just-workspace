@@ -8990,6 +8990,7 @@
         "notifications": "알림",
         "display": "표시",
         "apps": "연결된 앱",
+        "desktop": "데스크톱 앱",
         "mail": "메일",
         "ai": "AI 설정",
         "calendar": "캘린더",
@@ -9003,6 +9004,7 @@
         "notifications": "푸시,이메일 알림,브라우저,방해 금지,멘션",
         "display": "밀도,테마,다크,라이트,언어,주 시작,시간대,글자",
         "apps": "MCP,claude,토큰,PAT,커넥터,OAuth",
+        "desktop": "단축키,퀵런처,캡처,알림,데스크톱",
         "mail": "계정,서명,필터,IMAP,SMTP,보관,전달",
         "ai": "모델,API 키,OpenAI,Anthropic,Ollama,동의",
         "calendar": "보기,주 시작,기본 알림,시간대,구독,ics,iCal,webcal,공휴일",
@@ -9226,6 +9228,7 @@
       "buildsTitle": "빌드",
       "buildsDesc": "최근 빌드와 다운로드",
       "desktop": "Windows · 데스크톱",
+      "desktopMsi": "데스크톱 일괄 배포(MSI)",
       "notUploaded": "아직 업로드된 파일이 없습니다",
       "download": "다운로드",
       "iosDesc": "iOS 빌드 경로가 아직 없습니다",
@@ -9355,6 +9358,7 @@
         "code": "OTP 앱 코드",
         "passwordRequired": "현재 비밀번호를 입력하십시오",
         "codeRequired": "OTP 앱 코드를 입력하십시오",
+        "codeOrRecoveryHint": "2단계 인증을 사용하는 계정은 OTP 앱 코드도 필요합니다. OTP 앱을 사용할 수 없으면 복구 코드를 입력하십시오.",
         "proofHint": "복구 이메일을 변경하려면 본인 확인이 필요합니다. 저장하면 새 주소로 확인 메일을 보내고, 메일의 링크를 눌러야 변경됩니다.",
         "noReauth": "이 계정은 본인 확인 수단이 없어 직접 변경할 수 없습니다. 관리자에게 요청하십시오.",
         "pendingTitle": "확인 메일을 보냈습니다",
@@ -10602,6 +10606,88 @@
       "emptyFilteredDesc": "기간을 늘리거나 필터를 해제하십시오.",
       "loadFailed": "피드백을 불러오지 못했습니다",
       "snapshotFailed": "첨부된 대화를 불러오지 못했습니다"
+    }
+  },
+  "desktopApp": {
+    "quick": {
+      "title": "AI 퀵런처",
+      "dialogLabel": "AI 퀵런처",
+      "inputLabel": "AI에게 물어보기",
+      "placeholder": "질문을 입력하십시오",
+      "attachCapture": "화면 캡처 첨부",
+      "attachFile": "파일 첨부",
+      "removeAttachment": "첨부 제거",
+      "capture": {
+        "region": "영역 캡처",
+        "window": "창 캡처",
+        "screen": "화면 캡처"
+      },
+      "localOnly": "보내기 전에는 서버로 전송하지 않습니다.",
+      "lengthLabel": "답 길이",
+      "short": "짧은 답",
+      "long": "긴 답",
+      "recent": "최근:",
+      "thinking": "답변을 생성하는 중…",
+      "continueInApp": "앱에서 계속 보기",
+      "aiGenerated": "AI 생성",
+      "send": "보내기",
+      "openInApp": "앱에서 열기",
+      "close": "닫기",
+      "disconnected": "연결 끊김",
+      "offline": "워크스페이스 서버에 연결할 수 없습니다. 질문은 보내지 않았습니다.",
+      "reconnect": "다시 연결",
+      "reconnecting": "연결하는 중…",
+      "captureDenied": "화면 기록 권한이 없어 캡처하지 못했습니다.",
+      "captureFailed": "화면을 캡처하지 못했습니다.",
+      "openPermission": "권한 설정 열기",
+      "notConfigured": "AI 제공자가 설정되지 않았습니다. 관리자에게 문의하십시오.",
+      "noVision": "이 모델은 이미지를 처리할 수 없습니다.",
+      "uploadFailed": "첨부 파일을 업로드하지 못했습니다: {name}",
+      "sendFailed": "보내지 못했습니다: {msg}",
+      "desktopOnly": "데스크톱 앱에서만 사용하는 화면입니다."
+    },
+    "settings": {
+      "title": "데스크톱 앱",
+      "subtitle": "단축키·캡처·알림 설정은 이 컴퓨터에만 저장됩니다.",
+      "shortcutsTitle": "단축키와 캡처",
+      "action": {
+        "launcher": {
+          "title": "퀵런처 열기",
+          "desc": "다른 앱을 사용하는 중에도 작은 입력창을 표시합니다"
+        },
+        "capture": {
+          "title": "캡처해서 물어보기",
+          "desc": "화면을 캡처해 퀵런처에 첨부합니다"
+        },
+        "recent": {
+          "title": "최근 대화 열기",
+          "desc": "가장 최근 AI 대화를 앱에서 엽니다"
+        }
+      },
+      "change": "변경",
+      "cancel": "취소",
+      "none": "사용 안 함",
+      "pressKeys": "새 단축키를 누르십시오…",
+      "escCancel": "(Esc 취소 · Backspace 지우기)",
+      "conflict": "다른 앱에서 이 단축키를 사용하고 있습니다. 변경을 눌러 다른 조합을 지정하십시오.",
+      "duplicate": "이 앱의 다른 단축키에서 이미 사용하는 조합입니다.",
+      "invalid": "사용할 수 없는 조합입니다.",
+      "needsModifier": "Ctrl·Alt 등의 보조 키와 함께 누르십시오.",
+      "unsupportedKey": "이 키는 단축키로 사용할 수 없습니다.",
+      "captureMode": "캡처 기본 방식",
+      "modes": {
+        "screen": "화면 전체",
+        "window": "창",
+        "region": "영역"
+      },
+      "longTask": "긴 작업이 끝나면 데스크톱 알림",
+      "longTaskDesc": "문서 생성·압축 등 30초를 초과한 작업만 알립니다.",
+      "permissionDenied": "화면 기록 권한이 꺼져 있어 캡처할 수 없습니다.",
+      "openPermission": "권한 설정 열기",
+      "notInApp": "단축키·캡처·알림은 데스크톱 앱에서 이 화면을 열어 설정합니다.",
+      "updateApp": "이 앱 버전은 이 설정을 지원하지 않습니다. 데스크톱 앱을 다시 다운로드하여 설치하십시오.",
+      "aiUnavailable": "이 워크스페이스에서 AI 를 사용할 수 없어 퀵런처 단축키를 적용하지 않았습니다. 값은 저장됩니다.",
+      "loadFailed": "설정을 불러오지 못했습니다."
     }
   }
 }

@@ -13,6 +13,7 @@ import { siteConfigStore, zoneInstalledIn } from '~/composables/useSiteConfig'
 import { useAdminOps } from '~/composables/useAdminOps'
 import { authStore } from '~/composables/useAuth'
 import { useI18n } from '~/i18n'
+import { isDesktopShellNow } from '~/composables/useDesktopShell'
 
 export interface SettingsNavItem {
   to: string
@@ -27,6 +28,8 @@ export interface SettingsNavItem {
   /** 해당 구역 미설치 시 숨김(활성화/비활성화 대상인 모듈과 별개 — AI 설정처럼 모듈 활성화 전에도 표시되어야 하는 항목) */
   zone?: string
   adminOnly?: boolean
+  /** 데스크톱 앱 안에서만 표시한다(설정 › 데스크톱 앱) */
+  desktopOnly?: boolean
 }
 /** label 이 빈 문자열이면 이름 없이 표시한다(관리 › 개요) */
 export interface SettingsNavGroup { key: string; label: string; items: SettingsNavItem[] }
@@ -54,6 +57,7 @@ export function useSettingsNav(scope: 'settings' | 'admin', withStatus = true) {
     })
     // 비활성 모듈·미설치 구역의 항목은 제외한다(항목이 모두 제외된 묶음은 묶음 전체 제외)
     const shown = (i: SettingsNavItem) => (!i.module || isModuleEnabled(i.module)) && (!i.zone || zoneInstalledIn(zones, i.zone))
+      && (!i.desktopOnly || isDesktopShellNow())
     const build = (list: SettingsNavGroup[]) => list.map(g => ({ ...g, items: g.items.filter(shown) })).filter(g => g.items.length)
     if (scope === 'settings') {
       return build([
@@ -65,6 +69,7 @@ export function useSettingsNav(scope: 'settings' | 'admin', withStatus = true) {
         ] },
         { key: 'connect', label: t('shell.settingsNav.group.connect'), items: [
           { to: '/settings/apps', ...L('shell.settingsNav', 'apps') },
+          { to: '/settings/desktop', ...L('shell.settingsNav', 'desktop'), desktopOnly: true },
         ] },
         { key: 'modules', label: t('shell.settingsNav.group.modules'), items: [
           { to: '/settings/mail', ...L('shell.settingsNav', 'mail'), module: 'mail' },

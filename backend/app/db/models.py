@@ -1911,6 +1911,28 @@ class MeetingInvitee(Base):
     )
 
 
+class MeetingInviteMailLog(Base):
+    """계정으로 지정하지 않은 주소로 발송한 회의 초대 메일 기록 — 사용자별 24시간 발송 상한 판정용.
+
+    초대 행(meeting_invitees)은 호스트가 삭제할 수 있으므로 그 수로 집계하면 추가·삭제를 반복하여 상한을 회복할 수
+    있다. 발송 기록은 초대 행과 별도로 남기며, 오래된 행은 판정 시 삭제한다(app/meetings/repo.py).
+    """
+
+    __tablename__ = "meeting_invite_mail_log"
+    __table_args__ = (
+        Index("ix_meeting_invite_mail_log_user_sent", "user_id", "sent_at"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    user_id: Mapped[str] = mapped_column(String(36))
+    email: Mapped[str] = mapped_column(String(255), default="")
+    sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
 class MeetingRecording(Base):
     """회의 녹화 파일 ↔ 회의. 목록·다운로드 권한(호스트·초대 대상·채널 멤버) 판정에 사용한다."""
 

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, status
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
@@ -288,12 +288,57 @@ async def get_rooms(user: User = Depends(get_current_user), db: AsyncSession = D
     return RoomListResponse(rooms=result)
 
 
+# 사용자별 24시간 외부 초대 메일 상한. 설정 'meetings.invite_external_daily_limit' 로 조정한다(0 = 무제한).
+INVITE_EXTERNAL_DAILY_LIMIT_KEY = "meetings.invite_external_daily_limit"
+INVITE_EXTERNAL_DAILY_LIMIT_DEFAULT = 200
+
+
+async def _check_external_invite_quota(
+    db: AsyncSession, user: User, items, meeting_id: str | None = None, exclude_ids=None,
+) -> None:
+    """외부 주소 초대 메일이 하루 상한을 넘으면 429.
+
+    이번 요청으로 새로 초대될, 계정으로 지정되지 않은 주소 수(중복·기존 대상 제외)를 발송 기록(초대 행과 별도)의
+    최근 24시간 수에 더하여 판정한다. 내부 항목이라도 계정을 찾지 못하면 외부로 집계한다.
+    """
+    if not items:
+        return
+    from app.setup import config_store
+    raw = await config_store.get(db, INVITE_EXTERNAL_DAILY_LIMIT_KEY, None)
+    try:
+        limit = int(raw) if raw not in (None, "") else INVITE_EXTERNAL_DAILY_LIMIT_DEFAULT
+    except ValueError:
+        limit = INVITE_EXTERNAL_DAILY_LIMIT_DEFAULT
+    if limit <= 0:
+        return
+    ext = len(await repo.external_invite_addresses(db, meeting_id, items, exclude_ids=exclude_ids))
+    if not ext:
+        return
+    # 같은 사용자의 동시 요청이 같은 사용량을 읽고 함께 통과하지 않도록, 판정부터 커밋(발송 기록 삽입)까지
+    # 사용자 단위 트랜잭션 잠금을 획득한다. PostgreSQL 이 아니면(시험의 SQLite) 생략한다.
+    if getattr(getattr(getattr(db, "bind", None), "dialect", None), "name", "") == "postgresql":
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"meetings:invite_quota:{user.id}"}
+        )
+    since = datetime.now(timezone.utc) - timedelta(hours=24)
+    used = await repo.count_recent_external_invites(db, str(user.id), since)
+    if used + ext > limit:
+        raise HTTPException(
+            status_code=429,
+            detail=f"외부 초대는 24시간에 {limit}건까지 보낼 수 있습니다(남은 수 {max(limit - used, 0)}건)",
+        )
+
+
 async def _send_invites(
-    *, invitees, meeting_name: str, user: User, share_token: str,
+    *, recipients: list[tuple[str, str | None]], meeting_name: str, user: User, share_token: str,
     scheduled_at: datetime | None, duration: int, password: str | None,
 ) -> None:
-    """초대 메일(ICS)·내부 사용자 캘린더 일정 — best-effort (기존 create_room 본문과 동일)."""
-    if not invitees:
+    """초대 메일(ICS)·내부 사용자 캘린더 일정 — best-effort.
+
+    recipients 는 repo.invite_recipients 의 결과이다 — (서버가 정한 수신 주소, 캘린더 일정 username).
+    요청 본문의 username·email 을 수신 주소로 그대로 사용하지 않는다(쉼표로 연결한 다중 수신자 주입 차단).
+    """
+    if not recipients:
         return
     join_url = f"{settings.app_url}/meetings/join/{share_token}"
     host_name = user.display_name or user.username
@@ -311,43 +356,38 @@ async def _send_invites(
         organizer_email=host_email,
     )
 
-    for inv in invitees:
-        # Determine recipient email
-        if inv.type == "internal":
-            to_email = f"{inv.username}@{settings.domain}" if inv.username else inv.email
-        else:
-            to_email = inv.email
+    sent_to: set[str] = set()
+    for to_email, cal_username in recipients:
+        # a. 초대 메일(ICS 첨부) — 같은 주소로 여러 통 발송하지 않는다
+        key = (to_email or "").strip().lower()
+        if key and key not in sent_to:
+            sent_to.add(key)
+            try:
+                await send_invite_email(
+                    to_email=to_email,
+                    meeting_name=meeting_name,
+                    host_name=host_name,
+                    join_url=join_url,
+                    scheduled_at=scheduled,
+                    duration_minutes=duration,
+                    ics_content=ics,
+                    password=password,
+                )
+            except Exception:
+                logger.warning("Failed to send invite email to %s", to_email, exc_info=True)
 
-        if not to_email:
-            continue
-
-        # a. Send invite email (ICS attached)
-        try:
-            await send_invite_email(
-                to_email=to_email,
-                meeting_name=meeting_name,
-                host_name=host_name,
-                join_url=join_url,
-                scheduled_at=scheduled,
-                duration_minutes=duration,
-                ics_content=ics,
-                password=password,
-            )
-        except Exception:
-            logger.warning("Failed to send invite email to %s", to_email, exc_info=True)
-
-        # b. Internal user → create calendar event
-        if inv.type == "internal" and inv.username:
+        # b. 내부 사용자 — 캘린더 일정 생성
+        if cal_username:
             try:
                 await create_calendar_event(
-                    username=inv.username,
+                    username=cal_username,
                     meeting_name=meeting_name,
                     join_url=join_url,
                     scheduled_at=scheduled,
                     duration_minutes=duration,
                 )
             except Exception:
-                logger.warning("Failed to create calendar event for %s", inv.username, exc_info=True)
+                logger.warning("Failed to create calendar event for %s", cal_username, exc_info=True)
 
 
 async def _notify_invitees(db: AsyncSession, row: MeetingDB, added: list[MeetingInvitee], host: User) -> None:
@@ -397,6 +437,7 @@ async def create_room(
         from app.chat import service as chat_service
         if not await chat_service.is_channel_member(db, body.channel_id, user.id):
             raise HTTPException(status_code=403, detail="멤버인 채널에만 회의를 묶을 수 있습니다")
+    await _check_external_invite_quota(db, user, body.invitees)
 
     # 동일 이름의 유효한 회의를 타 사용자가 보유하고 있으면 덮어쓰지 않는다(과거에는 호스트가 변경됐다).
     existing = await store.get_room_meta(body.name)
@@ -432,7 +473,7 @@ async def create_room(
     )
     db.add(row)
     await db.flush()
-    added = await repo.add_invitees(db, row.id, body.invitees)
+    added = await repo.add_invitees(db, row.id, body.invitees, host_user_id=str(user.id))
     await db.commit()
 
     meta = await store.create_room_meta(
@@ -468,7 +509,7 @@ async def create_room(
 
     # ── 참가자 초대 (best-effort) ──
     await _send_invites(
-        invitees=body.invitees, meeting_name=body.name, user=user, share_token=meta.share_token,
+        recipients=repo.invite_recipients(added), meeting_name=body.name, user=user, share_token=meta.share_token,
         scheduled_at=scheduled_at, duration=body.duration_minutes, password=body.password,
     )
     await _notify_invitees(db, row, added, user)
@@ -603,6 +644,11 @@ async def update_room(
                 raise HTTPException(status_code=400, detail="시각 형식이 올바르지 않습니다")
         time_changed = True
     pw_hash = hash_password(body.password) if ("password" in fields and body.password) else None
+    if body.add_invitees:
+        await _check_external_invite_quota(
+            db, user, body.add_invitees, meeting_id=row.id if row is not None else None,
+            exclude_ids=body.remove_invitee_ids or None,
+        )
 
     added: list[MeetingInvitee] = []
     if row is not None:
@@ -629,7 +675,7 @@ async def update_room(
                 if inv.id in body.remove_invitee_ids:
                     await db.delete(inv)
         if body.add_invitees:
-            added = await repo.add_invitees(db, row.id, body.add_invitees)
+            added = await repo.add_invitees(db, row.id, body.add_invitees, host_user_id=str(user.id))
         await db.commit()
     elif body.add_invitees or body.remove_invitee_ids:
         raise HTTPException(status_code=400, detail="예약 정보가 없는 방은 초대 대상을 변경할 수 없습니다")
@@ -658,9 +704,8 @@ async def update_room(
             logger.warning("호스트 캘린더 일정 수정 실패(%s)", name, exc_info=True)
 
     if row is not None and added:
-        new_items = [it for it in body.add_invitees]
         await _send_invites(
-            invitees=new_items, meeting_name=row.title or row.room_name, user=user,
+            recipients=repo.invite_recipients(added), meeting_name=row.title or row.room_name, user=user,
             share_token=row.share_token, scheduled_at=repo._aware(row.scheduled_at),
             duration=row.duration_minutes or repo.DEFAULT_DURATION,
             password=body.password if "password" in fields else None,

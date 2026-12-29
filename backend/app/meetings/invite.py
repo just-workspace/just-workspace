@@ -1,6 +1,7 @@
 """Meeting invitation utilities — ICS generation, invite email, calendar event."""
 
 import asyncio
+import html
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -14,6 +15,29 @@ from app.calendar import service as calendar_service
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
+
+
+# ─── 사용자 입력 정리 ───
+# 회의 이름·호스트 표시 이름·비밀번호는 사용자가 입력한다. 시스템 발신 메일의 본문(HTML)·제목·ICS 에
+# 그대로 넣으면 링크 위조와 머리글·속성 주입이 가능하다.
+
+
+def _one_line(value: str | None) -> str:
+    """제어문자(개행 포함)를 공백으로 바꾼 한 줄 문자열 — 메일 제목·ICS 매개변수용."""
+    return "".join(" " if (ord(c) < 32 or ord(c) == 127) else c for c in (value or "")).strip()
+
+
+def ics_text(value: str | None) -> str:
+    """RFC 5545 3.3.11 TEXT 값 이스케이프(역슬래시·세미콜론·쉼표·개행)."""
+    BS, CR, LF = chr(92), chr(13), chr(10)
+    v = (value or "").replace(CR + LF, LF).replace(CR, LF)
+    v = v.replace(BS, BS + BS).replace(";", BS + ";").replace(",", BS + ",").replace(LF, BS + "n")
+    return "".join(c for c in v if ord(c) >= 32 and ord(c) != 127)
+
+
+def ics_param(value: str | None) -> str:
+    """RFC 5545 3.2 매개변수 값 — 큰따옴표로 감싸고 큰따옴표·제어문자는 치환한다."""
+    return '"' + _one_line(value).replace('"', "'") + '"'
 
 
 # ─── ICS generation ───
@@ -47,10 +71,10 @@ def generate_ics(
         f"DTSTAMP:{now}",
         f"DTSTART:{_fmt(start)}",
         f"DTEND:{_fmt(end)}",
-        f"SUMMARY:{summary}",
-        f"DESCRIPTION:{description}",
-        f"LOCATION:{location}",
-        f"ORGANIZER;CN={organizer_name}:mailto:{organizer_email}",
+        f"SUMMARY:{ics_text(summary)}",
+        f"DESCRIPTION:{ics_text(description)}",
+        f"LOCATION:{ics_text(location)}",
+        f"ORGANIZER;CN={ics_param(organizer_name)}:mailto:{_one_line(organizer_email)}",
         "STATUS:CONFIRMED",
         "END:VEVENT",
         "END:VCALENDAR",
@@ -73,10 +97,15 @@ async def send_invite_email(
 ) -> None:
     """Send a meeting invitation email with ICS attachment."""
     end_time = scheduled_at + timedelta(minutes=duration_minutes)
+    subject_name = _one_line(meeting_name)
+    # HTML 본문에 포함되는 사용자 값은 전부 이스케이프한다(표시 이름에 링크를 넣는 피싱 차단)
+    meeting_name = html.escape(meeting_name or "")
+    host_name = html.escape(host_name or "")
+    join_url = html.escape(join_url or "", quote=True)
     # 비밀번호는 평문으로 포함한다(사용자 요청) — 이 메일의 수신자는 입장 권한 보유자이다
     pw_row = (
         f'<tr><td style="padding: 4px 12px 4px 0; color: #888;">비밀번호</td>'
-        f'<td style="font-family: monospace; font-weight: 600;">{password}</td></tr>'
+        f'<td style="font-family: monospace; font-weight: 600;">{html.escape(password)}</td></tr>'
         if password else ""
     )
     time_str = scheduled_at.strftime("%Y-%m-%d %H:%M") + " ~ " + end_time.strftime("%H:%M") + " (UTC)"
@@ -110,7 +139,7 @@ async def send_invite_email(
         cfg = await get_smtp_config(db)
 
     msg = MIMEMultipart("mixed")
-    msg["Subject"] = f"[회의 초대] {meeting_name}"
+    msg["Subject"] = f"[회의 초대] {subject_name}"
     msg["From"] = cfg.from_addr
     msg["To"] = to_email
 

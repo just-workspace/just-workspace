@@ -95,6 +95,19 @@ class ProfileUpdateRequest(BaseModel):
     display_name: str | None = None
     recovery_email: str | None = None
 
+    @field_validator("display_name")
+    @classmethod
+    def validate_profile_display_name(cls, v: str | None) -> str | None:
+        # 표시 이름은 회의 초대 메일·ICS·알림 제목에 포함된다 — 길이 상한과 제어문자(개행 포함) 금지. 빈 값은 허용한다
+        if v is None:
+            return v
+        v = v.strip()
+        if len(v) > 100:
+            raise ValueError("표시 이름은 100자 이하여야 합니다")
+        if any(ord(c) < 32 or ord(c) == 127 for c in v):
+            raise ValueError("표시 이름에 쓸 수 없는 문자가 있습니다")
+        return v
+
     @field_validator("recovery_email")
     @classmethod
     def validate_recovery_email(cls, v: str | None) -> str | None:

@@ -1,3 +1,7 @@
+import re
+from email.utils import getaddresses
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
 
 # 시스템이 사용하는 방 이름 접두 — 채널·DM 통화(chan-<채널id>)·음성 채널(voice-<채널id>, app/chat/voice.py).
@@ -30,12 +34,41 @@ def validate_room_name(name: str) -> str:
 
 # ─── 참가자 초대 ───
 
+# 요청당 초대 대상 수 상한. 시스템 발신 주소로 대량 메일을 발송하는 수단이 되지 않도록 한다.
+# 하루 단위 외부 초대 메일 상한은 system_settings 'meetings.invite_external_daily_limit'(router 참고).
+MAX_INVITEES_PER_REQUEST = 100
+
+# 초대 주소 — 수신자가 하나인 주소(local@domain)만 허용한다. 쉼표·세미콜론·꺾쇠·따옴표·공백·제어문자를 거부하여
+# To 머리글 하나에 여러 수신자를 지정하는 주입(요청당·하루 상한 우회)을 차단한다.
+_INVITE_EMAIL_RE = re.compile(r"^[^\s@,;<>()\[\]\\:\"]{1,64}@[^\s@,;<>()\[\]\\:\"]{1,190}$")
+
+
+def validate_invite_email(v: str | None) -> str | None:
+    """초대 주소가 단일 주소인지 검사. 빈 값은 None."""
+    if v is None:
+        return None
+    s = v.strip()
+    if not s:
+        return None
+    if len(s) > 254 or any(ord(c) < 32 or ord(c) == 127 for c in s) or not _INVITE_EMAIL_RE.match(s):
+        raise ValueError("초대 주소 형식이 올바르지 않습니다(주소 하나만 입력할 수 있습니다)")
+    parsed = getaddresses([s])
+    if len(parsed) != 1 or parsed[0][1] != s:
+        raise ValueError("초대 주소 형식이 올바르지 않습니다(주소 하나만 입력할 수 있습니다)")
+    return s
+
+
 class InviteeItem(BaseModel):
-    type: str  # "internal" | "external"
-    user_id: str | None = None
-    username: str | None = None
-    display_name: str | None = None
+    type: Literal["internal", "external"]
+    user_id: str | None = Field(default=None, max_length=36)
+    username: str | None = Field(default=None, max_length=150)
+    display_name: str | None = Field(default=None, max_length=255)
     email: str | None = None  # external 인 경우
+
+    @field_validator("email")
+    @classmethod
+    def _email_single(cls, v: str | None) -> str | None:
+        return validate_invite_email(v)
 
 
 # ─── 인증 사용자 (로비) ───
@@ -50,7 +83,7 @@ class RoomCreate(BaseModel):
     max_participants: int = 10
     # 설정하면 게스트가 비밀번호로 호스트 승인 없이 즉시 입장한다
     password: str | None = Field(default=None, min_length=1, max_length=64)
-    invitees: list[InviteeItem] = []
+    invitees: list[InviteeItem] = Field(default_factory=list, max_length=MAX_INVITEES_PER_REQUEST)
     scheduled_at: str | None = None  # ISO 8601 (없으면 즉시)
     duration_minutes: int = 60
     # 대기실 — 비활성화하면 비밀번호 없는 방은 링크만으로 즉시 입장(기본 활성화 = 기존 동작)
@@ -194,7 +227,7 @@ class RoomUpdate(BaseModel):
     password: str | None = Field(default=None, max_length=64)
     waiting_room: bool | None = None
     max_participants: int | None = Field(default=None, ge=1, le=500)
-    add_invitees: list[InviteeItem] = []
+    add_invitees: list[InviteeItem] = Field(default_factory=list, max_length=MAX_INVITEES_PER_REQUEST)
     remove_invitee_ids: list[str] = []
 
 

@@ -263,6 +263,11 @@ async def _0011_channel_owner_backfill(conn: AsyncConnection) -> None:
     await run_sql(conn, CHANNEL_OWNER_BACKFILL)
 
 
+async def _0012_meeting_invite_mail_log(conn: AsyncConnection) -> None:
+    """회의 외부 초대 메일의 발송 기록 — 사용자별 24시간 상한 판정용."""
+    await create_tables(conn, "meeting_invite_mail_log")
+
+
 STEPS: tuple[Step, ...] = (
     Step(2, "개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 DB 로", _0002_state_out_of_redis),
     Step(3, "SCIM 내보내기 대상·대응표", _0003_scim_push),
@@ -274,4 +279,5 @@ STEPS: tuple[Step, ...] = (
     Step(9, "users.gitea_login(Gitea 계정 명시 연결)", _0009_users_gitea_login),
     Step(10, "메일 필터 계정 ID 확장·예약 발송 선점 시각·알림 메일 대기 상태", _0010_mail_filters_schedule_digest),
     Step(11, "소유자 없는 채널의 소유자 지정", _0011_channel_owner_backfill),
+    Step(12, "회의 외부 초대 메일 발송 기록", _0012_meeting_invite_mail_log),
 )

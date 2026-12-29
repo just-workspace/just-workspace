@@ -13,10 +13,10 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import MeetingDB, MeetingInvitee, User
+from app.db.models import MeetingDB, MeetingInvitee, MeetingInviteMailLog, User
 
 logger = logging.getLogger(__name__)
 
@@ -138,17 +138,24 @@ async def can_view(db: AsyncSession, row: MeetingDB, user) -> bool:
     return await my_invite(db, row.id, user) is not None
 
 
-async def add_invitees(db: AsyncSession, meeting_id: str, items) -> list[MeetingInvitee]:
-    """InviteeItem 목록을 초대 행으로 변환한다. 내부 사용자는 user_id 로 매칭하고(username 만 전달되면 조회한다),
-    이미 존재하는 대상은 생략한다. 새로 추가된 행만 반환한다(커밋은 호출자가 수행)."""
-    existing = await get_invitees(db, meeting_id)
+async def _resolve_invitees(db: AsyncSession, existing: list[MeetingInvitee], items) -> list[dict]:
+    """InviteeItem 목록 → 새로 추가할 초대 대상(중복·기존 대상 제외). DB 는 변경하지 않는다.
+
+    내부 대상은 user_id 로 매칭하고(username 만 전달되면 조회한다) 주소는 계정 주소(users.email)를 사용한다 — 요청에
+    함께 전달된 email 은 무시한다. 계정을 찾지 못한 내부 항목은 외부 주소 초대로 처리한다(발송 상한에 포함된다).
+
+    각 원소: {"user_id", "email", "name", "mail_to", "cal_username"}
+      mail_to      — 초대 메일 수신 주소. 계정이면 계정 주소, 아니면 검증된 단일 주소.
+      cal_username — 캘린더 일정을 생성할 계정 username(계정이 확인된 내부 초대만).
+    """
     have_users = {i.user_id for i in existing if i.user_id}
     have_emails = {(i.email or "").lower() for i in existing if i.email}
-    added: list[MeetingInvitee] = []
+    out: list[dict] = []
     for it in items:
         uid = None
         email = (it.email or "").strip() or None
         name = it.display_name or it.username or email or ""
+        cal_username = None
         if it.type == "internal":
             u = None
             if it.user_id:
@@ -157,21 +164,80 @@ async def add_invitees(db: AsyncSession, meeting_id: str, items) -> list[Meeting
                 u = (await db.execute(select(User).where(User.username == it.username))).scalars().first()
             if u is not None:
                 uid = u.id
-                email = email or u.email
+                email = (u.email or "").strip() or None
                 name = it.display_name or u.display_name or u.username
+                cal_username = u.username or None
         if uid and uid in have_users:
             continue
         if not uid and (not email or email.lower() in have_emails):
             continue
-        inv = MeetingInvitee(meeting_id=meeting_id, user_id=uid, email=email, display_name=name[:255])
-        db.add(inv)
-        added.append(inv)
+        # 디렉터리에 메일 주소가 없는 계정의 자리표시 주소(app/auth/router.py)로는 발송하지 않는다
+        mail_to = None if (uid and email and email.lower().endswith("@ldap.local")) else email
+        out.append({"user_id": uid, "email": email, "name": name, "mail_to": mail_to, "cal_username": cal_username})
         if uid:
             have_users.add(uid)
         if email:
             have_emails.add(email.lower())
+    return out
+
+
+async def external_invite_addresses(db: AsyncSession, meeting_id: str | None, items, exclude_ids=None) -> list[str]:
+    """이 요청으로 새로 초대될, 계정으로 지정되지 않은 주소(소문자, 중복 제거) — 발송 상한 사전 판정용.
+
+    exclude_ids 는 같은 요청에서 삭제할 초대 행 id 이다. 이 행은 이미 초대된 대상으로 보지 않는다 — 삭제하고 같은
+    주소를 다시 추가하는 요청이 상한 판정을 우회하지 못하도록 한다.
+    """
+    existing = await get_invitees(db, meeting_id) if meeting_id else []
+    if exclude_ids:
+        drop = set(exclude_ids)
+        existing = [inv for inv in existing if inv.id not in drop]
+    return list(dict.fromkeys(
+        r["mail_to"].lower() for r in await _resolve_invitees(db, existing, items)
+        if r["user_id"] is None and r["mail_to"]
+    ))
+
+
+async def add_invitees(db: AsyncSession, meeting_id: str, items, host_user_id: str | None = None) -> list[MeetingInvitee]:
+    """InviteeItem 목록을 초대 행으로 변환한다(_resolve_invitees 규칙). 이미 존재하는 대상은 생략한다.
+    새로 추가된 행만 반환한다(커밋은 호출자가 수행).
+
+    계정으로 지정되지 않은 주소의 초대는 발송 기록(MeetingInviteMailLog)을 같은 트랜잭션에 남긴다 — 초대 행을 삭제해도
+    하루 발송 상한이 회복되지 않는다. host_user_id 가 없으면 기록하지 않는다.
+    """
+    existing = await get_invitees(db, meeting_id)
+    added: list[MeetingInvitee] = []
+    for r in await _resolve_invitees(db, existing, items):
+        inv = MeetingInvitee(meeting_id=meeting_id, user_id=r["user_id"], email=r["email"],
+                             display_name=(r["name"] or "")[:255])
+        # 초대 메일은 실제로 추가된 대상에게만, 서버가 정한 주소로 발송한다
+        inv._mail_to = r["mail_to"]
+        inv._cal_username = r["cal_username"]
+        db.add(inv)
+        added.append(inv)
+        if host_user_id and r["user_id"] is None and r["mail_to"]:
+            db.add(MeetingInviteMailLog(user_id=str(host_user_id), email=r["mail_to"].lower()[:255]))
     await db.flush()
     return added
+
+
+def invite_recipients(added: list[MeetingInvitee]) -> list[tuple[str | None, str | None]]:
+    """add_invitees 가 반환한 새 초대 행 → (초대 메일 수신 주소, 캘린더 일정 username) 목록."""
+    return [(getattr(inv, "_mail_to", None), getattr(inv, "_cal_username", None)) for inv in added]
+
+
+async def count_recent_external_invites(db: AsyncSession, host_user_id: str, since: datetime) -> int:
+    """이 사용자가 since 이후 계정으로 지정하지 않은 주소에 보낸 초대 메일 수 — 하루 발송 상한 판정용.
+    초대 행이 아니라 발송 기록으로 집계한다. 판정 기간의 두 배보다 오래된 기록은 이때 삭제한다."""
+    await db.execute(delete(MeetingInviteMailLog).where(
+        MeetingInviteMailLog.user_id == str(host_user_id),
+        MeetingInviteMailLog.sent_at < since - (_now() - since),
+    ))
+    return int((await db.execute(
+        select(func.count(MeetingInviteMailLog.id)).where(
+            MeetingInviteMailLog.user_id == str(host_user_id),
+            MeetingInviteMailLog.sent_at >= since,
+        )
+    )).scalar_one() or 0)
 
 
 def invitee_dict(inv: MeetingInvitee) -> dict:

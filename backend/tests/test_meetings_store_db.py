@@ -11,16 +11,17 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.db.models import (
-    Base, MeetingDB, MeetingInvitee, MeetingRecording, Notification, NotificationPref, User, UserPref,
+    Base, MeetingDB, MeetingInvitee, MeetingInviteMailLog, MeetingRecording, Notification, NotificationPref,
+    SystemSetting, User, UserPref,
 )
 from app.meetings import repo
 from app.meetings import router as mr
 from app.meetings import store
 from app.meetings.schemas import InviteeItem, JoinRequestCreate, RoomCreate, RoomUpdate, RsvpRequest, TokenRequest
 
-# 녹화 접근 판정(_can_access_recording)이 meeting_recordings 를 읽는다
+# 녹화 접근 판정(_can_access_recording)이 meeting_recordings 를, 초대 상한이 설정·발송 기록을 읽는다
 TABLES = [t.__table__ for t in (User, MeetingDB, MeetingInvitee, Notification, NotificationPref, UserPref,
-                                MeetingRecording)]
+                                MeetingRecording, SystemSetting, MeetingInviteMailLog)]
 
 
 class FakeRedis:
@@ -166,7 +167,7 @@ async def test_create_saves_meeting_invitees_calendar_and_notification(env):
     invs = (await env["db"].execute(select(MeetingInvitee))).scalars().all()
     assert {(i.user_id, i.email) for i in invs} == {("bob", "bob@x"), (None, "guest@ext")}
     # 초대 메일(내부·외부) 변경 없음
-    assert set(env["mails"]) == {"bob@localhost", "guest@ext"}
+    assert set(env["mails"]) == {"bob@x", "guest@ext"}
     # bob 에게 수락/거절 버튼이 포함된 알림
     n = (await env["db"].execute(select(Notification).where(Notification.user_id == "bob"))).scalars().one()
     assert n.type == "meeting_invite" and n.actor_id == "alice" and n.actor_name == "Alice"

@@ -538,6 +538,8 @@ CONFIGURE_SETTINGS = {
     "git.account_sync": ("on", "off"),
     # 정규식 — 기본 목록에 없는 웹푸시 서비스의 호스트 이름(쉼표·공백 구분, 빈 값은 해제). IP 주소는 발송 시 거부된다
     "push.extra_hosts": re.compile(r"[A-Za-z0-9.\-, ]{0,1000}"),
+    # 사용자별 24시간 외부 회의 초대 메일 상한. 0 은 무제한
+    "meetings.invite_external_daily_limit": re.compile(r"[0-9]{1,6}"),
 }
 
 

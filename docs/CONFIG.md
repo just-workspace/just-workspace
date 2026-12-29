@@ -149,6 +149,8 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 echo '{"settings":{"push.extra_hosts":"push.example.org"}}' | docker compose exec -T backend python -m app.cli configure
 ```
 
+회의 초대 메일은 요청당 100명, 계정으로 지정하지 않은 주소는 사용자별 24시간에 200통으로 제한한다. 하루 상한은 같은 명령으로 변경한다(`{"settings":{"meetings.invite_external_daily_limit":"500"}}`, `0` 은 무제한).
+
 ### 기타
 
 | 변수 | 기본 | 설명 | 출처 |

@@ -81,6 +81,7 @@ DB 의 버전은 `schema_migrations` 의 최대 `version` 값이다.
 | 9 | `users.gitea_login`(Gitea 계정 명시 연결) 컬럼과 유일 색인 추가. 기존 행은 비워 둔다 |
 | 10 | `mail_filter_rules.account_id` 를 VARCHAR(64)로 확장, `mail_scheduled_sends.claimed_at`(예약 발송 선점 시각)·`notifications.email_state`(알림 메일 대기 상태)와 부분 색인 추가. 알림 설정의 '이메일' 항목을 비활성으로 초기화한다(이전 버전에는 발송 기능이 없었다) |
 | 11 | 소유자가 나가서 관리할 사람이 없던 채널에 소유자를 지정한다. 활성 멤버 중 채널 관리자, 먼저 참여한 멤버 순으로 한 명을 정한다. DM 과 소유자가 있는 채널은 변경하지 않는다. 모델 변경은 없다 |
+| 12 | `meeting_invite_mail_log` 테이블 추가(회의 외부 초대 메일의 하루 상한 판정). 기존 행은 변경하지 않는다 |
 
 ### 명령
 

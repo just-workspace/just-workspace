@@ -124,6 +124,11 @@ async def create_first_admin(request: Request, body: AdminCreate, db: AsyncSessi
         email_verified=True,
     )
     db.add(user)
+    await db.flush()
+    from app.admin.settings import builtin_mailserver_enabled
+    from app.mail.directory import assign_mailbox
+    if await builtin_mailserver_enabled(db):
+        await assign_mailbox(db, user, allow_system=True, legacy=False)
     # 신규 설치 보안 기본값(연속 실패 잠금)
     from app.auth import security_policy
     await security_policy.seed_install_defaults(db)

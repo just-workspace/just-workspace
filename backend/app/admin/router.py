@@ -339,19 +339,13 @@ async def list_pending_users(
 
 
 async def mailbox_exists(email: str) -> bool:
-    """내장 메일서버에 해당 주소의 계정이 이미 존재하는지 여부(완전 일치 주소만).
+    """내장 메일서버의 계정 파일에 해당 주소의 계정이 이미 존재하는지 여부.
 
-    app.mail.mailserver.account_exists 는 목록 출력의 문자열 포함 여부만 확인하므로 "min@" 이
-    "jimin@" 에도 일치한다. 가입 차단에 사용하면 정상 이름까지 차단되므로 주소 단위로 구분한다.
+    메일 디렉터리 방식(on)에서는 계정 파일을 사용하지 않으므로 항상 False 이다(app/mail/directory.address_conflict 가 판정한다).
     """
-    import re
-    from app.mail import mailserver
+    from app.mail import directory, mailserver
 
-    rc, out = await asyncio.to_thread(mailserver._docker_exec, ["setup", "email", "list"])
-    if rc != 0:
-        return False
-    want = (email or "").strip().lower()
-    return bool(want) and want in {m.lower() for m in re.findall(r"[^\s<>()*,;]+@[^\s<>()*,;]+", out or "")}
+    return not directory.directory_on() and await mailserver.account_exists(email)
 
 
 async def activate_user(db: AsyncSession, user: User, send_welcome: bool = True) -> bool:
@@ -359,9 +353,9 @@ async def activate_user(db: AsyncSession, user: User, send_welcome: bool = True)
 
     승인 버튼(approve_user)·일괄 승인·초대 링크 가입이 공용한다. 메일 사서함 생성 성공 여부를 반환한다.
     """
-    # Ensure mail account exists in docker-mailserver (only if built-in mailserver is enabled)
+    # 사서함 — 메일 디렉터리 방식(on)에서는 사용자 레코드에 주소를 지정하는 것으로 완료된다(메일서버가 조회한다).
     #
-    # 빈 비밀번호로는 생성할 수 없다 — docker-mailserver 의 addmailuser 가
+    # 계정 파일 방식(off)에서는 메일서버의 계정 파일에도 등록한다. 빈 비밀번호로는 생성할 수 없다 — docker-mailserver 의 addmailuser 가
     # "Password must not be empty" 로 중단한다. 이 경우 계정이 accounts.cf 에
     # 등록되지 않아 postfix 의 virtual_mailbox_maps 에도 누락되고, 해당 주소로 수신되는
     # 메일이 전부 550 "User unknown in virtual mailbox table" 로 반송된다.
@@ -373,11 +367,16 @@ async def activate_user(db: AsyncSession, user: User, send_welcome: bool = True)
     # 승인 전 계정에까지 사서함을 부여하면 스팸 가입자가 본 서버 도메인 주소를 보유하게 되기 때문이다.
     mail_created = True
     if await builtin_mailserver_enabled(db):
+        from app.mail import directory as mail_directory
         try:
-            from app.mail.mailserver import account_exists, create_account
-            exists = await account_exists(user.email)
-            if not exists:
-                mail_created = await create_account(user.email, secrets.token_urlsafe(24))
+            if not mail_directory.directory_on():
+                from app.mail.mailserver import account_exists, create_account
+                exists = await account_exists(user.email)
+                if not exists:
+                    mail_created = await create_account(user.email, secrets.token_urlsafe(24))
+                await mail_directory.assign_mailbox(db, user, legacy=False)
+            else:
+                mail_created = await mail_directory.assign_mailbox(db, user)
         except Exception as e:
             logger.warning("Failed to ensure mail account for %s: %s", user.email, e)
             mail_created = False

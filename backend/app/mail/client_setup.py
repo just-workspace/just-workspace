@@ -54,6 +54,18 @@ def _own_address(email: str | None) -> str | None:
     return e
 
 
+async def _mailbox_address(db: AsyncSession, user: User) -> str | None:
+    """로그인한 사용자의 사서함 주소. 메일 로그인과 같은 기준(directory.builtin_address)을 사용한다.
+
+    users.email 은 LDAP 동기화로 변경되거나 사서함이 없는 외부 IdP 계정의 주소일 수 있다. 계정 파일 방식(off)에서는
+    builtin_address 가 이메일을 반환할 수 있으므로 수신 도메인의 주소만 허용한다.
+    """
+    from app.mail.directory import builtin_address, mail_domains
+
+    e = builtin_address(user) or ""
+    return e if _EMAIL_RE.match(e) and e.rpartition("@")[2] in await mail_domains(db) else None
+
+
 def settings_for(email: str) -> dict:
     return {
         "email": email,
@@ -169,7 +181,7 @@ async def autodiscover(request: Request, db: AsyncSession = Depends(get_db)):
 
 @router.get("/client-setup")
 async def client_setup(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    email = _own_address(user.email)
+    email = await _mailbox_address(db, user)
     if not await _enabled(db) or not email:
         raise HTTPException(status_code=404, detail="내장 메일 계정이 없습니다")
     return settings_for(email)
@@ -228,7 +240,7 @@ def _mobileconfig(email: str, display_name: str) -> str:
 
 @router.get("/client-setup/apple.mobileconfig")
 async def apple_profile(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    email = _own_address(user.email)
+    email = await _mailbox_address(db, user)
     if not await _enabled(db) or not email:
         raise HTTPException(status_code=404, detail="내장 메일 계정이 없습니다")
     body = _mobileconfig(email, user.display_name or "")

@@ -16,6 +16,7 @@ Usage:
     python -m app.cli oauth-clients [--delete <ID>]     # 동적 등록(DCR)된 OAuth 클라이언트 목록·삭제
     python -m app.cli revoke-oidc-keys --yes            # OIDC 서명 키 즉시 폐기(유출 대응) 후 새 키 생성
     python -m app.cli check-config                      # 업데이트 후 조치가 필요한 구성(메일 발신 계정·Git 토큰 범위) 확인
+    python -m app.cli mail-directory status|import|…    # 내장 메일서버의 사용자·주소와 방식 전환(app/mail/cli.py)
     python -m app.cli setup-token                       # 최초 관리자 생성용 설정 토큰 재발급(관리자가 없는 경우에만)
     python -m app.cli configure < settings.json         # DB 에 저장되는 설정 입력(설치 관리자용, 표준 입력 JSON)
     python -m app.cli migrate                           # DB 스키마 변경 단계 적용(실패 시 종료 코드 1)
@@ -128,6 +129,11 @@ async def seed_admin(
         await session.flush()
         audit.stage_action(session, None, "user.create", "user", user.id,
                            {"username": username, "source": source, "is_admin": True})
+        # 사서함 주소. 첫 관리자의 이름은 admin 등 예약된 이름일 수 있다. 계정 파일은 설치 관리자가 작성하므로 등록하지 않는다
+        from app.admin.settings import builtin_mailserver_enabled
+        from app.mail.directory import assign_mailbox
+        if await builtin_mailserver_enabled(session):
+            await assign_mailbox(session, user, allow_system=True, legacy=False)
         if first_admin:
             await security_policy.seed_install_defaults(session)      # 신규 설치 보안 기본값(연속 실패 잠금)
         await _drop_setup_token(session)
@@ -886,6 +892,11 @@ def build_parser() -> argparse.ArgumentParser:
     from app.backup.cli import add_parsers as add_backup_parsers
 
     add_backup_parsers(sub)
+
+    # mail-directory — app/mail/cli.py
+    from app.mail.cli import add_parsers as add_mail_parsers
+
+    add_mail_parsers(sub)
     return parser
 
 

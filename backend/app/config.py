@@ -37,6 +37,10 @@ class Settings(BaseSettings):
 
     # Built-in mail server (Postfix+Dovecot) — disabled by default
     feature_builtin_mailserver: bool = False
+    # 메일 디렉터리(app/mail/directory.py) — 내장 메일서버가 사용자와 주소를 조회하는 위치.
+    #   off: 메일서버의 계정 파일(postfix-accounts.cf). 승인 시 docker exec 로 등록한다
+    #   on : 워크스페이스 DB. 메일서버 컨테이너의 MAIL_DIRECTORY_MODE 와 같아야 하며 .env 의 값 하나로 함께 변경된다
+    mail_directory_mode: str = "off"
     # 헬스체크 대상 메일서버. 빌트인=mailserver 자동. IMAP 클라이언트 모드에서도 내부에 별도
     # 메일서버가 있으면 "host" 또는 "host:port" 지정 시 해당 서버를 모니터링한다. 빈 값이면 검사하지 않는다.
     mail_health_host: str = ""

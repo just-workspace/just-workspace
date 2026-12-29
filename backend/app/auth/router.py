@@ -218,9 +218,15 @@ async def _ldap_email_usable(db: AsyncSession, username: str, email: str, *, exc
         cfg = await get_smtp_config(db)
         if e in {parseaddr(v or "")[1].strip().lower() for v in (cfg.user, cfg.from_addr)}:
             return False
-        if not (ours and local == username) and await builtin_mailserver_enabled(db):
+        if await builtin_mailserver_enabled(db):
             from app.admin.router import mailbox_exists
-            return not await mailbox_exists(e)
+            from app.mail.directory import address_conflict, directory_on
+
+            own = ours and local == username
+            conflict = await address_conflict(db, e, exclude_user_id=exclude_user_id)
+            if conflict in ("alias", "retired") or (conflict == "mailbox" and not (own and not directory_on())):
+                return False
+            return own or not await mailbox_exists(e)
     except Exception as err:  # noqa: BLE001 — 확인할 수 없으면 반영하지 않는다(다음 로그인에서 다시 판정)
         logger.warning("[ldap] 메일 주소 확인 실패(%s): %s", e, err)
         return False
@@ -291,6 +297,7 @@ async def _try_ldap_login(db: AsyncSession, username: str, password: str):
         # 계정 생성 기록 — 생성과 동일한 커밋(2단계 인증이 남은 로그인에서도 계정과 기록이 함께 남는다)
         audit.stage_action(db, None, "user.create", "user", user.id,
                            {"username": uname, "source": "ldap_jit", "dn": dn})
+        await _assign_directory_mailbox(db, user)
         await db.commit()
         return user
 
@@ -314,8 +321,25 @@ async def _try_ldap_login(db: AsyncSession, username: str, password: str):
                             "converted": is_local_account(user)})
     user.auth_source = "ldap"
     user.external_id = dn or user.external_id
+    await _assign_directory_mailbox(db, user)
     await db.commit()
     return user
+
+
+async def _assign_directory_mailbox(db: AsyncSession, user: User) -> None:
+    """디렉터리(LDAP) 계정의 사서함 — 메일 디렉터리 방식에서 이메일이 <사용자명>@<DOMAIN> 일 때만 부여한다.
+
+    계정 파일 방식(off)에서는 관리자가 메일서버에 직접 등록하는 기존 절차를 유지한다. 실패해도 로그인은 계속한다.
+    """
+    from app.mail import directory
+
+    if not directory.directory_on() or user.mail_address or not user.is_active:
+        return
+    try:
+        if await builtin_mailserver_enabled(db):
+            await directory.assign_mailbox(db, user)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[ldap] 사서함 부여 실패(%s): %s", user.username, type(e).__name__)
 
 
 def _client_ip_or_none(request) -> str | None:
@@ -638,7 +662,9 @@ async def _username_blocked(db: AsyncSession, username: str, email: str) -> str 
     try:
         if await builtin_mailserver_enabled(db):
             from app.admin.router import mailbox_exists
-            if await mailbox_exists(email):
+            from app.mail.directory import address_conflict
+            # 디렉터리의 주소(서비스 사서함·별칭·삭제된 사용자의 예약 주소)와 계정 파일의 주소
+            if await address_conflict(db, email) is not None or await mailbox_exists(email):
                 return "이미 사용 중인 사용자명입니다"
     except Exception as e:  # noqa: BLE001
         logger.warning("mailbox existence check failed for %s: %s", email, e)
@@ -1028,11 +1054,12 @@ async def change_password(
     except Exception as e:
         logger.warning("Failed to revoke sessions after password change for %s: %s", user.username, e)
 
-    # Sync password to built-in mail server if enabled
-    if await builtin_mailserver_enabled(db):
+    # 메일서버의 계정 파일에 비밀번호를 동기화한다. 메일 디렉터리 방식(on)에서는 계정 파일을 사용하지 않는다
+    from app.mail.directory import builtin_address, directory_on
+    if not directory_on() and await builtin_mailserver_enabled(db):
         try:
             from app.mail.mailserver import update_password as mail_update_password
-            await mail_update_password(user.email, body.new_password)
+            await mail_update_password(builtin_address(user) or user.email, body.new_password)
         except Exception as e:
             logger.warning("Failed to sync password change to mail server for %s: %s", user.email, e)
 
@@ -1128,11 +1155,12 @@ async def reset_password(request: Request, body: ResetPasswordRequest, db: Async
     except Exception as e:
         logger.warning("Failed to revoke sessions after password reset for %s: %s", user.username, e)
 
-    # Sync password to built-in mail server if enabled
-    if await builtin_mailserver_enabled(db):
+    # 메일서버의 계정 파일에 비밀번호를 동기화한다. 메일 디렉터리 방식(on)에서는 계정 파일을 사용하지 않는다
+    from app.mail.directory import builtin_address, directory_on
+    if not directory_on() and await builtin_mailserver_enabled(db):
         try:
             from app.mail.mailserver import update_password as mail_update_password
-            await mail_update_password(user.email, body.new_password)
+            await mail_update_password(builtin_address(user) or user.email, body.new_password)
         except Exception as e:
             logger.warning("Failed to sync password reset to mail server for %s: %s", user.email, e)
 

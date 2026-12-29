@@ -134,6 +134,7 @@ MODEL_MODULES = (
     "app.backup.models",
     "app.dashboard.models",
     "app.rbi.models",
+    "app.mail.directory_models",
     "app.scim_push.models",
 )
 

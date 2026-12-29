@@ -314,6 +314,17 @@ async def _0017_sso_registry(conn: AsyncConnection) -> None:
     await create_tables(conn, "external_identities", "sso_apps")
 
 
+async def _0018_mail_directory(conn: AsyncConnection) -> None:
+    """메일 디렉터리 — 사서함 주소 열과 서비스 사서함·별칭·예약 주소 표.
+
+    기존 계정의 mail_address 는 채우지 않는다. 실제 사서함은 메일서버의 계정 파일에 있으며 DB 만으로는 알 수 없다.
+    관리자가 app.cli mail-directory import 로 가져온다.
+    """
+    await create_tables(conn, "mail_routes")
+    await add_column(conn, "users", "mail_address")
+    await run_sql(conn, "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_mail_address ON users (lower(mail_address))")
+
+
 STEPS: tuple[Step, ...] = (
     Step(2, "개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 DB 로", _0002_state_out_of_redis),
     Step(3, "SCIM 내보내기 대상·대응표", _0003_scim_push),
@@ -331,4 +342,5 @@ STEPS: tuple[Step, ...] = (
     Step(15, "격리 브라우저 사용자당 활성 세션 하나", _0015_rbi_active_session_unique),
     Step(16, "users.mfa_method(기본 2단계 수단)", _0016_users_mfa_method),
     Step(17, "외부 IdP 계정 연결·SSO 앱 등록부", _0017_sso_registry),
+    Step(18, "users.mail_address, 메일 디렉터리(서비스 사서함·별칭·예약 주소)", _0018_mail_directory),
 )

@@ -27,6 +27,9 @@ class Base(DeclarativeBase):
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        Index("ix_users_mail_address", text("lower(mail_address)"), unique=True),
+    )
 
     id: Mapped[str] = mapped_column(
         String(36), primary_key=True, default=lambda: str(uuid.uuid4())
@@ -43,6 +46,9 @@ class User(Base):
     )
     display_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # 내장 메일서버의 사서함 주소(소문자). 연락처인 email 과 구분하여, 외부 디렉터리가 전달한 이메일만으로 사서함의 소유가
+    # 정해지지 않게 한다. NULL 이면 사서함이 없거나 계정 파일 방식의 기존 계정이다(app/mail/directory.py)
+    mail_address: Mapped[str | None] = mapped_column(String(255), nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     recovery_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False)

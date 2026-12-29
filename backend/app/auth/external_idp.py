@@ -7,6 +7,7 @@
   template · template_params · overrides     app/auth/idp_templates.py
   issuer · client_id · client_secret_enc · scopes · token_auth_method · *_claim
   jit                      첫 로그인 시 계정을 생성한다
+  jit_mailbox              생성한 계정의 이메일이 <사용자명>@<DOMAIN> 이면 그 주소의 내장 사서함을 부여한다
   link_by_email            확인된 이메일이 같은 디렉터리(LDAP 등) 계정에 연결한다
   trust_email              email_verified 가 없거나 false 여도 이 IdP 의 이메일을 확인된 것으로 처리한다
   allowed_domains          이 도메인의 확인된 이메일만 허용한다(비우면 제한 없음)
@@ -55,7 +56,7 @@ _ONCE = "idp:once:"
 DOC_TTL = 3600
 ALLOWED_ALGS = ("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA")
 MFA_METHODS = ("amr", "acr", "none")
-FLAGS = ("jit", "link_by_email", "trust_email", "block_local_password", "trust_mfa")
+FLAGS = ("jit", "jit_mailbox", "link_by_email", "trust_email", "block_local_password", "trust_mfa")
 SUBJECT_MAX = 255
 
 _ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
@@ -575,6 +576,24 @@ async def _create_user(db, p: dict, s: dict) -> User:
     return user
 
 
+async def _ensure_mailbox(db, p: dict, user: User) -> None:
+    """이 IdP 가 생성한 계정에 내장 사서함을 부여한다(jit_mailbox 를 켠 경우). 켜기 전에 생성된 계정은 다음 로그인에서 부여한다.
+
+    다른 방법으로 만든 계정에는 적용하지 않는다. 주소의 검사는 directory.assign_mailbox 가 수행하며, 실패해도 로그인은 계속한다.
+    """
+    if (not p["jit_mailbox"] or user.mail_address or not user.is_active or user.auth_source != "oidc"
+            or not str(user.external_id or "").startswith(f"{p['id']}:")):
+        return
+    from app.admin.settings import builtin_mailserver_enabled
+    from app.mail.directory import assign_mailbox
+
+    try:
+        if await builtin_mailserver_enabled(db):
+            await assign_mailbox(db, user)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[idp] 사서함 부여 실패(user=%s idp=%s): %s", user.id, p["id"], type(e).__name__)
+
+
 async def resolve_user(db, p: dict, s: dict, *, dry_run: bool = False) -> tuple[User | None, str]:
     """(계정, 경로). 경로는 linked | email | jit. 결정할 수 없으면 Refused.
 
@@ -585,6 +604,8 @@ async def resolve_user(db, p: dict, s: dict, *, dry_run: bool = False) -> tuple[
     if (dc := domain_check(p, s)) != "ok":
         raise Refused(dc)
     if user := await _linked_user(db, p["id"], s["sub"]):
+        if not dry_run:
+            await _ensure_mailbox(db, p, user)
         return user, "linked"
     owners: list[User] = []
     if s["email_ok"]:
@@ -600,6 +621,7 @@ async def resolve_user(db, p: dict, s: dict, *, dry_run: bool = False) -> tuple[
         return None, "jit"
     else:
         user, how = await _create_user(db, p, s), "jit"
+        await _ensure_mailbox(db, p, user)
     if not dry_run:
         db.add(ExternalIdentity(user_id=user.id, provider_id=p["id"], subject=s["sub"], email=s["email"] or None))
         await db.flush()

@@ -158,6 +158,25 @@ def _temporary(wait: int) -> PlainTextResponse:
     return PlainTextResponse("TEMP", status_code=429, headers={"Retry-After": str(max(1, int(wait)))})
 
 
+async def _service_mailbox_login(db, pol, address: str, password: str, ip: str | None) -> PlainTextResponse:
+    """사용자에 속하지 않는 사서함(noreply 등)의 로그인. ip 가 None 이면 실패를 집계하지 않는다(내부 주소)."""
+    from app.mail import directory
+
+    if ip and (wait := await security_policy.check_lockout(pol, address, "")):
+        return _temporary(wait)
+    # 시스템 메일의 계정(.env)은 비밀번호를 교체했을 때 디렉터리의 해시와 달라질 수 있으므로 .env 의 값도 인정한다
+    route = await directory.service_mailbox(db, address)
+    env_ok = (address == directory.norm(settings.smtp_user) and bool(settings.smtp_password)
+              and hmac.compare_digest(password.encode(), settings.smtp_password.encode()))
+    if route is not None and (env_ok or await asyncio.to_thread(directory.verify_mailbox_password, route.password_hash, password)):
+        await security_policy.clear_failures(address)
+        return PlainTextResponse("OK")
+    if ip:
+        await security_policy.record_failure(pol, address, "")
+        await protocol_guard.record_ip_failure(pol, ip)
+    return PlainTextResponse("DENY", status_code=403)
+
+
 @router.post("/mail-auth")
 @limiter.limit("60/minute", key_func=protocol_guard.rate_limit_key)
 async def mail_auth(
@@ -179,10 +198,17 @@ async def mail_auth(
                 시스템 사서함, 메일서버에 직접 지정한 비밀번호를 사용하는 사서함이 이에 해당한다
       403 DENY  거부 확정 — 계정 파일로 넘기지 않는다. 정지된 계정, 비밀번호는 맞으나 OTP 가 없거나 틀린 경우,
                 2단계 인증 필수 정책에 해당하는 경우. 계정 파일에는 비밀번호 변경 시 동기화한 동일 비밀번호가 있으므로
-                넘기면 정지·2단계 인증이 메일에서 우회된다
+                넘기면 정지·2단계 인증이 메일에서 우회된다. 삭제된 사용자의 사서함도 계정 파일에 이전 비밀번호가 남아 있으므로
+                거부한다
       429 TEMP  접속 IP 차단·계정 잠금 중 — 비밀번호를 검증하지 않는다(app/auth/protocol_guard.py)
+
+    메일 디렉터리 방식(X-Mail-Directory: on — 메일서버가 실제로 동작하는 방식)에서는 계정 파일이 없으므로 NO 도 거부이며,
+    서비스 사서함의 비밀번호를 여기서 검증한다. 판정하지 못한 로그인은 모두 실패로 집계한다.
     """
     _require_internal_key(x_internal_key)
+    from app.mail import directory
+
+    final = (request.headers.get("x-mail-directory") or "").strip().lower() == "on"
 
     # 본문은 폼 인코딩으로 수신한다. dovecot 의 lua 스크립트가 JSON 을 생성하려면
     # 백슬래시 이스케이프가 필요한데, 해당 백슬래시는 쉘 heredoc 을 여러 겹 거치면서
@@ -193,6 +219,9 @@ async def mail_auth(
     if not email or not password:
         return undecided
 
+    if final and not await directory.ready(db):
+        return _temporary(30)       # 계정을 가져오기 전 — 비밀번호 오류로 응답하지 않는다
+
     # 내부 주소(backend 의 웹메일·시스템 메일)는 차단·잠금의 집계·판정에서 제외한다. 접속 IP 를 모르는 경우(이전 버전의
     # lua)도 제외한다 — 웹메일 접속과 구분할 수 없어, 집계하면 웹메일을 사용하는 것만으로 계정이 잠긴다.
     ip = protocol_guard.client_ip(request)
@@ -201,13 +230,20 @@ async def mail_auth(
     if guarded and (wait := await protocol_guard.ip_blocked(pol, ip)):
         return _temporary(wait)
 
-    rows = (
-        await db.execute(select(User).where(func.lower(User.email) == email).limit(2))
-    ).scalars().all()
+    # 로그인 이름은 사서함 주소이다. 계정 파일 방식에서는 사서함 주소가 기록되지 않은 기존 계정을 이메일로 조회한다
+    # (directory.builtin_address 와 같은 기준). 사서함 주소가 따로 있는 계정은 그 주소로만 로그인한다
+    rows = (await db.execute(select(User).where(func.lower(User.mail_address) == email))).scalars().all()
+    if not rows and not final:
+        rows = (await db.execute(
+            select(User).where(func.lower(User.email) == email, User.mail_address.is_(None)).limit(2))).scalars().all()
     if len(rows) > 1:
         logger.warning("[mail-auth] 같은 메일 주소의 계정이 둘 이상이라 판정하지 않음: %s", email)
     user = rows[0] if len(rows) == 1 else None
+    if user is None and final:
+        return await _service_mailbox_login(db, pol, email, password, ip if guarded else None)
     if user is None:
+        if await directory.is_retired(db, email):
+            return denied
         return undecided            # 공용·시스템 사서함 — 계정 파일이 검증하므로 실패로 집계하지 않는다
     if guarded and (wait := await security_policy.check_lockout(pol, user.username, "")):
         return _temporary(wait)
@@ -227,6 +263,8 @@ async def mail_auth(
         await security_policy.clear_failures(user.username)
         return PlainTextResponse("OK")
     if not user.password_hash:
+        if final:
+            return await _failed(denied)
         return undecided            # 외부 디렉터리 계정 등 — 메일서버에 직접 지정한 비밀번호를 사용할 수 있다
 
     secret = password
@@ -244,7 +282,7 @@ async def mail_auth(
         otp = "" if ok else otp
     # 외부 디렉터리(LDAP)로 전환된 계정의 이전 로컬 비밀번호는 허용하지 않는다(로그인과 동일한 규칙)
     if not await _local_password_allowed(db, user):
-        return await _failed(denied) if ok else undecided
+        return await _failed(denied) if ok or final else undecided
     if not ok:
         return await _failed(undecided)
     if not await protocol_guard.account_password_permitted(db, pol, user):
@@ -268,6 +306,31 @@ async def mail_auth(
 
     await security_policy.clear_failures(user.username)
     return PlainTextResponse("OK")
+
+
+@router.get("/mail-directory/lookup")
+async def mail_directory_lookup(
+    map: str,  # noqa: A002 — Postfix 의 표 이름과 같은 용어
+    key: str,
+    x_internal_key: str | None = Header(None, alias="X-Internal-Key"),
+    db: AsyncSession = Depends(get_db),
+):
+    """메일서버가 주소를 판정할 때 호출한다(Postfix 의 socketmap 데몬, Dovecot 의 userdb).
+
+    map: domain | mailbox | alias | sender | user. 응답은 {"found": bool, "value": ...} 이다. 계정 파일을 가져오기 전에는
+    503 으로 응답하여 메일서버가 일시 오류(451)로 처리하게 한다. 수신 메일마다 호출되므로 속도 제한을 적용하지 않는다.
+    """
+    _require_internal_key(x_internal_key)
+    from app.mail import directory
+
+    lookup = {"domain": directory.lookup_domain, "mailbox": directory.lookup_mailbox, "alias": directory.lookup_alias,
+              "sender": directory.lookup_sender, "user": directory.lookup_user}.get(map)
+    if lookup is None:
+        raise HTTPException(status_code=400, detail="unknown map")
+    if not await directory.ready(db):
+        raise HTTPException(status_code=503, detail="mail directory is not imported")
+    value = await lookup(db, key[:320])
+    return {"found": value is not None, "value": value}
 
 
 class SessionRevokeRequest(BaseModel):

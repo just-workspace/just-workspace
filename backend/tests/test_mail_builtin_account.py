@@ -10,6 +10,8 @@ class _User:
     def __init__(self, email):
         self.id = "u-1"
         self.email = email
+        self.mail_address = None
+        self.auth_source = "local"
 
 
 class _EmptyResult:

@@ -33,6 +33,7 @@ MANIFEST: dict[str, str] = {
     "mailserver/config/auth-workspace.lua": "mailserver/config/auth-workspace.lua",
     "mailserver/config/rspamd-lua/ws_sender_match.lua": "mailserver/config/rspamd-lua/ws_sender_match.lua",
     "mailserver/config/dovecot.cf": "mailserver/config/dovecot.cf",
+    "mailserver/config/mail-directory.py": "mailserver/config/mail-directory.py",
     # 정적 점검 페이지 — nginx 가 직접 읽는다(업데이트 중에는 frontend 도 교체 중일 수 있음)
     "frontend-react/public/maintenance.html": "frontend-react/public/maintenance.html",
 }
@@ -48,6 +49,7 @@ STACK_COPIES: tuple[str, ...] = (
     "mailserver/config/auth-workspace.lua",
     "mailserver/config/rspamd-lua/ws_sender_match.lua",
     "mailserver/config/dovecot.cf",
+    "mailserver/config/mail-directory.py",
     "frontend-react/public/maintenance.html",
 )
 

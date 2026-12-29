@@ -334,7 +334,7 @@ docker compose -p just-workspace
 
 | 파일 | 내용 |
 |---|---|
-| `docker-compose.yml`, `nginx/nginx.conf`, `nginx/security-headers.conf`, `init/init-db.sh`, `scripts/certbot-entrypoint.sh`, `mailserver/config/{user-patches.sh,auth-workspace.lua,rspamd-lua/ws_sender_match.lua,dovecot.cf}`, `frontend-react/public/maintenance.html` | 번들의 파일을 **수정 없이** 사용 |
+| `docker-compose.yml`, `nginx/nginx.conf`, `nginx/security-headers.conf`, `init/init-db.sh`, `scripts/certbot-entrypoint.sh`, `mailserver/config/{user-patches.sh,auth-workspace.lua,rspamd-lua/ws_sender_match.lua,dovecot.cf,mail-directory.py}`, `frontend-react/public/maintenance.html` | 번들의 파일을 **수정 없이** 사용 |
 | `.env` (600) | 아래 표 |
 | `docker-compose.site.yml` | 사이트별 오버라이드 — TLS 를 직접 종단하는 경우 nginx 의 `443:443`, 업로드한 인증서의 발급 CA 가 확인된 경우 Git·backend 컨테이너에 해당 CA 파일을 마운트하는 항목(§15의 "사설 CA") |
 | `nginx/site.d/{http,listen-main,listen-rbi,headers}.conf` | 아래 "nginx" |

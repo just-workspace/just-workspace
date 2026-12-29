@@ -590,3 +590,33 @@ async def test_step17_creates_sso_tables_twice(eng):
     async with eng.begin() as conn:
         await conn.execute(text("DELETE FROM users WHERE id = 'u1'"))
     assert await scalar(eng, "SELECT count(*) FROM external_identities") == 0
+
+
+async def test_step18_adds_the_mail_directory_twice(eng):
+    """단계 18 — 메일 디렉터리. 기존 사용자의 값은 변경하지 않고, 다시 적용해도 등록된 주소를 유지한다. 같은 사서함 주소는 하나만 허용한다."""
+    await mg.migrate(eng, log=quiet)
+    async with eng.begin() as conn:
+        await conn.execute(text("DROP TABLE mail_routes"))
+        await conn.execute(text("ALTER TABLE users DROP COLUMN mail_address"))
+        for name in ("kim", "lee"):
+            await conn.execute(text(
+                "INSERT INTO users (id, username, email, email_verified, is_admin, is_active, created_at, updated_at) "
+                "VALUES (:n, :n, :e, true, false, true, now(), now())"), {"n": name, "e": f"{name}@example.com"})
+    for round_no in range(2):
+        async with eng.begin() as conn:
+            await conn.execute(text("DELETE FROM schema_migrations WHERE version >= 18"))
+        await mg.migrate(eng, log=quiet)
+        if round_no == 0:
+            assert await scalar(eng, "SELECT count(*) FROM users WHERE mail_address IS NOT NULL") == 0
+            async with eng.begin() as conn:
+                await conn.execute(text("UPDATE users SET mail_address = 'kim@example.com' WHERE id = 'kim'"))
+                await conn.execute(text(
+                    "INSERT INTO mail_routes (id, address, kind, targets, created_at, updated_at) "
+                    "VALUES ('r1', 'team@example.com', 'alias', '[\"kim@example.com\"]', now(), now())"))
+    assert await scalar(eng, "SELECT mail_address FROM users WHERE id = 'kim'") == "kim@example.com"
+    assert await scalar(eng, "SELECT enabled FROM mail_routes WHERE address = 'team@example.com'") is True
+    for sql in ("UPDATE users SET mail_address = 'KIM@example.com' WHERE id = 'lee'",
+                "INSERT INTO mail_routes (id, address, kind, created_at, updated_at) VALUES ('r2', 'team@example.com', 'alias', now(), now())"):
+        with pytest.raises(IntegrityError):
+            async with eng.begin() as conn:
+                await conn.execute(text(sql))

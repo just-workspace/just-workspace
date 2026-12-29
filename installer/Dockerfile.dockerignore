@@ -16,6 +16,7 @@
 !mailserver/config/auth-workspace.lua
 !mailserver/config/rspamd-lua/ws_sender_match.lua
 !mailserver/config/dovecot.cf
+!mailserver/config/mail-directory.py
 !installer/requirements.txt
 !installer/app/**
 !installer/keys/**

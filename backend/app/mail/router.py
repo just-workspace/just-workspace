@@ -133,25 +133,28 @@ def _builtin_account(user: User, enabled: bool | None = None) -> MailAccount | N
         enabled = getattr(_settings, "feature_builtin_mailserver", False)
     if not enabled:
         return None
-    # 이메일이 없는 사용자(관리자가 아이디만으로 생성한 계정 등)는 내장 메일함이 없다.
+    # 사서함이 없는 사용자(이메일 없이 생성한 계정, 사서함을 부여하지 않은 외부 IdP 계정 등)는 내장 메일함이 없다.
     # 빈 주소로 가상 계정을 생성하면 IMAP 로그인이 실패하여 /mailboxes 가 502(서버 장애처럼)로 표시되었다.
     # 계정 자체가 없는 것(목록이 비어 있고 /mailboxes 404 "메일 계정이 설정되지 않았습니다")으로 처리한다.
-    if not (user.email or "").strip():
+    from app.mail.directory import builtin_address
+
+    addr = builtin_address(user)
+    if not addr:
         return None
 
     account = MailAccount(
         id=f"builtin-{user.id}",
         user_id=user.id,
         display_name=f"{_settings.domain} 메일",
-        email=user.email,
+        email=addr,
         imap_host="mailserver", imap_port=993, imap_security="ssl",
         smtp_host="mailserver", smtp_port=587, smtp_security="starttls",
-        username=user.email,
+        username=addr,
         password_encrypted="",
         is_default=True,
     )
     # 마스터 인증 표식 — 해당 사용자 본인 주소로만 부여. DB·요청 본문 계정에는 생성되지 않는다.
-    access_guard.mark_builtin(account, user.email)
+    access_guard.mark_builtin(account, addr)
     return account
 
 

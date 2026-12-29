@@ -360,6 +360,7 @@ class IdpBody(BaseModel):
     allowed_domains: list[str] | None = None
     group_map: dict[str, str] | None = None
     jit: bool | None = None
+    jit_mailbox: bool | None = None
     link_by_email: bool | None = None
     trust_email: bool | None = None
     block_local_password: bool | None = None

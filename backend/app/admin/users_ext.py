@@ -397,6 +397,12 @@ async def delete_user(
             await _delete_personal_rows(db, user.id)
             # users.id 를 FK 없이 보유한 OAuth 리프레시 토큰 — 행은 남더라도 사용할 수 없도록 폐기한다
             await revoke_user_refresh_tokens(db, user.id)
+            # 사서함 주소를 예약한다. 메일 데이터가 남으므로 같은 주소를 다른 사람에게 부여하면 이전 메일이 노출된다
+            mail_reserved = None
+            from app.admin.settings import builtin_mailserver_enabled
+            if await builtin_mailserver_enabled(db):
+                from app.mail.directory import retire_user_mailbox
+                mail_reserved = await retire_user_mailbox(db, user)
             await db.delete(user)
             rooms = shared_moved.pop("rooms", [])
             files_summary = file_moved.summary() if file_moved else None
@@ -404,7 +410,7 @@ async def delete_user(
                 db, admin.id, "user.delete", "user", user_id,
                 {"username": username, "transfer_to": transfer_to,
                  "transferred": impact["transfer_required"], "deleted": impact["deleted"],
-                 "shared_moved": shared_moved, "files_moved": files_summary},
+                 "shared_moved": shared_moved, "files_moved": files_summary, "mail_reserved": mail_reserved},
                 _client_ip(request),
             )
             await db.flush()

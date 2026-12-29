@@ -37,6 +37,8 @@ def _master(monkeypatch):
 class _User:
     id = "u-1"
     email = "me@example.org"
+    mail_address = None
+    auth_source = "local"
 
 
 def _ext(**kw):

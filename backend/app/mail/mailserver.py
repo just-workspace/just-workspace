@@ -130,11 +130,12 @@ async def update_password(email: str, new_password: str) -> bool:
 
 
 async def account_exists(email: str) -> bool:
-    """Check if a mail account exists."""
-    rc, out = await asyncio.to_thread(
-        _docker_exec,
-        ["setup", "email", "list"],
-    )
-    if rc != 0:
+    """계정 파일에 이 주소의 계정이 있는지 여부(완전 일치만).
+
+    목록 출력에 주소가 포함되는지만 확인하면 "min@" 이 "jimin@" 에도 일치하여 사서함이 생성되지 않는다.
+    """
+    want = (email or "").strip().lower()
+    if not want:
         return False
-    return email in out
+    rc, out = await asyncio.to_thread(_docker_exec, ["setup", "email", "list"])
+    return rc == 0 and want in {m.lower() for m in re.findall(r"[^\s<>()*,;]+@[^\s<>()*,;]+", out or "")}

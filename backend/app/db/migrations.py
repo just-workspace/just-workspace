@@ -289,6 +289,21 @@ async def _0014_audit_chain(conn: AsyncConnection) -> None:
                         "WHERE chain_hash IS NULL")
 
 
+async def _0015_rbi_active_session_unique(conn: AsyncConnection) -> None:
+    """격리 브라우저 — 사용자당 활성 세션 하나(부분 유일 인덱스).
+
+    동시 시작으로 이미 겹친 활성 행이 있으면 최근 것만 유지하고 나머지를 종료로 표시한다. 종료한 행의 컨테이너는
+    기동 후 정리 작업(app/rbi/service.py reap_once)이 고아 컨테이너로 판정하여 삭제한다.
+    """
+    await run_sql(conn, (
+        "UPDATE rbi_sessions SET status = 'ended', end_reason = 'error', ended_at = now() "
+        "WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY started_at DESC, id) AS rn "
+        "FROM rbi_sessions WHERE status IN ('starting', 'running')) ranked WHERE rn > 1)"
+    ))
+    await run_sql(conn, "CREATE UNIQUE INDEX IF NOT EXISTS ux_rbi_sessions_active_user ON rbi_sessions (user_id) "
+                        "WHERE status IN ('starting', 'running')")
+
+
 STEPS: tuple[Step, ...] = (
     Step(2, "개인 잠금 PIN·POP3 읽음 표시·새 메일 감시 위치를 DB 로", _0002_state_out_of_redis),
     Step(3, "SCIM 내보내기 대상·대응표", _0003_scim_push),
@@ -303,4 +318,5 @@ STEPS: tuple[Step, ...] = (
     Step(12, "회의 외부 초대 메일 발송 기록", _0012_meeting_invite_mail_log),
     Step(13, "CalDAV·CardDAV 변경 카운터와 리소스 이름", _0013_dav_ctag_and_names),
     Step(14, "감사 기록 해시 체인", _0014_audit_chain),
+    Step(15, "격리 브라우저 사용자당 활성 세션 하나", _0015_rbi_active_session_unique),
 )

@@ -490,3 +490,52 @@ async def test_step14_adds_audit_chain_and_seals_existing_rows(eng, monkeypatch)
     out = await ac.snapshot_verify()
     assert out["ok"], out["problems"]
     assert out["checked"] == 500 and out["unsealed"] == 0
+
+
+async def test_step15_keeps_latest_active_rbi_session_and_serializes_starts(eng, monkeypatch):
+    """단계 15 — 겹친 활성 행은 최근 것만 유지한다. 여러 연결의 동시 시작도 전체 상한을 초과하지 않는다."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    from app.config import get_settings
+    from app.rbi import service as svc
+    from app.rbi.models import RbiSession
+
+    await mg.migrate(eng, log=quiet)
+    async with eng.begin() as conn:
+        await conn.execute(text("DROP INDEX ux_rbi_sessions_active_user"))
+        await conn.execute(text("DELETE FROM schema_migrations WHERE version >= 15"))
+        await conn.execute(text(
+            "INSERT INTO rbi_sessions (id, user_id, target_id, target_key, status, container_name, vnc_password_enc, "
+            "idle_minutes, max_hours, started_at, last_seen_at) SELECT id, u, 't', 'k', st, id, '', 15, 8, "
+            "now() - m * interval '1 minute', now() FROM (VALUES ('s1', 'u1', 'running', 5), ('s2', 'u1', 'starting', 1), "
+            "('s3', 'u1', 'ended', 0), ('s4', 'u2', 'running', 9)) AS v(id, u, st, m)"))
+    for _ in range(2):
+        await mg.migrate(eng, log=quiet)
+        assert "ux_rbi_sessions_active_user" in await indexes(eng)
+        assert await scalar(eng, "SELECT string_agg(id, ',' ORDER BY id) FROM rbi_sessions "
+                                 "WHERE status IN ('starting', 'running')") == "s2,s4"
+        async with eng.begin() as conn:
+            await conn.execute(text("DELETE FROM schema_migrations WHERE version >= 15"))
+    await mg.migrate(eng, log=quiet)
+
+    async with eng.begin() as conn:
+        await conn.execute(text("DELETE FROM rbi_sessions"))
+    monkeypatch.setattr(get_settings(), "rbi_max_sessions", 2)
+    monkeypatch.setattr(svc, "_start_lock", lambda: asyncio.Lock())      # 워커 간 상황 — 프로세스 내 잠금을 공유하지 않는다
+    factory = async_sessionmaker(eng, class_=AsyncSession, expire_on_commit=False)
+    target = SimpleNamespace(id="t", key="k")
+
+    async def one(i):
+        async with factory() as s:
+            row = RbiSession(id=f"n{i}", user_id=f"u{i % 5}", target_id="t", target_key="k", status="starting",
+                             container_name=f"n{i}", vnc_password_enc="")
+            try:
+                return await svc._reserve(s, f"u{i % 5}", target, row)
+            except svc.SessionStartError as e:
+                return e.status
+    await asyncio.gather(*[one(i) for i in range(10)])
+    assert await scalar(eng, "SELECT count(*) FROM rbi_sessions WHERE status = 'starting'") == 2
+    assert await scalar(eng, "SELECT count(DISTINCT user_id) FROM rbi_sessions WHERE status = 'starting'") == 2

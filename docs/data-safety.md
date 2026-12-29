@@ -84,6 +84,7 @@ DB 의 버전은 `schema_migrations` 의 최대 `version` 값이다.
 | 12 | `meeting_invite_mail_log` 테이블 추가(회의 외부 초대 메일의 하루 상한 판정). 기존 행은 변경하지 않는다 |
 | 13 | `calendars.ctag_seq`·`address_books.ctag_seq`(CalDAV·CardDAV 변경 카운터), `calendar_events.dav_name`·`contacts.dav_name`(36자를 초과하는 리소스 이름)와 유일 인덱스 추가. 기존 행의 값은 변경하지 않는다 |
 | 14 | `audit_logs.seq`·`prev_hash`·`chain_hash`(감사 기록 해시 체인)와 부분 인덱스 2개 추가. 기존 행의 값은 변경하지 않으며, 기동 후 봉인 작업이 나누어 채운다 |
+| 15 | `rbi_sessions` 에 사용자당 활성 세션을 하나로 제한하는 부분 유일 인덱스 추가. 활성 행이 겹치면 최근 것만 유지하고 나머지를 종료로 표시한다 |
 
 ### 명령
 

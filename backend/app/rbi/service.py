@@ -21,7 +21,8 @@ import secrets
 import time
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import inspect, select
+from sqlalchemy import inspect, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -290,6 +291,64 @@ async def _await_target_allowed(t: RbiTarget, wait: float | None = None) -> None
         await asyncio.sleep(1.0)
 
 
+# 세션 시작의 직렬화 — 워커 내부(asyncio)와 워커 간(PostgreSQL advisory lock 키)
+_START_LOCK_KEY = 0x6A77_7262
+_start_lock_state: tuple[object, asyncio.Lock] | None = None
+
+
+def _start_lock() -> asyncio.Lock:
+    """이벤트 루프별로 하나(asyncio.Lock 은 최초로 대기한 루프에 종속된다)."""
+    global _start_lock_state
+    loop = asyncio.get_running_loop()
+    if _start_lock_state is None or _start_lock_state[0] is not loop:
+        _start_lock_state = (loop, asyncio.Lock())
+    return _start_lock_state[1]
+
+
+async def _reserve(db: AsyncSession, user_id: str, t: RbiTarget, sess: RbiSession) -> RbiSession | None:
+    """사용자당 1개·전체 상한을 검사하고 starting 행을 기록한다(원자적). 동일 대상의 활성 세션이 이미 있으면 그 세션을 반환한다.
+
+    거절할 때도 rollback 이 아닌 commit 으로 트랜잭션(advisory lock)을 종료한다 — rollback 은 호출자가 보유한 객체를
+    만료시켜 이후의 속성 접근이 실패한다.
+    """
+    busy = SessionStartError("이미 다른 대상의 격리 브라우저가 열려 있습니다. 먼저 종료하십시오", 409)
+    cap = get_settings().rbi_max_sessions
+    async with _start_lock():
+        if db.get_bind().dialect.name == "postgresql":
+            await db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _START_LOCK_KEY})
+        existing = await active_sessions(db, user_id)
+        same = next((e for e in existing if e.target_id == t.id), None)
+        full = not existing and len(await active_sessions(db)) >= cap
+        if existing or full:
+            await db.commit()
+            if same is not None:
+                return same
+            raise busy if existing else SessionStartError(
+                f"동시 세션 상한({cap})에 도달했습니다. 잠시 후 다시 시도하십시오", 429)
+        try:
+            async with db.begin_nested():      # 유일 인덱스 충돌 시 이 부분만 롤백한다
+                db.add(sess)
+        except IntegrityError:
+            await db.commit()
+            for e in await active_sessions(db, user_id):
+                if e.target_id == t.id:
+                    return e
+            raise busy from None
+        await db.commit()
+    return None
+
+
+async def _release_reserved(db: AsyncSession, sid: str, message: str) -> None:
+    """준비 단계에서 실패한 시작 요청의 자리를 반환한다(컨테이너는 아직 없다). 이미 종료된 행은 변경하지 않는다.
+
+    요청이 취소되면 db 는 질의 도중에 중단된 상태일 수 있으므로 별도 세션을 사용한다."""
+    async with AsyncSession(db.bind, expire_on_commit=False) as own:
+        await own.execute(
+            update(RbiSession).where(RbiSession.id == sid, RbiSession.status == "starting")
+            .values(status="error", error=message[:500], ended_at=_now(), end_reason="error"))
+        await own.commit()
+
+
 async def start_session(db: AsyncSession, user, t: RbiTarget, client_ip: str | None, mode: str | None = None) -> RbiSession:
     """세션 하나를 기동한다. 동일 사용자의 활성 세션이 있으면 해당 세션을 반환한다(컨테이너는 사용자당 1개).
 
@@ -299,23 +358,6 @@ async def start_session(db: AsyncSession, user, t: RbiTarget, client_ip: str | N
     want = pol.validate_mode(mode) if mode else target_mode(t)
     if want not in allowed_modes(t):
         raise SessionStartError("이 대상은 미러 모드로 열 수 없습니다(관리자가 정한 방식만)", 400)
-    existing = await active_sessions(db, user.id)
-    for e in existing:
-        if e.target_id == t.id:
-            return e
-    if existing:
-        raise SessionStartError("이미 다른 대상의 격리 브라우저가 열려 있습니다. 먼저 종료하십시오", 409)
-    if len(await active_sessions(db)) >= s_cfg.rbi_max_sessions:
-        raise SessionStartError(f"동시 세션 상한({s_cfg.rbi_max_sessions})에 도달했습니다. 잠시 후 다시 시도하십시오", 429)
-
-    # 네트워크(브리지)를 먼저 보장한다 — 사이드카는 브리지가 있어야 규칙을 적용하고 하트비트를 ok 로 전환한다
-    try:
-        await dk.ensure_network()
-    except dk.DockerError as e:
-        raise SessionStartError(str(e), 503)
-    await _preflight()
-    await _await_target_allowed(t)
-
     sid = secrets.token_hex(16)
     pw = secrets.token_urlsafe(24)
     tp = target_policy(t)
@@ -326,8 +368,30 @@ async def start_session(db: AsyncSession, user, t: RbiTarget, client_ip: str | N
         idle_minutes=t.idle_minutes, max_hours=t.max_hours, client_ip=client_ip,
         started_at=_now(), last_seen_at=_now(),
     )
-    db.add(sess)
-    await db.commit()
+    # 검사와 starting 행의 기록을 하나의 임계 구역에서 완료한 뒤에 준비(네트워크·격리 규칙 확인, 최대 수십 초)를 수행한다.
+    # 이전에는 검사 → 준비 → 기록 순서여서, 준비하는 동안 도착한 요청이 모두 상한 검사를 통과하였다(감사 124).
+    existing = await _reserve(db, user.id, t, sess)
+    if existing is not None:
+        return existing
+
+    try:
+        # 네트워크(브리지)를 먼저 보장한다 — 사이드카는 브리지가 있어야 규칙을 적용하고 하트비트를 ok 로 전환한다
+        try:
+            await dk.ensure_network()
+        except dk.DockerError as e:
+            raise SessionStartError(str(e), 503)
+        await _preflight()
+        await _await_target_allowed(t)
+        # 준비하는 동안 사용자가 종료했거나 권한이 회수되어 정리된 요청이면 컨테이너를 생성하지 않는다
+        await db.refresh(sess)
+        if sess.status != "starting":
+            raise SessionStartError("시작하는 동안 세션이 종료되었습니다", 409)
+    except BaseException as e:
+        # 요청 취소(CancelledError)를 포함하여 자리를 반환한다 — 남으면 정리 작업이 실행될 때까지 다시 시작할 수 없다
+        await asyncio.shield(_release_reserved(db, sid, str(e) or type(e).__name__))
+        if isinstance(e, SessionStartError):
+            await db.refresh(sess)
+        raise
 
     if want == "mirror":
         args = pol.mirror_docker_create_args(
@@ -352,11 +416,18 @@ async def start_session(db: AsyncSession, user, t: RbiTarget, client_ip: str | N
             running, code = await dk.container_state(cid)
             what = "미러 에이전트" if want == "mirror" else "KasmVNC"
             raise dk.DockerError(f"{what} 가 45초 안에 듣기 시작하지 않았습니다" if running else f"세션 컨테이너가 바로 종료되었습니다(exit {code})")
+        # 기동하는 동안 종료된 세션(사용자 종료·권한 회수)을 실행 중으로 되돌리지 않는다
+        await db.refresh(sess)
+        if sess.status != "starting":
+            await dk.remove_container(cid)
+            raise SessionStartError("시작하는 동안 세션이 종료되었습니다", 409)
         sess.status = "running"
         sess.last_seen_at = _now()
         await db.commit()
         logger.info("[rbi] session %s (%s) started for user %s → %s (%s)", sid[:8], want, user.id, t.key, upstream)
         return sess
+    except SessionStartError:
+        raise
     except Exception as e:  # noqa: BLE001
         logger.error("[rbi] session %s start failed: %s", sid[:8], e)
         if sess.container_id:

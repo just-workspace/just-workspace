@@ -619,3 +619,127 @@ async def test_reaper_keeps_container_of_session_still_starting(db_session, fake
     fake_docker.orphans = [("feedface0001", name)]
     st = await svc.reap_once(db_session)
     assert st["orphans"] == 0 and "feedface0001" not in fake_docker.removed
+
+
+# ── 감사 1211 #124: 동시 시작 요청의 원자성 ──
+
+@pytest.fixture()
+async def file_db(tmp_path):
+    """연결이 여러 개인 실제 동시 실행 — 메모리 SQLite 는 연결을 공유하므로 파일 DB 를 사용한다."""
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+    from app.db.models import Base
+
+    eng = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'rbi.db'}", connect_args={"timeout": 30})
+    async with eng.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    yield async_sessionmaker(eng, class_=AsyncSession, expire_on_commit=False)
+    await eng.dispose()
+
+
+async def test_concurrent_starts_same_user_make_one_container(file_db, fake_docker, monkeypatch):
+    import asyncio
+
+    async def slow_network():
+        await asyncio.sleep(0.05)   # 준비 구간에 다른 요청이 도착하도록 한다
+    monkeypatch.setattr(dk, "ensure_network", slow_network)
+    async with file_db() as s0:
+        t = await _target(s0)
+        tid = t.id
+
+    async def one():
+        async with file_db() as s:
+            return await svc.start_session(s, ALICE, await s.get(RbiTarget, tid), None)
+    results = await asyncio.gather(*[one() for _ in range(4)])
+    assert len({r.id for r in results}) == 1
+    assert len(fake_docker.created) == 1
+
+
+async def test_concurrent_starts_respect_global_cap(file_db, fake_docker, monkeypatch):
+    import asyncio
+    from app.config import get_settings
+
+    async def slow_network():
+        await asyncio.sleep(0.05)
+    monkeypatch.setattr(dk, "ensure_network", slow_network)
+    monkeypatch.setattr(get_settings(), "rbi_max_sessions", 1)
+    async with file_db() as s0:
+        tid = (await _target(s0)).id
+
+    async def one(u):
+        async with file_db() as s:
+            try:
+                return await svc.start_session(s, u, await s.get(RbiTarget, tid), None)
+            except svc.SessionStartError as e:
+                return e
+    res = await asyncio.gather(one(ALICE), one(BOB), one(ADMIN))
+    errs = [r for r in res if isinstance(r, svc.SessionStartError)]
+    assert len(errs) == 2 and all(e.status == 429 for e in errs)
+    assert len(fake_docker.created) == 1
+
+
+async def test_preflight_failure_releases_reserved_slot(db_session, fake_docker, monkeypatch):
+    fake_docker.network_ok = False
+    t = await _target(db_session)
+    with pytest.raises(svc.SessionStartError):
+        await svc.start_session(db_session, ALICE, t, None)
+    assert await svc.active_sessions(db_session) == []
+    fake_docker.network_ok = True
+    s = await svc.start_session(db_session, ALICE, t, None)
+    assert s.status == "running"
+
+
+async def test_active_session_unique_per_user(db_session):
+    from sqlalchemy.exc import IntegrityError
+    base = dict(user_id="u-x", target_id="t", target_key="k", container_name="c", vnc_password_enc="e")
+    db_session.add(RbiSession(id="a" * 32, status="running", **base))
+    await db_session.commit()
+    db_session.add(RbiSession(id="b" * 32, status="ended", **base))   # 종료된 행은 개수를 제한하지 않는다
+    await db_session.commit()
+    db_session.add(RbiSession(id="c" * 32, status="starting", **base))
+    with pytest.raises(IntegrityError):
+        await db_session.commit()
+    await db_session.rollback()
+
+
+async def test_cancelled_start_releases_reserved_slot(file_db, fake_docker, monkeypatch):
+    """준비 중에 요청이 취소되면(연결 종료) 자리를 반환한다 — 남으면 정리 작업이 실행될 때까지 다시 시작할 수 없다."""
+    import asyncio
+
+    entered = asyncio.Event()
+
+    async def hang():
+        entered.set()
+        await asyncio.sleep(30)
+    monkeypatch.setattr(dk, "ensure_network", hang)
+    async with file_db() as s0:
+        tid = (await _target(s0)).id
+
+    async def one():
+        async with file_db() as s:
+            return await svc.start_session(s, ALICE, await s.get(RbiTarget, tid), None)
+    task = asyncio.create_task(one())
+    await entered.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    async with file_db() as s:
+        assert await svc.active_sessions(s) == [] and fake_docker.created == []
+
+
+async def test_session_stopped_during_preparation_is_not_started(file_db, fake_docker, monkeypatch):
+    """준비하는 동안 사용자가 종료한 세션은 컨테이너를 생성하지 않고, 종료 상태를 유지한다."""
+    async with file_db() as s0:
+        tid = (await _target(s0)).id
+
+    async def stop_meanwhile():
+        async with file_db() as s:
+            for x in await svc.active_sessions(s):
+                await svc.stop_session(s, x, "user")
+    monkeypatch.setattr(dk, "ensure_network", stop_meanwhile)
+    async with file_db() as s:
+        with pytest.raises(svc.SessionStartError) as e:
+            await svc.start_session(s, ALICE, await s.get(RbiTarget, tid), None)
+        assert e.value.status == 409
+    async with file_db() as s:
+        row = (await svc.recent_sessions(s))[0]
+        assert row.status == "ended" and row.end_reason == "user" and fake_docker.created == []

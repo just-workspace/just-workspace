@@ -8,7 +8,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, Index, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.models import Base
@@ -71,6 +71,10 @@ class RbiSession(Base):
     __table_args__ = (
         Index("ix_rbi_sessions_user_id", "user_id"),
         Index("ix_rbi_sessions_status", "status"),
+        # 사용자당 활성(starting·running) 세션은 하나 — 동시 시작 요청에 대한 최종 방어선(app/rbi/service.py start_session)
+        Index("ux_rbi_sessions_active_user", "user_id", unique=True,
+              postgresql_where=text("status IN ('starting', 'running')"),
+              sqlite_where=text("status IN ('starting', 'running')")),
     )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)

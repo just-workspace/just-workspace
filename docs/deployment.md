@@ -155,7 +155,7 @@ sudo bash scripts/restore.sh <백업 파일>             # 검증 → 중지 →
 bash scripts/health.sh          # Docker · 컨테이너 · DB · Redis · API · 디스크 · 인증서 만료 (--json)
 ```
 
-로그·디스크·문제 해결은 [operate.md](operate.md) 7~9절이 동일하게 적용된다.
+로그·디스크·문제 해결은 [operate.md](operate.md) 8~10절이 동일하게 적용된다.
 
 ### 플러그인
 

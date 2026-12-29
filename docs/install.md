@@ -323,7 +323,7 @@ docker logs jw-installer                       # 마지막에 새 설치 토큰�
 
 ```bash
 docker exec jw-installer jw reset-admin <아이디>                  # 임시 비밀번호가 화면에 1회 출력된다
-docker exec jw-installer jw reset-admin <아이디> --disable-2fa    # 인증 앱도 분실한 경우
+docker exec jw-installer jw reset-admin <아이디> --disable-2fa    # OTP 앱도 분실한 경우
 ```
 
 관리자 계정에 한해 사용한다. 해당 계정의 활성 세션은 전부 종료된다. 일반 계정의 비밀번호는 관리 화면에서 재설정한다.

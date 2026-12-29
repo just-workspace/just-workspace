@@ -169,6 +169,62 @@ describe('자동 재입장', () => {
   })
 })
 
+describe('재입장 토큰', () => {
+  const failToken = (status: number) => vi.mocked($fetch).mockImplementation(async (url: any) => {
+    if (String(url) === '/api/meetings/token') throw Object.assign(new Error('x'), { statusCode: status })
+    return {} as any
+  })
+
+  it('로그인 사용자는 재입장 시 토큰을 새로 발급받는다(처음 토큰은 15분 후 만료)', async () => {
+    vi.useFakeTimers()
+    try {
+      await m.joinRoom('r1', { cameraEnabled: false, micEnabled: false })
+      expect(rooms[0].token).toBe('tok-0')
+      rooms[0].emit('disconnected', undefined)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(rooms).toHaveLength(2)
+      expect(rooms[1].token).toBe('tok-1')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('재발급이 거부되면(내보내짐·초대 해제) 재시도하지 않고 종료 화면으로 전환한다', async () => {
+    vi.useFakeTimers()
+    try {
+      await m.joinRoom('r1', { cameraEnabled: false, micEnabled: false })
+      failToken(403)
+      rooms[0].emit('disconnected', undefined)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(rooms).toHaveLength(1)
+      expect(S().remoteEnded).toBe(true)
+      expect(S().inCall).toBe(false)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('일시적인 오류이면 다시 시도한다', async () => {
+    vi.useFakeTimers()
+    try {
+      await m.joinRoom('r1', { cameraEnabled: false, micEnabled: false })
+      failToken(502)
+      rooms[0].emit('disconnected', undefined)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(S().connectionState).toBe('rejoining')
+      tokenOk()
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(rooms).toHaveLength(2)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('손님은 받은 토큰을 그대로 사용한다', async () => {
+    vi.useFakeTimers()
+    try {
+      await m.joinRoomWithToken('wss://good/livekit/', 'guest-tok', 'r1', { cameraEnabled: false, micEnabled: false })
+      rooms[0].emit('disconnected', undefined)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(rooms[1].token).toBe('guest-tok')
+    } finally { vi.useRealTimers() }
+  })
+})
+
 describe('상태 동기화', () => {
   it('브라우저의 "공유 중지"로 끝내면 공유 버튼이 내려간다', async () => {
     await m.joinRoom('r1', { cameraEnabled: false, micEnabled: false })

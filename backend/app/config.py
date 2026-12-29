@@ -90,6 +90,11 @@ class Settings(BaseSettings):
     livekit_api_key: str = ""
     livekit_api_secret: str = ""
     livekit_ws_url: str = ""  # 브라우저용 WS URL (빈값이면 app_url에서 자동 파생)
+    # LiveKit 입장 토큰 유효 시간(분, 5~360). 접속 중인 참가자의 토큰은 LiveKit 서버가 갱신하므로 회의 길이와 무관하다.
+    # LiveKit 토큰은 취소할 수 없으므로 내보낸·정지된 사용자가 이미 받은 토큰으로 다시 입장할 수 있는 기간이 된다.
+    livekit_token_ttl_minutes: int = 15
+    # 손님(초대 링크 입장) 토큰 유효 시간(분, 5~360). 손님은 재입장 시 토큰을 다시 발급받을 경로가 없다.
+    livekit_guest_token_ttl_minutes: int = 360
 
     # 무손실 음성 릴레이(ws-audiorelay, profiles: audiorelay). 시크릿은 릴레이 RELAY_SECRET 과 동일한 값.
     # 비어 있으면 relay-token 엔드포인트가 503 반환 → 클라이언트는 음악 티어로 fallback 한다.

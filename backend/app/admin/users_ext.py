@@ -113,6 +113,8 @@ async def bulk_users(
                     await sess_mod.revoke_user_sessions(user.id)
                 except Exception:
                     pass
+                from app.meetings import livekit
+                livekit.kick_user_everywhere_soon(user.id)           # 참여 중인 통화·회의
                 # 열려 있는 격리 브라우저 세션도 즉시 종료한다(실패해도 정지는 유지)
                 from app.rbi.service import enforce_access_quietly
                 await enforce_access_quietly(db, user_id=uid, actor_id=admin.id, ip=_client_ip(request))
@@ -347,6 +349,9 @@ async def delete_user(
         await sess_mod.revoke_user_sessions(user_id)
     except Exception:
         pass
+    # 참여 중인 통화·회의에서 내보낸다(백그라운드, 실패해도 삭제는 유지)
+    from app.meetings import livekit
+    livekit.kick_user_everywhere_soon(user_id)
     # 삭제된 계정이 열어 둔 격리 브라우저 세션도 즉시 종료한다(실패해도 삭제는 유지)
     from app.rbi.service import enforce_access_quietly
     await enforce_access_quietly(db, user_id=user_id, actor_id=admin.id, ip=_client_ip(request))

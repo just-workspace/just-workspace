@@ -192,7 +192,16 @@ async def remove_member(
     # 소유자가 나갔거나 내보내진 경우 남은 멤버 중 한 사람에게 소유권을 승계한다(관리 공백 방지)
     promoted = await service.ensure_channel_owner(db, channel_id)
     await manager.notify_channels_changed([target_user_id] + ([promoted] if promoted else []))
+    # 해당 채널의 음성 방·채널 통화에 참여 중이면 내보낸다. 멤버십은 토큰 발급 시에만 검사하므로 이미 연결된
+    # 참가자는 그대로 남는다
+    await _kick_from_channel_calls(channel_id, target_user_id)
     return {"ok": True}
+
+
+async def _kick_from_channel_calls(channel_id: str, user_id: str) -> None:
+    from app.meetings import livekit
+    for room in (f"voice-{channel_id}", f"chan-{channel_id}"):
+        await livekit.kick_user(room, user_id)
 
 
 # ─── Messages ───

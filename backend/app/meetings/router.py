@@ -635,6 +635,7 @@ async def update_room(
     row, meta = await _host_row(db, name, user)
     fields = body.model_fields_set
     time_changed = False
+    removed_invitees: list[tuple[str | None, str | None]] = []
 
     new_sched = None
     if "scheduled_at" in fields:
@@ -673,6 +674,7 @@ async def update_room(
         if body.remove_invitee_ids:
             for inv in await repo.get_invitees(db, row.id):
                 if inv.id in body.remove_invitee_ids:
+                    removed_invitees.append((inv.user_id, inv.email))
                     await db.delete(inv)
         if body.add_invitees:
             added = await repo.add_invitees(db, row.id, body.add_invitees, host_user_id=str(user.id))
@@ -692,6 +694,10 @@ async def update_room(
         if "max_participants" in fields and body.max_participants:
             meta.max_participants = body.max_participants
         await store.save_room_meta(meta)
+
+    # 초대에서 제외한 사용자가 참여 중이면 내보낸다. 다른 경로로 초대된 상태인 사용자는 유지한다
+    if row is not None and removed_invitees:
+        await _kick_uninvited(db, row, name, removed_invitees)
 
     # 호스트 캘린더 일정 동기 갱신 (best-effort)
     if row is not None and time_changed and row.host_calendar_event_id and row.scheduled_at:
@@ -713,6 +719,26 @@ async def update_room(
         await _notify_invitees(db, row, added, user)
 
     return await _detail(db, row, meta, user, name)
+
+
+async def _kick_uninvited(db: AsyncSession, row: MeetingDB, room: str,
+                          removed: list[tuple[str | None, str | None]]) -> int:
+    """초대에서 제외된 내부 사용자를 LiveKit 방에서 내보낸다. 호스트와 아직 초대된 사용자는 제외한다. 반환: 내보낸 수."""
+    if not livekit.is_configured():
+        return 0
+    from sqlalchemy import func
+    uids: set[str] = {u for u, _e in removed if u}
+    emails = {e.strip().lower() for _u, e in removed if e}
+    if emails:
+        rows = (await db.execute(select(User.id).where(func.lower(User.email).in_(emails)))).scalars().all()
+        uids |= {str(x) for x in rows}
+    n = 0
+    for uid in uids - {str(row.host_user_id)}:
+        u = await db.get(User, uid)
+        if u is not None and await repo.my_invite(db, row.id, u) is not None:
+            continue
+        n += await livekit.kick_user(room, uid)
+    return n
 
 
 async def _detail(db: AsyncSession, row: MeetingDB | None, meta, user: User, name: str) -> MeetingDetail:
@@ -1142,6 +1168,7 @@ async def approve_request(name: str, req_id: str, user: User = Depends(get_curre
         room=name,
         identity=f"guest-{req.id}",
         name=req.nickname,
+        ttl=livekit.GUEST_TOKEN_TTL,
     )
     await store.set_join_request_status(name, req_id, "approved", livekit_token=token)
     return {"status": "approved"}
@@ -1374,6 +1401,7 @@ async def submit_join_request(token: str, body: JoinRequestCreate,
             room=meta.name,
             identity=f"guest-{req.id}",
             name=nickname,
+            ttl=livekit.GUEST_TOKEN_TTL,
         )
         await store.set_join_request_status(meta.name, req.id, "approved", livekit_token=lk_token)
         return JoinRequestResponse(
@@ -1391,7 +1419,7 @@ async def submit_join_request(token: str, body: JoinRequestCreate,
         if not req:
             raise HTTPException(status_code=429, detail="대기 신청이 너무 많거나 회의실을 찾을 수 없습니다")
         await _ensure_lk_room(meta)
-        lk_token = livekit.generate_token(room=meta.name, identity=f"guest-{req.id}", name=nickname)
+        lk_token = livekit.generate_token(room=meta.name, identity=f"guest-{req.id}", name=nickname, ttl=livekit.GUEST_TOKEN_TTL)
         await store.set_join_request_status(meta.name, req.id, "approved", livekit_token=lk_token)
         return JoinRequestResponse(
             request_id=req.id, status="approved", token=lk_token, livekit_url=livekit.get_ws_url(),

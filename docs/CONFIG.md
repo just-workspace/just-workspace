@@ -111,6 +111,8 @@ Just Workspace 의 환경별 설정값은 스택의 `.env` 파일에 정의한�
 | `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | (비움) | 회의 서버 인증. 비우면 회의가 비활성화된다 | 생성 |
 | `LIVEKIT_URL` / `LIVEKIT_WS_URL` | `http://livekit:7880` / (`APP_URL` 에서 파생) | 회의 서버의 내부 주소 / 브라우저 접속 주소 | 고정 / 수동 |
 | `LIVEKIT_TURN_TLS_PUBLISH` | `443` | 회의 중계의 보안 연결(TURN/TLS)을 게시할 호스트 포트 | 파생(프록시 하단 443, 그 외 5349) |
+| `LIVEKIT_TOKEN_TTL_MINUTES` | `15` | 로그인 사용자의 통화 입장 토큰 유효 시간(5~360분). 접속 중인 통화의 길이와 무관하다. 내보낸 사용자가 이미 받은 토큰으로 다시 입장할 수 있는 기간이므로 짧게 유지한다 | 수동 |
+| `LIVEKIT_GUEST_TOKEN_TTL_MINUTES` | `360` | 초대 링크로 입장하는 손님의 토큰 유효 시간(5~360분). 이 시간이 지난 후 연결이 끊기면 초대 링크로 다시 입장해야 한다 | 수동 |
 | `AUDIORELAY_SECRET` | (비움) | 무손실 오디오 릴레이의 토큰 서명 키 | 생성 |
 | `AUDIORELAY_WT_PUBLIC_URL` | (비움) | WebTransport 공개 주소. 비우면 WebSocket 만 사용한다 — [voice-lossless.md](voice-lossless.md) | 파생 |
 | `AUDIORELAY_WT_PORT` / `AUDIORELAY_WT_CERT` / `AUDIORELAY_WT_KEY` | `4433` / 인증서 볼륨의 경로 | WebTransport 의 UDP 포트와 인증서 | 고정 / 파생 |

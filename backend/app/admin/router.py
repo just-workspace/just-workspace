@@ -591,6 +591,9 @@ async def deactivate_user_endpoint(
         await sess_mod.revoke_user_sessions(user.id)
     except Exception as e:
         logger.warning("비활성화 후 세션 폐기 실패(%s): %s", user.username, e)
+    # 참여 중인 음성 채널·통화·회의에서도 내보낸다(백그라운드, 실패해도 정지는 유지)
+    from app.meetings import livekit
+    livekit.kick_user_everywhere_soon(user.id)
     # 열려 있는 격리 브라우저 세션도 즉시 종료한다(실패해도 정지는 유지 — 회수 작업이 30초 이내에 재확인)
     from app.rbi.service import enforce_access_quietly
     await enforce_access_quietly(db, user_id=user.id, actor_id=admin.id, ip=_client_ip(request))

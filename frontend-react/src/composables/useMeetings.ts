@@ -14,7 +14,7 @@
 // 반드시 connectToRoom 을 거치므로 lk() 가 이미 채워져 있다.
 import type { DisconnectReason, Participant, Room } from 'livekit-client'
 import { createStore } from 'zustand'
-import { $fetch } from '~/lib/api'
+import { $fetch, errorStatus } from '~/lib/api'
 import { i18n } from '~/i18n'
 import { addToast } from '~/composables/useToast'
 import { markActionDone } from '~/composables/useNotifications'
@@ -226,6 +226,10 @@ export interface ConnectOptions {
 }
 // 끊김 시 재접속을 위한 마지막 접속 정보. leaveRoom 이 비우므로 의도적 퇴장에서는 재입장이 실행되지 않는다.
 let _lastConn: { wsUrl: string; token: string; opts?: ConnectOptions } | null = null
+// 재입장 시 입장 토큰을 새로 발급받는 함수. LiveKit 입장 토큰은 유효 시간이 짧으므로(기본 15분) 처음 받은 토큰을
+// 재사용하면 그 시간이 지난 후의 끊김(절전·네트워크 단절·서버 재기동)에서 재입장이 모두 실패한다. 재발급 시
+// 멤버십·초대를 다시 검사한다. 로그인 사용자의 입장(joinRoom)에만 설정하고, 손님은 받은 토큰을 그대로 사용한다.
+let _tokenRefresher: (() => Promise<{ wsUrl: string; token: string }>) | null = null
 let _rejoinTimer: ReturnType<typeof setTimeout> | null = null
 // 접속 세대 번호 — 새 입장·재입장 시도·퇴장·취소 시 증가한다. 진행 중이던 접속은 대기(토큰·connect)에서 복귀했을 때
 // 세대가 변경되어 있으면 자체 중단한다. 도입 이전에는 [참여하기] 연속 클릭으로 방 2개에 접속되어 한쪽이 화면 없이
@@ -521,6 +525,16 @@ function _cancelRejoin() {
   if (_rejoinTimer) { clearTimeout(_rejoinTimer); _rejoinTimer = null }
 }
 
+/** 상대 측에서 종료된 통화(방 종료·내보내짐·재입장 거부) — 접속 정보를 초기화하고 회의 화면을 종료 화면으로 전환한다 */
+function _endRemotely() {
+  _lastConn = null
+  _tokenRefresher = null
+  _cancelRejoin()
+  set({ connectionState: 'disconnected', currentRoomName: null, inCall: false, callStartedAt: null, remoteEnded: true, rejoinAttempt: 0 })
+  void _sessionWakeLock().release()
+  void nativeMeeting.stop()
+}
+
 async function _tryRejoin() {
   if (!_lastConn) { set({ connectionState: 'disconnected' }); return }
   const n = S().rejoinAttempt
@@ -531,13 +545,30 @@ async function _tryRejoin() {
   set({ connectionState: 'rejoining', rejoinAttempt: n + 1 })
   _cancelRejoin()
   _rejoinTimer = setTimeout(async () => {
-    const c = _lastConn
+    let c = _lastConn
     if (!c) { set({ connectionState: 'disconnected' }); return }
+    const my = ++_connSeq
     try {
+      if (_tokenRefresher) {
+        let fresh: { wsUrl: string; token: string }
+        try {
+          fresh = await _tokenRefresher()
+        } catch (e) {
+          const status = errorStatus(e)
+          if (status === 401 || status === 403 || status === 404) {
+            // 세션 만료·내보내짐·초대 해제·방 종료 — 재입장할 수 없으므로 종료 화면으로 전환한다
+            if (my === _connSeq && _lastConn) _endRemotely()
+            return
+          }
+          throw e
+        }
+        if (my !== _connSeq || !_lastConn) throw new JoinCancelledError()
+        c = { ..._lastConn, wsUrl: fresh.wsUrl, token: fresh.token }
+      }
       // 마이크·카메라는 입장 시점 값이 아닌 "지금" 값을 사용한다 — 회의 중 음소거한 사용자가 재입장으로 다시 송출되어서는 안 된다.
       // (회의 중 변경한 장치는 switchActiveDevice 가 c.opts 에 기록한다)
       const opts = { ...c.opts, cameraEnabled: S().cameraEnabled, micEnabled: S().micEnabled }
-      await connectToRoom(c.wsUrl, c.token, opts, ++_connSeq)
+      await connectToRoom(c.wsUrl, c.token, opts, my)
       set({ rejoinAttempt: 0 })
     } catch (e) {
       // 취소(나가기·더 최근 시도)는 실패가 아니다 — 재접속하지 않는다
@@ -643,6 +674,7 @@ async function connectToRoom(wsUrl: string, token: string, opts: ConnectOptions 
       // _lastConn 이 남아 있으면 본인 퇴장이 아니라 상대 측에서 종료된 것(방 종료·내보내짐) — 회의 화면이 종료 화면으로 전환한다
       const remote = !!_lastConn
       _lastConn = null
+      _tokenRefresher = null
       set({ connectionState: 'disconnected', currentRoomName: null, inCall: false, callStartedAt: null, ...(remote ? { remoteEnded: true } : {}) })
       void wakeLock.release()
       void nativeMeeting.stop()
@@ -813,6 +845,12 @@ export const joinRoom = async (roomName: string, opts?: ConnectOptions) => {
     // 토큰을 발급한 백엔드가 호스트 여부를 함께 반환한다.
     set({ currentRoomName: roomName, isHost: tokenData.is_host ?? false })
     await connectToRoom(tokenData.livekit_url, tokenData.token, opts, my)
+    if (my === _connSeq) {
+      _tokenRefresher = async () => {
+        const r = await getToken(roomName)
+        return { wsUrl: r.livekit_url, token: r.token }
+      }
+    }
   } finally {
     _userJoins--
   }
@@ -828,6 +866,7 @@ export const joinRoomWithToken = async (wsUrl: string, token: string, roomName: 
     if (my !== _connSeq) throw new JoinCancelledError()
     set({ currentRoomName: roomName, isHost: false })
     await connectToRoom(wsUrl, token, opts, my)
+    if (my === _connSeq) _tokenRefresher = null
   } finally {
     _userJoins--
   }
@@ -845,6 +884,7 @@ async function _leave() {
   const wakeLock = _sessionWakeLock()
   // beforeunload/Disconnected 핸들러가 재접속하지 않도록 먼저 초기화한다
   _lastConn = null
+  _tokenRefresher = null
   _cancelRejoin()
   set({ rejoinAttempt: 0, connectionState: 'disconnected', micInterrupted: false, inCall: false, callStartedAt: null, remoteEnded: false })
   void wakeLock.release()

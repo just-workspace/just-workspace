@@ -12,6 +12,8 @@ Usage:
     python -m app.cli link-ldap kim --dn "CN=..."       # 기존 계정에 LDAP 항목(DN) 지정(로컬 계정 전환·DN 변경)
     python -m app.cli gitea-links                       # 사용자별 Git(Gitea) 계정 연결 상태(연결되지 않은 같은 이름의 계정 표시)
     python -m app.cli link-gitea kim --login kim-dev    # 기존 계정에 Gitea 계정 지정(--unlink: 해제)
+    python -m app.cli oauth-clients [--delete <ID>]     # 동적 등록(DCR)된 OAuth 클라이언트 목록·삭제
+    python -m app.cli revoke-oidc-keys --yes            # OIDC 서명 키 즉시 폐기(유출 대응) 후 새 키 생성
     python -m app.cli setup-token                       # 최초 관리자 생성용 설정 토큰 재발급(관리자가 없는 경우에만)
     python -m app.cli configure < settings.json         # DB 에 저장되는 설정 입력(설치 관리자용, 표준 입력 JSON)
     python -m app.cli migrate                           # DB 스키마 변경 단계 적용(실패 시 종료 코드 1)
@@ -329,6 +331,47 @@ async def link_gitea(username: str, login: str | None) -> tuple[str | None, str 
         return old, new
 
 
+async def oauth_dynamic_clients() -> list[dict]:
+    """동적 등록(RFC 7591)된 OAuth 클라이언트 — 등록 순."""
+    from sqlalchemy import select
+
+    from app.db.models import OAuthDynamicClient
+    from app.db.session import async_session
+
+    async with async_session() as session:
+        rows = (await session.execute(select(OAuthDynamicClient).order_by(OAuthDynamicClient.created_at))).scalars().all()
+    return [{"client_id": r.client_id, "name": r.client_name, "created_at": str(r.created_at or ""),
+             "last_used_at": str(r.last_used_at or "")} for r in rows]
+
+
+async def delete_oauth_dynamic_client(client_id: str) -> bool:
+    """동적 등록 클라이언트를 삭제한다 — 동의 기록을 삭제하고 리프레시 토큰을 폐기한다. 없으면 False."""
+    from app.admin import audit
+    from app.auth.oauth_provider import delete_dynamic_client
+    from app.db.session import async_session
+
+    async with async_session() as session:
+        if not await delete_dynamic_client(session, client_id):
+            return False
+        audit.stage_action(session, None, "oauth.client.delete_dynamic", "oauth_client", None,
+                           {"client_id": client_id, "source": "cli"})
+        await session.commit()
+        return True
+
+
+async def revoke_oidc_keys() -> str:
+    """OIDC 서명 키를 모두 폐기하고 새 키를 생성한다. 반환값: 새 kid."""
+    from app.admin import audit
+    from app.auth import jwks
+    from app.db.session import async_session
+
+    async with async_session() as session:
+        key = await jwks.revoke_all_now(session)
+        await audit.log_action(session, None, "oauth.signing_key.revoke_all", "oidc_key", None,
+                               {"new_kid": key.kid, "source": "cli"})
+        return key.kid
+
+
 # ─── 하위 명령 ───
 
 
@@ -454,6 +497,26 @@ def _cmd_link_gitea(args) -> int:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
     print(f"'{args.username}' 계정의 Gitea 연결: {old or '(없음)'} → {new or '(없음)'} — 최대 60초 후 반영됩니다")
+    return 0
+
+
+def _cmd_oauth_clients(args) -> int:
+    if args.delete:
+        if not asyncio.run(delete_oauth_dynamic_client(args.delete)):
+            print("ERROR: 등록된 클라이언트가 없습니다", file=sys.stderr)
+            return 1
+        print(f"삭제했습니다: {args.delete} — 발급된 액세스 토큰은 최대 1시간 후 만료됩니다")
+        return 0
+    for r in asyncio.run(oauth_dynamic_clients()):
+        print(f"{r['client_id']}  {r['name'] or '-'}  등록 {r['created_at'][:19]}  최근 사용 {r['last_used_at'][:19] or '없음'}")
+    return 0
+
+
+def _cmd_revoke_oidc_keys(args) -> int:
+    if not args.yes:
+        print("ERROR: 발급된 액세스 토큰이 모두 즉시 무효가 됩니다. 실행하려면 --yes 를 지정하십시오", file=sys.stderr)
+        return 2
+    print(f"서명 키를 폐기했습니다. 새 kid={asyncio.run(revoke_oidc_keys())}")
     return 0
 
 
@@ -649,6 +712,14 @@ def build_parser() -> argparse.ArgumentParser:
     which.add_argument("--login", help="Gitea 계정 이름")
     which.add_argument("--unlink", action="store_true", help="명시 연결 해제")
     lg.set_defaults(func=_cmd_link_gitea)
+
+    oc = sub.add_parser("oauth-clients", help="동적 등록(DCR)된 OAuth 클라이언트를 표시하거나 삭제한다")
+    oc.add_argument("--delete", metavar="CLIENT_ID", help="삭제할 클라이언트 ID")
+    oc.set_defaults(func=_cmd_oauth_clients)
+
+    rk = sub.add_parser("revoke-oidc-keys", help="OIDC 서명 키를 즉시 폐기하고 새 키를 만든다(유출 대응)")
+    rk.add_argument("--yes", action="store_true", help="실행 확인")
+    rk.set_defaults(func=_cmd_revoke_oidc_keys)
 
     st = sub.add_parser("setup-token", help="첫 관리자 만들기용 설정 토큰을 다시 발급한다(관리자가 없을 때만)")
     st.set_defaults(func=_cmd_setup_token)

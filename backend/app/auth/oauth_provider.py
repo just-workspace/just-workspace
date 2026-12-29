@@ -8,7 +8,7 @@ import json
 import logging
 import secrets
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -16,7 +16,7 @@ from itsdangerous import BadSignature
 import jwt
 from jwt import PyJWTError as JWTError   # 기존 python-jose 의 JWTError 대체
 from pydantic import BaseModel
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from urllib.parse import parse_qs, parse_qsl, quote, unquote_plus, urlencode, urlparse
 
@@ -261,6 +261,77 @@ async def _touch_dynamic_client(db: AsyncSession, client_id: str) -> None:
     await db.commit()
 
 
+# ── 동적 등록(DCR) 클라이언트 정리 ─────────────────────────
+# /oauth/register 는 인증 없이 공개되므로, 토큰을 한 번도 받지 않은 등록이 전역 상한
+# (oauth_dynamic_clients_max)을 채우면 정상 MCP 커넥터 등록이 계속 거부된다.
+# 정리 대상은 "한 번도 토큰을 발급받지 않았고(last_used_at 없음) 일정 시간이 지난" 행뿐이다.
+# 토큰을 한 번이라도 받은 클라이언트(실사용 커넥터)는 관리자가 직접 지우기 전까지 남는다.
+
+
+async def purge_unused_dynamic_clients(db: AsyncSession, older_than: timedelta,
+                                       limit: int | None = None) -> int:
+    """토큰을 한 번도 받지 않고 ``older_than`` 이 지난 DCR 클라이언트를 오래된 순으로 지운다.
+
+    ``limit`` 이 있으면 그 수만큼만 지운다(상한 도달 시 밀어내기용). 지운 행의 동의 기록도 함께 지운다.
+    반환: 지운 클라이언트 수. 커밋은 호출부가 한다.
+    """
+    cutoff = datetime.now(timezone.utc) - older_than
+    q = (select(OAuthDynamicClient.client_id)
+         .where(OAuthDynamicClient.last_used_at.is_(None), OAuthDynamicClient.created_at < cutoff)
+         .order_by(OAuthDynamicClient.created_at))
+    if limit is not None:
+        q = q.limit(max(0, int(limit)))
+    ids = list((await db.execute(q)).scalars().all())
+    if not ids:
+        return 0
+    await db.execute(delete(OAuthConsent).where(OAuthConsent.client_id.in_(ids)))
+    await db.execute(delete(OAuthDynamicClient).where(OAuthDynamicClient.client_id.in_(ids)))
+    return len(ids)
+
+
+async def delete_dynamic_client(db: AsyncSession, client_id: str) -> bool:
+    """관리자 삭제 — DCR 클라이언트 행과 동의 기록을 지우고 남은 리프레시 토큰을 폐기한다.
+
+    이미 발급된 액세스 토큰(수명 1시간)은 만료까지 남는다. 커밋은 호출부가 한다.
+    """
+    from app.db.models import OAuthRefreshToken
+
+    row = (await db.execute(select(OAuthDynamicClient).where(
+        OAuthDynamicClient.client_id == client_id))).scalar_one_or_none()
+    if row is None:
+        return False
+    now = datetime.now(timezone.utc)
+    await db.execute(update(OAuthRefreshToken)
+                     .where(OAuthRefreshToken.client_id == client_id, OAuthRefreshToken.revoked_at.is_(None))
+                     .values(revoked_at=now))
+    await db.execute(delete(OAuthConsent).where(OAuthConsent.client_id == client_id))
+    await db.delete(row)
+    return True
+
+
+async def run_dcr_cleanup() -> None:
+    """한 시간마다 미사용 DCR 클라이언트 정리 — 한 워커만(Redis 락). Redis 가 없으면 이번 회차는 건너뛴다."""
+    import asyncio
+
+    from app.db.session import async_session
+    while True:
+        try:
+            from app.chat.redis_client import get_redis
+            r = await get_redis()
+            if await r.set("oauth:dcr:cleanup", "1", nx=True, ex=3000):
+                async with async_session() as db:
+                    n = await purge_unused_dynamic_clients(
+                        db, timedelta(hours=max(1, settings.oauth_dcr_unused_ttl_hours)))
+                    await db.commit()
+                if n:
+                    logger.info("DCR: 미사용 동적 클라이언트 %d개 정리", n)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[dcr] 미사용 동적 클라이언트 정리 실패: %s", e)
+        await asyncio.sleep(3600)
+
+
 async def _sign(db: AsyncSession, payload: dict, typ: str | None = None) -> str:
     """활성 RSA 키로 서명한다. ``kid`` 헤더가 있어야 RP 가 JWKS 에서 키를 선택할 수 있다.
 
@@ -353,9 +424,13 @@ def is_access_token(token: str, payload: dict) -> bool:
     return payload.get("type") == "workspace_oauth" and not payload.get("nonce")
 
 
-async def verify_access_token(db: AsyncSession, token: str, **kw) -> dict:
-    """발행한 서명 키(RS256, 교체 중이면 복수)로 검증한다. 일치하는 키가 없으면 JWTError."""
-    keys = await jwks_mod.get_all_keys(db)
+async def verify_access_token(db: AsyncSession, token: str, *, allow_retired: bool = False, **kw) -> dict:
+    """발행한 서명 키(RS256, 교체 중이면 복수)로 검증한다. 일치하는 키가 없으면 JWTError.
+
+    활성·다음 키와 폐기 후 토큰 수명 이내의 키만 사용한다(jwks.get_verification_keys). ``allow_retired`` 는 만료된 토큰도
+    허용하는 로그아웃 id_token_hint 와 같이 권한을 부여하지 않는 식별 용도에만 사용한다.
+    """
+    keys = (await jwks_mod.get_all_keys(db)) if allow_retired else (await jwks_mod.get_verification_keys(db))
     try:
         kid = jwt.get_unverified_header(token).get("kid")
     except JWTError:
@@ -613,6 +688,20 @@ async def register_client(
         await db.execute(select(func.count()).select_from(OAuthDynamicClient))
     ).scalar_one()
     if count >= settings.oauth_dynamic_clients_max:
+        # 상한 도달 시 먼저 정리한다 — ① 보관 기한이 지난 미사용분 전부, ② 그래도 초과이면 최소 유지 시간
+        # (oauth_dcr_evict_min_age_minutes)이 지난 미사용분을 오래된 순으로 대체한다. 정상 클라이언트는 등록 직후
+        # 인가·토큰 교환을 마치므로 그 시간 이내에 last_used_at 이 기록된다.
+        purged = await purge_unused_dynamic_clients(
+            db, timedelta(hours=max(1, settings.oauth_dcr_unused_ttl_hours)))
+        over = count - purged - settings.oauth_dynamic_clients_max + 1
+        if over > 0:
+            purged += await purge_unused_dynamic_clients(
+                db, timedelta(minutes=max(1, settings.oauth_dcr_evict_min_age_minutes)), limit=over)
+        if purged:
+            await db.commit()
+            logger.info("DCR: 상한 도달 — 미사용 동적 클라이언트 %d개 정리", purged)
+        count -= purged
+    if count >= settings.oauth_dynamic_clients_max:
         return _oauth_error(
             "invalid_client_metadata",
             "Dynamic client registration limit reached",
@@ -814,13 +903,13 @@ async def authorize(
         )
 
     # 2단계 인증 필수 정책 대상이면서 미등록 상태 — 일반 API 가 403 으로 차단하는 것과 같이 연동 앱에도 인가하지
-    # 않는다. 화면 요청이면 등록 화면(설정 › 보안)으로 이동시킨다.
+    # 않는다. 화면 요청이면 등록 화면(설정 › 보안)으로 이동시키고, 등록 후 같은 인가 요청으로 복귀하도록 next 를 싣는다.
     from app.auth import security_policy
 
     if security_policy.totp_setup_required(_pol, user):
         if silent:
             return _prompt_error("interaction_required")
-        return RedirectResponse(url="/settings/security?enroll=1", status_code=302)
+        return RedirectResponse(url=f"/settings/security?enroll=1&next={quote(current_url, safe='')}", status_code=302)
 
     auth_time = int(_rec["created"]) if isinstance(_rec, dict) and _rec.get("created") else None
 
@@ -1323,7 +1412,9 @@ async def _grant_refresh_token(
         req_set = [s for s in requested.split() if s]
         granted = set(old.scope.split())
         if any(s not in granted for s in req_set):
-            await db.commit()
+            # RFC 6749 §5.2 — invalid_scope 는 리프레시 토큰을 무효화할 사유가 아니다. 위의 소비 표시를 취소하여
+            # 클라이언트가 같은 토큰으로 재시도할 수 있게 한다(커밋하면 재시도가 재사용으로 판정되어 체인 전체가 폐기된다)
+            await db.rollback()
             return _oauth_error("invalid_scope", "Requested scope exceeds grant")
         scope = " ".join(req_set)
 
@@ -1462,7 +1553,7 @@ async def userinfo(request: Request, db: AsyncSession = Depends(get_db)):
 @router.post("/introspect")
 async def introspect(request: Request, db: AsyncSession = Depends(get_db)):
     """토큰 상태 조회. 클라이언트 인증 필수이며, 요청 클라이언트에게 발급된 토큰만 active 로 응답한다
-    (1st-party trusted 정적 클라이언트는 리소스 서버 역할로 모든 토큰을 조회할 수 있다)."""
+    (비밀값·서명으로 인증한 1st-party trusted 정적 클라이언트만 리소스 서버 역할로 모든 토큰을 조회할 수 있다)."""
     data = dict(await request.form())
     authed = await _authenticate_client(request, data, db)
     if authed is None:
@@ -1474,7 +1565,9 @@ async def introspect(request: Request, db: AsyncSession = Depends(get_db)):
         return inactive
 
     def _visible(owner: str | None) -> bool:
-        return owner == caller or (not caller_cfg.get("dynamic") and _client_is_trusted(caller_cfg))
+        # 공개 클라이언트(desktop-app 등)는 client_id 만으로 통과하므로 자신에게 발급된 토큰만 조회한다
+        return owner == caller or (not caller_cfg.get("dynamic") and not caller_cfg.get("public")
+                                   and _client_is_trusted(caller_cfg))
 
     if token.count(".") == 2:
         try:
@@ -1529,7 +1622,8 @@ async def _logout_client(db: AsyncSession, params: dict) -> tuple[dict | None, s
     claims = None
     if hint:
         try:
-            claims = await verify_access_token(db, hint, options={"verify_aud": False, "verify_exp": False},
+            claims = await verify_access_token(db, hint, allow_retired=True,
+                                               options={"verify_aud": False, "verify_exp": False},
                                                issuer=settings.app_url)
         except JWTError:
             claims = None

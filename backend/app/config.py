@@ -109,6 +109,10 @@ class Settings(BaseSettings):
     # Max number of dynamically registered (RFC 7591 DCR) clients. /oauth/register
     # rejects with 400 once this cap is reached (abuse safeguard for open reg).
     oauth_dynamic_clients_max: int = 500
+    # 토큰을 한 번도 받지 않은 DCR 클라이언트를 정기 정리하기까지의 시간(시).
+    oauth_dcr_unused_ttl_hours: int = 24
+    # 상한 도달 시 등록 후 이 시간(분)이 지난 미사용 DCR 클라이언트부터 대체한다.
+    oauth_dcr_evict_min_age_minutes: int = 10
 
     # MCP remote connector (Streamable HTTP + legacy SSE).
     # Auth is OAuth Bearer by default. The static-key path below is an

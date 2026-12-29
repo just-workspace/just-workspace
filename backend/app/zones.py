@@ -202,6 +202,7 @@ LOOPS: list[tuple[str, str]] = [
     ("core", "app.middleware.access_log:run_log_flusher"),
     ("core", "app.middleware.access_log:run_log_cleanup"),
     ("core", "app.auth.jwks:run_key_maintenance"),           # OIDC 서명 키 정기 교체(사전 게시 → 승격 → 폐기 키 정리, 단일 워커)
+    ("core", "app.auth.oauth_provider:run_dcr_cleanup"),     # 미사용 동적 등록(DCR) 클라이언트 정리(한 워커)
     ("core", "app.auth.ldap_sync:run_loop"),                 # LDAP 디프로비저닝 대조(설정이 켜진 경우만, 한 워커)
     ("calendar", "app.main:_reminder_loop"),                 # 일정 알림
     ("mail", "app.mail.poller:run_poller"),                  # 메일 인박스 폴러(새 메일 이벤트)

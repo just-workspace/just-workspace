@@ -219,6 +219,8 @@ docker compose exec backend python -m app.cli seed-admin --username <아이디> 
 docker compose exec backend python -m app.cli reset-admin <아이디>                # 임시 비밀번호 발급 — 화면에 한 번만 나온다
 docker compose exec backend python -m app.cli reset-admin <아이디> --disable-2fa  # 인증 앱도 잃어버렸을 때
 docker compose exec backend python -m app.cli link-ldap <아이디> --dn "CN=…"      # 기존 계정에 LDAP 항목(DN) 지정
+docker compose exec backend python -m app.cli oauth-clients                     # 동적 등록된 OAuth 클라이언트 목록(--delete <ID>: 삭제)
+docker compose exec backend python -m app.cli revoke-oidc-keys --yes             # OIDC 서명 키 즉시 폐기(유출 대응)
 docker compose exec backend python -m app.cli gitea-links                       # 사용자별 Git(Gitea) 계정 연결 상태
 docker compose exec backend python -m app.cli link-gitea <아이디> --login <계정>  # 기존 계정에 Gitea 계정 지정(--unlink: 해제)
 ```
@@ -227,6 +229,8 @@ docker compose exec backend python -m app.cli link-gitea <아이디> --login <�
 - 동일한 이름의 일반 계정이 이미 존재하면 관리자로 승격하지 않고 경고만 기록한다. 서버에서 명시적으로 승격하려면 `seed-admin --username <아이디> --promote` 를 사용한다.
 - `reset-admin` 은 관리자 계정에만 사용한다(일반 계정은 거부한다 — 관리 화면에서 재설정한다). 해당 계정의 활성 세션, 앱 토큰, 앱 비밀번호, MCP 개인 토큰은 모두 무효화된다.
 - `link-ldap` 은 로컬 계정을 LDAP 계정으로 전환하거나, 디렉터리에서 항목의 이름이 변경된 LDAP 계정의 DN 을 갱신할 때 사용한다. LDAP 로그인은 사용자명만 같은 로컬 계정에 연결하지 않는다(디렉터리에 같은 이름을 둔 다른 사람이 계정을 넘겨받는 것을 방지한다). 같은 사람임을 확인한 후 지정하면 다음 LDAP 로그인에서 연결된다. 거부된 로그인은 감사 기록에 `auth.ldap.link_refused` 로 남으며, 상세 내용의 `dn` 값을 그대로 사용한다. 이미 연결된 LDAP 계정은 조직 단위(OU)만 이동한 경우 자동으로 갱신된다.
+- `oauth-clients` 는 외부 AI 앱 등이 `/oauth/register` 로 스스로 등록한 클라이언트를 다룬다. 토큰을 한 번도 받지 않은 등록은 24시간 후(`OAUTH_DCR_UNUSED_TTL_HOURS`) 자동으로 삭제되며, 상한(`OAUTH_DYNAMIC_CLIENTS_MAX`, 기본 500)에 도달하면 10분(`OAUTH_DCR_EVICT_MIN_AGE_MINUTES`)이 지난 미사용분부터 대체된다.
+- `revoke-oidc-keys` 는 서명 키가 유출된 경우에 사용한다. 발급된 액세스 토큰이 즉시 무효가 되며 클라이언트는 리프레시 토큰으로 새 토큰을 받는다. 정기 교체(90일)는 자동으로 수행되므로 이 명령이 필요하지 않다.
 - `gitea-links`·`link-gitea` 는 Git 화면이 사용할 Gitea 계정을 확인하고 지정한다. 관리 › 사용자 › (사용자 메뉴) › Git 계정 연결과 동일하다. 연결의 규칙은 [operate.md](operate.md#git-계정-연결).
 
 ## 4. `OAUTH_CLIENTS_JSON` — 정적 클라이언트

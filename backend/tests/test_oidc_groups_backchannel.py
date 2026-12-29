@@ -49,6 +49,10 @@ class FakeRedis:
         self.kv[k] = v
         return True
 
+    async def incr(self, k):
+        self.kv[k] = str(int(self.kv.get(k) or 0) + 1)
+        return int(self.kv[k])
+
     async def getdel(self, k):
         return self.kv.pop(k, None)
 
@@ -973,7 +977,10 @@ async def test_authorize_applies_idle_logout_and_2fa_enrollment(env, monkeypatch
 
     assert "code=" in await _authorize()
     pol["require_2fa"] = "all"
-    assert await _authorize() == "/settings/security?enroll=1"
+    loc = await _authorize()
+    assert loc.startswith("/settings/security?enroll=1&next=")
+    # 등록을 마치면 같은 인가 요청으로 복귀하도록 원래 주소를 싣는다
+    assert parse_qs(urlparse(loc).query)["next"][0].startswith("/oauth/authorize?")
     assert "error=interaction_required" in await _authorize(prompt="none")
     pol.update(require_2fa="off", idle_timeout_minutes=15)
     rec = json.loads(env["redis"].kv[sess_mod._SESS + sid])

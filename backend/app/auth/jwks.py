@@ -11,6 +11,7 @@ OpenID Connect Discovery 1.0 은 ``jwks_uri`` 를 REQUIRED 로, 그리고
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 import secrets
@@ -38,11 +39,47 @@ RETIRED_PURPOSE = "oidc-retired"
 ROTATE_DAYS = 90          # 활성 키 수명
 PREPUBLISH = timedelta(days=1)   # 승격 전 JWKS 사전 게시 기간(RP 측 JWKS 캐시 갱신 여유)
 RETAIN = timedelta(days=7)       # 폐기 키를 JWKS 에 유지하는 기간(최장 토큰 수명 1시간보다 충분히 길게)
+# 자체 검증(verify_access_token)에서 폐기 키를 허용하는 기간 — 액세스 토큰 수명(1시간)에 시계 오차 여유를 더한다.
+# JWKS 게시 기간(RETAIN, RP 캐시 대비)과 분리한다. 같은 값을 사용하면 교체 후에도 폐기 키로 서명한 토큰을 7일간 허용한다.
+VERIFY_GRACE = timedelta(hours=1, minutes=5)
 CACHE_TTL = 60            # 워커별 활성 키 캐시(초) — 다른 워커가 교체해도 이 시간 내에 반영된다
+
+# 키 세대 번호(Redis) — 교체·즉시 폐기 시 증가시킨다. 워커는 캐시를 사용할 때마다 이 값을 대조하여 다른 워커가 변경한
+# 키를 CACHE_TTL 을 기다리지 않고 반영한다. Redis 를 읽지 못하면 CACHE_TTL 캐시로 동작한다.
+GEN_KEY = "oidc:signing:gen"
+GEN_TIMEOUT = 0.5
 
 # 프로세스 내 캐시 — 워커별로 하나씩 생성된다. 키는 거의 변경되지 않으므로 단순 캐시로 충분하다.
 _lock = threading.Lock()
-_cache: dict[str, object] = {"active": None, "all": None, "at": 0.0}
+_cache: dict[str, object] = {"active": None, "all": None, "at": 0.0, "gen": None}
+
+
+async def _shared_gen() -> str | None:
+    """Redis 의 키 세대 번호. 읽지 못하면 None."""
+    try:
+        from app.chat.redis_client import get_redis
+
+        r = await get_redis()
+        v = await asyncio.wait_for(r.get(GEN_KEY), timeout=GEN_TIMEOUT)
+        return str(v) if v is not None else "0"
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def _set_active_cache(row: OAuthSigningKey) -> None:
+    """키를 변경한 워커가 호출한다 — 세대 번호를 증가시켜 다른 워커가 다음 서명에서 캐시를 폐기하게 한다."""
+    gen = None
+    try:
+        from app.chat.redis_client import get_redis
+
+        r = await get_redis()
+        gen = str(await asyncio.wait_for(r.incr(GEN_KEY), timeout=GEN_TIMEOUT))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("OIDC 서명키 세대 번호 갱신 실패(다른 워커는 최대 %d초 후 반영): %s", CACHE_TTL, type(exc).__name__)
+    with _lock:
+        _cache["active"] = row
+        _cache["at"] = time.monotonic()
+        _cache["gen"] = gen
 
 
 def _generate() -> tuple[str, str, str]:
@@ -67,8 +104,11 @@ async def get_active_key(db: AsyncSession) -> OAuthSigningKey:
     부분 유니크 인덱스가 두 번째 INSERT 를 차단하며, 그 경우 타 워커가 생성한 키를 재조회한다.
     """
     cached = _cache.get("active")
+    gen = await _shared_gen()
     if isinstance(cached, OAuthSigningKey) and time.monotonic() - float(_cache.get("at") or 0) < CACHE_TTL:
-        return cached
+        # 세대 번호를 읽지 못했거나(Redis 장애) 캐시를 채운 시점과 같으면 캐시를 사용한다
+        if gen is None or _cache.get("gen") is None or gen == _cache.get("gen"):
+            return cached
 
     row = (
         await db.execute(
@@ -104,6 +144,8 @@ async def get_active_key(db: AsyncSession) -> OAuthSigningKey:
     with _lock:
         _cache["active"] = row
         _cache["at"] = time.monotonic()
+        # DB 를 읽기 전의 세대 번호 — 그 사이에 교체가 있었으면 다음 호출에서 다시 읽는다
+        _cache["gen"] = gen
     return row
 
 
@@ -121,6 +163,17 @@ async def get_all_keys(db: AsyncSession) -> list[OAuthSigningKey]:
         )
     ).scalars().all()
     return list(rows)
+
+
+async def get_verification_keys(db: AsyncSession, now: datetime | None = None) -> list[OAuthSigningKey]:
+    """자체 토큰 검증에 사용할 키 — 활성·다음 키, 그리고 폐기 후 VERIFY_GRACE 가 지나지 않은 키.
+
+    폐기 키는 이후 서명에 사용되지 않으므로 폐기 시각부터 액세스 토큰 수명이 지나면 정상 토큰은 남아 있지 않다.
+    그 후에 해당 키로 서명된 토큰은 유출된 키로 위조한 것으로 판단하여 거부한다.
+    """
+    now = now or datetime.now(timezone.utc)
+    return [k for k in await get_all_keys(db)
+            if k.retired_at is None or now - _aware(k.retired_at) <= VERIFY_GRACE]
 
 
 def _b64u(data: bytes) -> str:
@@ -169,9 +222,7 @@ async def rotate(db: AsyncSession) -> OAuthSigningKey:
     )
     db.add(new)
     await db.commit()
-    with _lock:
-        _cache["active"] = new
-        _cache["at"] = time.monotonic()
+    await _set_active_cache(new)
     logger.info("OIDC 서명키 회전: 새 kid=%s", kid)
     return new
 
@@ -209,9 +260,7 @@ async def maintain(db: AsyncSession, now: datetime | None = None) -> str:
         await db.flush()
         nxt.purpose = PURPOSE
         await db.commit()
-        with _lock:
-            _cache["active"] = nxt
-            _cache["at"] = time.monotonic()
+        await _set_active_cache(nxt)
         logger.info("OIDC 서명키 교체: kid %s → %s", active.kid, nxt.kid)
         action = "promote"
     res = await db.execute(delete(OAuthSigningKey).where(
@@ -223,10 +272,29 @@ async def maintain(db: AsyncSession, now: datetime | None = None) -> str:
     return action
 
 
+async def revoke_all_now(db: AsyncSession) -> OAuthSigningKey:
+    """즉시 폐기(유출 대응) — 기존 OIDC 키를 전부(활성·다음·폐기 키) 삭제하고 새 키 하나로 시작한다.
+
+    사전 게시한 다음 키도 같은 DB 에 있으므로 함께 유출된 것으로 간주한다. 결과:
+      - 발급된 액세스 토큰(최대 1시간)은 즉시 검증에 실패한다. 리프레시 토큰은 유지되므로 클라이언트는 새 토큰을 받는다.
+      - JWKS 를 캐시한 RP 는 새 kid 로 재조회할 때까지 새 토큰의 검증에 실패할 수 있다.
+    """
+    old = await get_all_keys(db)
+    for row in old:
+        await db.delete(row)
+    await db.flush()
+    kid, priv, pub = _generate()
+    new = OAuthSigningKey(kid=kid, purpose=PURPOSE, algorithm=ALGORITHM, private_pem=priv, public_pem=pub,
+                          created_at=datetime.now(timezone.utc))
+    db.add(new)
+    await db.commit()
+    await _set_active_cache(new)
+    logger.warning("OIDC 서명키 즉시 폐기: 이전 키 %d개 삭제, 새 kid=%s", len(old), kid)
+    return new
+
+
 async def run_key_maintenance() -> None:
     """6시간마다 maintain 을 수행한다 — 단일 워커만(Redis 락). Redis 를 사용할 수 없으면 해당 회차를 생략한다."""
-    import asyncio
-
     from app.db.session import async_session
     while True:
         try:

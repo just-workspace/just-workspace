@@ -14,6 +14,9 @@ class Settings(BaseSettings):
 
     # PostgreSQL
     database_url: str = "postgresql+asyncpg://workspace:workspace@postgres:5432/workspace"
+    # 워커당 DB 연결 수(상시 · 추가). 0·-1 이면 워커 수에 맞춰 자동으로 정한다(app/db/session.py pool_limits)
+    db_pool_size: int = 0
+    db_max_overflow: int = -1
 
     # Domain
     domain: str = "localhost"

@@ -131,6 +131,12 @@ async def _backup_loop():
         except Exception as e:
             _logger.error("Interrupted backup cleanup failed: %s", e)
         try:
+            from app.services import disk_watch
+            if await try_acquire("disk:watch", ttl=1700):
+                await disk_watch.check()
+        except Exception as e:
+            _logger.error("Disk space check failed: %s", e)
+        try:
             # ran_today 검사는 커밋 전 경합에 취약하다. 워커 둘이 동일 시각에 진입하면
             # 백업이 2회 실행된다. 락 TTL 은 백업 소요 시간을 포괄하도록 주기와 유사하게 설정한다.
             if not await try_acquire("backup:scheduled", ttl=1700):

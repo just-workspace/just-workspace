@@ -360,6 +360,20 @@ def test_reload_after_renewal(tmp_path):
     assert eng.reload_after_renewal(svc.engine) == "unchanged"
 
 
+def test_failed_reload_is_retried_at_the_next_check(tmp_path):
+    """새 인증서를 다시 읽게 하지 못했으면 완료로 기록하지 않는다 — 기록하면 회의 서버가 만료된 인증서를 계속 제공한다(감사 #78)."""
+    from app import certs
+
+    host = Host(tmp_path)
+    svc = host.install()
+    svc.engine.run()
+    host.cert = certs.self_signed(["ws.example.com"])[0]
+    host.runner.on("exec", "ws-nginx", "nginx", "-s", "reload", rc=1, err="not running")
+    assert eng.reload_after_renewal(svc.engine) == "failed" and eng.reload_after_renewal(svc.engine) == "failed"
+    host.runner.on("exec", "ws-nginx", "nginx", "-s", "reload")
+    assert eng.reload_after_renewal(svc.engine) == "reloaded" and eng.reload_after_renewal(svc.engine) == "unchanged"
+
+
 def test_quick_mode_downgrade_is_recorded(tmp_path):
     host = Host(tmp_path)
     svc = host.install(mode="quick", preset=None)

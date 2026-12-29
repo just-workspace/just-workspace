@@ -37,7 +37,8 @@ SESSION_CHECK_TIMEOUT = 3.0
 
 _signer = URLSafeTimedSerializer(settings.secret_key)
 
-engine = create_async_engine(settings.database_url, pool_pre_ping=True, pool_size=5)
+# 상한 5 + 5 — backend 의 연결 수와 합하여 PostgreSQL 의 max_connections 를 넘지 않게 한다(backend/app/db/session.py)
+engine = create_async_engine(settings.database_url, pool_pre_ping=True, pool_size=5, max_overflow=5)
 Session = async_sessionmaker(engine, expire_on_commit=False)
 
 

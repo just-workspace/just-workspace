@@ -57,6 +57,7 @@ if [ "$1" = "uvicorn" ]; then
                     if [ "$W" -gt 8 ]; then W=8; fi
                     ;;
             esac
+            export BACKEND_WORKERS="$W"      # DB 연결 풀의 크기를 워커 수에 맞춘다(app/db/session.py)
             set -- "$@" --workers "$W"
             ;;
     esac

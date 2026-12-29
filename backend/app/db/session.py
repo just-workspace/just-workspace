@@ -1,3 +1,5 @@
+import os
+
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config import get_settings
@@ -19,11 +21,42 @@ import app.ai.artifact_models  # noqa: F401,E402  — 결과물(ai_artifacts·ai
 import app.scim_push.models  # noqa: F401,E402  — SCIM 내보내기 대상·대응표(scim_targets·scim_user_maps·scim_group_maps)
 
 settings = get_settings()
+
+# backend 전체가 사용할 수 있는 연결 수. PostgreSQL 의 max_connections 기본값 100 에서 관리자 예약분(3), SSO 서비스(10),
+# 백업·점검용 연결의 몫을 제외한 값이다.
+CONNECTION_BUDGET = 80
+
+
+def pool_limits(workers: int, size: int = 0, overflow: int = -1) -> tuple[int, int]:
+    """워커 하나의 (상시 연결 수, 추가 연결 수). 모든 워커의 합이 CONNECTION_BUDGET 을 넘지 않게 한다.
+
+    SQLAlchemy 기본값(5 + 10)은 워커 6개 이상에서 max_connections 를 초과할 수 있고, 초과하면 부하 시 'too many clients
+    already' 로 요청이 실패한다. size·overflow 를 지정하면(DB_POOL_SIZE·DB_MAX_OVERFLOW) 그 값을 사용한다.
+    """
+    total = max(4, min(15, CONNECTION_BUDGET // max(1, workers)))
+    size = size if size > 0 else min(5, max(2, total * 2 // 5))
+    return size, overflow if overflow >= 0 else max(0, total - size)
+
+
+def _workers() -> int:
+    raw = os.environ.get("BACKEND_WORKERS", "").strip()      # entrypoint 가 결정한 값을 전달한다
+    return int(raw) if raw.isdigit() and int(raw) > 0 else min(8, max(2, os.cpu_count() or 2))
+
+
+def pool_kwargs(database_url: str) -> dict:
+    """연결 풀 인자 — PostgreSQL 에만 적용한다(시험의 SQLite 풀은 이 인자를 받지 않는다)."""
+    if not database_url.startswith("postgresql"):
+        return {}
+    size, overflow = pool_limits(_workers(), settings.db_pool_size, settings.db_max_overflow)
+    return {"pool_size": size, "max_overflow": overflow}
+
+
 engine = create_async_engine(
     settings.database_url,
     echo=settings.debug,
     pool_pre_ping=True,
     pool_recycle=300,
+    **pool_kwargs(settings.database_url),
 )
 async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 

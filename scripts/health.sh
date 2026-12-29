@@ -51,6 +51,11 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 COMPOSE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$COMPOSE_DIR"
 
+# DB 사용자·이름을 변경한 설치 — 셸에 지정하지 않았으면 .env 의 값을 사용한다
+env_value() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -n 1 | tr -d "\"'\r"; }
+DB_USER="${DB_USER:-$(env_value DB_USER)}"
+DB_NAME="${DB_NAME:-$(env_value DB_NAME)}"
+
 # ─── Counters ───
 PASS=0
 FAIL=0

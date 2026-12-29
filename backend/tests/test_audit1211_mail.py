@@ -224,6 +224,30 @@ async def test_scheduled_stuck_uses_claimed_at(db_session, mail_env, monkeypatch
         await db_session.refresh(r)
     assert fresh.status == "sending"
     assert old.status == "failed" and legacy.status == "failed"
+    notes = (await db_session.execute(select(Notification).where(Notification.user_id == user.id))).scalars().all()
+    assert len(notes) == 2 and all("예약 메일을 발송하지 못했습니다" in n.title for n in notes)
+    await scheduled.send_due(db_session, now=now)                     # 이미 실패로 전환한 행은 다시 알리지 않는다
+    assert len((await db_session.execute(select(Notification))).scalars().all()) == 2
+
+
+@pytest.mark.asyncio
+async def test_scheduled_failure_notifies_only_after_the_last_attempt(db_session, mail_env, monkeypatch):
+    user = await _seed_user(db_session)
+    row = await scheduled.enqueue(db_session, user, None, {"from_name": "u", "to": [{"email": "b@x.io"}], "subject": "견적"},
+                                  [], datetime.now(timezone.utc) - timedelta(minutes=1))
+
+    async def boom(*_a):
+        raise ConnectionError("smtp down")
+
+    monkeypatch.setattr(mail_router, "perform_send", boom)
+    counts = []
+    for _ in range(scheduled._MAX_ATTEMPTS + 1):
+        await scheduled.send_due(db_session)
+        counts.append(len((await db_session.execute(select(Notification))).scalars().all()))
+    await db_session.refresh(row)
+    assert row.status == "failed" and counts[0] == 0 and counts[-1] == 1
+    note = (await db_session.execute(select(Notification))).scalars().one()
+    assert note.user_id == user.id and "견적" in note.title and "smtp down" in note.body
 
 
 @pytest.mark.asyncio

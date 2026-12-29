@@ -208,6 +208,37 @@ def test_trash_expiry_by_meta_name_fallback_and_unknown(tmp_path: Path):
     assert "20260101000000_old.txt" not in meta and "20261010000000_new.txt" in meta
 
 
+async def test_expired_trash_also_removes_its_shares_and_links(db_engine, tmp_path: Path, monkeypatch):
+    """자동으로 삭제한 항목의 공유·링크 행도 함께 삭제한다. 보존 중인 항목과 다른 파일의 행은 유지한다."""
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    from app.db.models import FileShare, ShareLink, User
+    from app.files import access as acc
+
+    factory = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr("app.db.session.async_session", factory)
+    now = datetime(2026, 10, 15, tzinfo=timezone.utc)
+    old, new = "20260101000000_old.txt", "20261010000000_new.txt"
+    _mk_trash(tmp_path / "users" / "u1", old, now - timedelta(days=40))
+    _mk_trash(tmp_path / "users" / "u1", new, now - timedelta(days=5))
+    async with factory() as db:
+        db.add_all([User(id=u, username=u, email=f"{u}@x", password_hash="x") for u in ("u1", "u2")])
+        await db.commit()
+        db.add_all([FileShare(owner_id="u1", file_path=p, shared_with_user_id="u2") for p in
+                    (acc.trash_key(old), acc.trash_key(new), "my/a.txt")])
+        db.add_all([ShareLink(token=t, file_path=p, display_name=t, created_by="u1") for t, p in
+                    (("old", acc.link_trash_key("u1", old)), ("new", acc.link_trash_key("u1", new)), ("live", "my/a.txt"))])
+        await db.commit()
+
+    stats = rt.expire_all_trash(tmp_path / "users", retention_days=30, now=now)
+    assert stats.purged_trash == [("u1", old)]
+    await rt.purge_trash_rows(stats.purged_trash)
+    async with factory() as db:
+        assert set((await db.execute(select(FileShare.file_path))).scalars()) == {acc.trash_key(new), "my/a.txt"}
+        assert set((await db.execute(select(ShareLink.token))).scalars()) == {"new", "live"}
+
+
 def test_trash_retention_zero_disables(tmp_path: Path):
     now = datetime(2026, 10, 15, tzinfo=timezone.utc)
     user_dir = tmp_path / "users" / "u1"

@@ -70,6 +70,7 @@ class Stats:
     bytes_freed: int = 0
     errors: int = 0
     removed_paths: list[str] = field(default_factory=list)   # 테스트·로그용(상한 있음)
+    purged_trash: list[tuple[str, str]] = field(default_factory=list)   # 삭제한 휴지통 항목 (사용자 id, 휴지통 이름)
 
     def note_removed(self, p: Path, size: int) -> None:
         self.removed += 1
@@ -300,6 +301,7 @@ def expire_trash_for_user(user_dir: Path, retention_days: int,
         remove_within(target, trash, stats)
         if not (target.exists() or target.is_symlink()):
             gone.append(name)
+            stats.purged_trash.append((user_dir.name, name))
             # 소프트 삭제 시 휴지통 키로 이동한 버전 스냅샷도 함께 삭제한다(files/trash_meta.py)
             v = (meta.get(name) or {}).get("versions") if isinstance(meta.get(name), dict) else None
             if isinstance(v, dict) and v.get("owner") and v.get("rel"):
@@ -333,8 +335,29 @@ def expire_all_trash(users_root: Path, retention_days: int,
         total.removed += s.removed
         total.bytes_freed += s.bytes_freed
         total.errors += s.errors
+        total.purged_trash.extend(s.purged_trash)
         total.removed_paths.extend(s.removed_paths[: max(0, 200 - len(total.removed_paths))])
     return total
+
+
+async def purge_trash_rows(purged: list[tuple[str, str]]) -> None:
+    """자동 삭제한 휴지통 항목의 공유·댓글·공유 링크 행을 삭제한다(사용자가 직접 영구 삭제할 때와 동일).
+
+    삭제하지 않으면 더 이상 열 수 없는 공유와 링크가 DB 에 계속 남는다.
+    """
+    if not purged:
+        return
+    from app.db.session import async_session
+    from app.files import access as acc
+
+    async with async_session() as db:
+        for owner_id, name in purged:
+            try:
+                await acc.purge(db, owner_id, acc.trash_key(name))
+                await acc.purge_links(db, None, acc.link_trash_key(owner_id, name))
+            except Exception:  # noqa: BLE001 — 한 건의 실패가 나머지 정리를 중단시키지 않게 한다
+                await db.rollback()
+                logger.warning("[retention] 휴지통 항목의 공유 정리 실패 %s/%s", owner_id, name, exc_info=True)
 
 
 # ─── 루프 ───
@@ -375,6 +398,7 @@ async def run_once() -> None:
 
     v = await asyncio.to_thread(expire_versions, root / ".versions", None, ver_days)
     t = await asyncio.to_thread(expire_all_trash, root / "users", trash_days)
+    await purge_trash_rows(t.purged_trash)
     u = await asyncio.to_thread(upload_sessions.expire_sessions, upload_sessions.sessions_root(root))
     if v.removed or t.removed or u.removed or v.errors or t.errors or u.errors:
         logger.info(

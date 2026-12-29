@@ -139,6 +139,23 @@ async def _finish(db: AsyncSession, row_id: str, **values) -> bool:
     return res.rowcount == 1
 
 
+async def _notify_failed(db: AsyncSession, row_id: str) -> None:
+    """최종 실패를 발송자에게 알린다 — 예약함을 열지 않으면 발송되지 않은 사실을 알 수 없다. 실패해도 발송은 계속한다."""
+    try:
+        from app.notifications.service import create_notification
+
+        row = await db.get(MailScheduledSend, row_id, populate_existing=True)
+        if row is None or row.status != "failed":
+            return
+        await create_notification(
+            db, row.user_id, "system", f"예약 메일을 발송하지 못했습니다: {(row.subject or '(제목 없음)')[:200]}",
+            body=(row.error or "")[:500] or None, link="/mail",
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("예약 메일 %s 실패 알림을 남기지 못했습니다", row_id, exc_info=True)
+        await db.rollback()
+
+
 async def send_due(db: AsyncSession, now: datetime | None = None, sender=None) -> int:
     """send_at 이 경과한 pending 을 발송한다. 발송 건수 반환.
 
@@ -152,19 +169,23 @@ async def send_due(db: AsyncSession, now: datetime | None = None, sender=None) -
 
     # 발송 중 중단된 행 정리
     cutoff = now - _STUCK_AFTER
-    await db.execute(
-        update(MailScheduledSend)
-        .where(
-            MailScheduledSend.status == "sending",
-            or_(
-                MailScheduledSend.claimed_at < cutoff,
-                # 선점 시각을 기록하기 전 버전에서 sending 이 된 행만 send_at 으로 판정한다
-                and_(MailScheduledSend.claimed_at.is_(None), MailScheduledSend.send_at < cutoff),
-            ),
-        )
-        .values(status="failed", error="발송 중 서버가 재시작돼 확인되지 않았습니다. 다시 예약하십시오.")
+    stuck = (
+        MailScheduledSend.status == "sending",
+        or_(
+            MailScheduledSend.claimed_at < cutoff,
+            # 선점 시각을 기록하기 전 버전에서 sending 이 된 행만 send_at 으로 판정한다
+            and_(MailScheduledSend.claimed_at.is_(None), MailScheduledSend.send_at < cutoff),
+        ),
     )
+    stuck_ids = (await db.execute(select(MailScheduledSend.id).where(*stuck))).scalars().all()
+    if stuck_ids:
+        await db.execute(
+            update(MailScheduledSend).where(MailScheduledSend.id.in_(stuck_ids), *stuck)
+            .values(status="failed", error="발송 중 서버가 재시작돼 확인되지 않았습니다. 다시 예약하십시오.")
+        )
     await db.commit()
+    for rid in stuck_ids:
+        await _notify_failed(db, rid)
 
     res = await db.execute(
         select(MailScheduledSend.id)
@@ -194,6 +215,8 @@ async def send_due(db: AsyncSession, now: datetime | None = None, sender=None) -
             retry = attempts < _MAX_ATTEMPTS and not isinstance(e, (HTTPException, FileNotFoundError))
             await _finish(db, rid, status="pending" if retry else "failed", error=str(detail)[:1000])
             logger.warning("예약 메일 %s 발송 실패: %s", rid, detail)
+            if not retry:
+                await _notify_failed(db, rid)
             continue
         done = {"status": "sent", "error": None, "sent_at": datetime.now(timezone.utc)}
         if not await _finish(db, rid, **done):

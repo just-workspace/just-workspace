@@ -101,6 +101,8 @@ describe('MailBody 3경로', () => {
     const f = container.querySelector('iframe[data-mail-frame]') as HTMLIFrameElement
     expect(f.getAttribute('sandbox')).toBe('allow-scripts allow-popups allow-popups-to-escape-sandbox')
     expect(f.getAttribute('srcdoc')).toContain('<html class="dark-view">')
+    // 폭이 변경되어도 높이를 다시 측정한다
+    expect(f.getAttribute('srcdoc')).toContain('new ResizeObserver(sendHeight)')
   })
 })
 

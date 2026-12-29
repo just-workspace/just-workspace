@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { useI18n } from '~/i18n'
 import { authStore } from '~/composables/useAuth'
-import { chatStore, fetchChannels, openDM, presenceOf } from '~/composables/useChat'
+import { chatStore, fetchAllUsers, fetchChannels, openDM, presenceOf } from '~/composables/useChat'
 import { createCategory, deleteCategory, renameCategory, type SidebarSection } from '~/composables/useChatLayout'
 import { loadRoles, putOverwrite, PERM } from '~/composables/useChatRoles'
 import { openChatSettings, initialOf } from '~/composables/useChatUi'
@@ -185,6 +185,8 @@ export function ChatNewDmDialog({ onClose, onOpened }: { onClose: () => void; on
   const me = useStore(authStore, s => s.user)
   const users = useStore(chatStore, s => s.allUsers)
   const [q, setQ] = useState('')
+  // 사용자 목록은 채팅을 시작할 때 한 번 조회한다. 이후 승인된 사용자를 포함하도록 창을 열 때 다시 조회한다
+  useEffect(() => { void fetchAllUsers() }, [])
   const term = q.trim().toLowerCase()
   const list = users
     .filter(u => u.id !== me?.id)

@@ -140,6 +140,9 @@ export function MailBody({ message, dark = false, className }: MailBodyProps) {
     function sendHeight() { parent.postMessage({ type: "mail-iframe-height", height: document.documentElement.scrollHeight }, ${JSON.stringify(window.location.origin)}); }
     sendHeight();
     new MutationObserver(sendHeight).observe(document.body, { childList: true, subtree: true, attributes: true });
+    // 폭이 변경되면 줄바꿈이 달라져 높이도 변경된다. DOM 이 변경되지 않아도 다시 측정한다
+    if (window.ResizeObserver) new ResizeObserver(sendHeight).observe(document.body);
+    window.addEventListener("resize", sendHeight);
     document.querySelectorAll("img").forEach(function(img) { img.addEventListener("load", sendHeight); });
     window.addEventListener("load", sendHeight);
     document.querySelectorAll("a").forEach(function(a) { a.setAttribute("target", "_blank"); a.setAttribute("rel", "noopener noreferrer"); });

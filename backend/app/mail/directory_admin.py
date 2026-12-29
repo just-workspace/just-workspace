@@ -248,6 +248,64 @@ async def apply_import(db: AsyncSession, res: ImportResult) -> None:
     await db.commit()
 
 
+# ── 새 메일 서버의 초기 등록 ────────────────────────────────
+
+
+@dataclass
+class InitResult:
+    added: list[tuple[str, str, str]] = field(default_factory=list)      # (주소, 구분, 설명)
+    skipped: list[str] = field(default_factory=list)                     # 주소를 부여하지 못한 사용자
+    ready: bool = False                                                  # 이번 실행에서 조회를 시작했는지 여부
+
+
+async def initialize(db: AsyncSession) -> InitResult:
+    """메일 디렉터리 방식으로 새로 설치한 메일 서버의 계정을 등록하고 조회를 시작한다. 여러 번 실행해도 결과가 같다.
+
+    설치 관리자가 첫 관리자를 생성한 직후와, 설치 후 메일 구역을 켤 때 실행한다. 계정 파일을 사용하던 메일 서버에는 import 를
+    사용한다 — 아직 가져오지 않았고 계정 파일에 여기서 등록하지 않는 계정이 있으면 적용하지 않는다.
+
+    - 시스템 메일의 발신 계정(SMTP_USER) → 서비스 사서함
+    - 사서함이 없는 로컬 사용자 → <사용자명>@<DOMAIN>. 메일 구역이 없던 동안의 계정은 이메일의 도메인이 접속 주소일 수 있으므로
+      이메일과 비교하지 않는다. LDAP 계정은 로그인할 때와 같은 기준으로 부여하고, 승인 대기 중인 계정은 제외한다(승인할 때 부여한다)
+    """
+    from app.admin.settings import builtin_mailserver_enabled
+    from app.setup import config_store
+
+    _require_on()
+    if not await builtin_mailserver_enabled(db):
+        raise DirectoryError("내장 메일서버를 사용하지 않는 설치입니다")
+    s, res, primary = d.get_settings(), InitResult(), d.primary_domain()
+    if d.is_builtin_host(s.smtp_host) and (parts := d.split(s.smtp_user)) and parts[1] == primary and s.smtp_password:
+        a = d.norm(s.smtp_user)
+        taken = (await db.execute(select(MailRoute.id).where(MailRoute.address == a))).first() or await d._user_by_mailbox(db, a)
+        if not taken:
+            db.add(MailRoute(address=a, kind=KIND_MAILBOX, note="시스템 메일의 발신 계정",
+                             password_hash=await asyncio.to_thread(d.hash_mailbox_password, s.smtp_password)))
+            await db.flush()
+            res.added.append((a, "서비스 사서함", "시스템 메일의 발신 계정"))
+    for u in (await db.execute(select(User).where(User.mail_address.is_(None)).order_by(User.created_at))).scalars().all():
+        source = u.auth_source or "local"
+        if source not in ("local", "ldap") or not (u.is_active or u.suspended_at is not None or u.last_login_at is not None):
+            continue
+        address = f"{d.norm(u.username)}@{primary}" if source == "local" else None
+        if await d.assign_mailbox(db, u, address=address, allow_system=bool(u.is_admin), legacy=False):
+            res.added.append((d.norm(u.mail_address), "사용자", u.username))
+        elif source == "local":
+            res.skipped.append(u.username)
+    await db.flush()
+    if not await d.ready(db):
+        extra = [x for x in parse_accounts((await read_files())[FILES[0]]) if await d.lookup_mailbox(db, x) is None]
+        if extra:
+            raise DirectoryError(f"메일서버의 계정 파일에 등록되지 않은 계정이 있습니다: {', '.join(extra[:10])}. 사용하던 메일 서버이면 "
+                                 "mail-directory import 로 계정을 가져오십시오")
+        await config_store.set(db, d.READY_KEY, "1")
+        res.ready = True
+    if res.added or res.ready:
+        audit.stage_action(db, None, "mail.directory.init", "mail", None, {"added": len(res.added), "ready": res.ready})
+    await db.commit()
+    return res
+
+
 # ── 내보내기(원복) ──────────────────────────────────────────
 
 

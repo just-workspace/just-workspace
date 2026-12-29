@@ -315,7 +315,7 @@ def test_settle_manual_env_adopts_hand_edit_and_survives_rerender(tmp_path):
     # 이 기능이 없던 버전에서 기록한 .env — 변수가 없으면 변경 없음
     (tmp_path / ".env").write_text("APP_URL=https://ws.example.com\n", encoding="utf-8")
     render.settle_manual_env(store, tmp_path)
-    assert store.data.get("SAML_SPS_JSON", "") == "" and store.data[render.MANUAL_WRITTEN_KEY] == {"SAML_SPS_JSON": ""}
+    assert store.data.get("SAML_SPS_JSON", "") == "" and store.data[render.MANUAL_WRITTEN_KEY]["SAML_SPS_JSON"] == ""
     # 관리자가 .env 에 직접 기재 → 보관값으로 채택
     (tmp_path / ".env").write_text(f"SAML_SPS_JSON={envfile.quote(sps)}\n", encoding="utf-8")
     render.settle_manual_env(store, tmp_path)
@@ -371,4 +371,4 @@ def test_settle_manual_env_keeps_restored_value(tmp_path):
     store = _EnvStore({"SAML_SPS_JSON": sps, render.MANUAL_WRITTEN_KEY: {"SAML_SPS_JSON": ""}})
     (tmp_path / ".env").write_text("SAML_SPS_JSON=\n", encoding="utf-8")
     render.settle_manual_env(store, tmp_path)
-    assert store.data["SAML_SPS_JSON"] == sps and store.data[render.MANUAL_WRITTEN_KEY] == {"SAML_SPS_JSON": sps}
+    assert store.data["SAML_SPS_JSON"] == sps and store.data[render.MANUAL_WRITTEN_KEY]["SAML_SPS_JSON"] == sps

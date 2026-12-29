@@ -451,3 +451,59 @@ async def test_wait_mailbox_ready_polls_dovecot(monkeypatch):
     assert calls == [["doveadm", "user", "a@example.com"]] * 3
     assert await ms.wait_mailbox_ready("a@example.com", timeout=0, interval=0) is False
     assert await ms.wait_mailbox_ready("--help") is False
+
+
+# ── 새로 설치한 메일 서버의 초기 등록 ───────────────────────
+
+
+FRESH = f"noreply@{D}|{{SSHA512}}aa\nadmin@{D}|{{SSHA512}}bb\n"      # 설치 관리자가 작성하는 계정 파일(installer/app/render.py)
+
+
+async def test_initialize_registers_the_accounts_of_a_new_install(db, server):  # noqa: F811
+    server["postfix-accounts.cf"] = FRESH
+    db.add(user("admin", box=False, is_admin=True, logged_in=False))
+    await db.commit()
+    assert await d.lookup_mailbox(db, f"noreply@{D}") is None and not await d.ready(db)
+
+    res = await a.initialize(db)
+    assert res.ready and [r[0] for r in res.added] == [f"noreply@{D}", f"admin@{D}"] and not res.skipped
+    assert await d.ready(db) and await a.differences(db, server) == []
+    assert (await d.lookup_user(db, f"admin@{D}"))["login"] is True
+    r = await login(db, f"noreply@{D}", "smtp-env-password")
+    assert r == OK
+    # 다시 실행해도 변경하지 않는다
+    again = await a.initialize(db)
+    assert not again.ready and not again.added
+
+
+async def test_initialize_assigns_mailboxes_to_accounts_created_before_the_mail_zone(db, server):  # noqa: F811
+    """메일 구역을 나중에 켠 설치 — 기존 계정의 이메일은 접속 주소의 도메인이다."""
+    server["postfix-accounts.cf"] = FRESH
+    db.add_all([user("admin", box=False, is_admin=True, email="admin@ws.example.net"), user("kim", box=False, email="kim@ws.example.net"),
+                user("wait", box=False, active=False, logged_in=False, email="wait@ws.example.net"),
+                user("sus", box=False, active=False, suspended=True, email="sus@ws.example.net"),
+                user("dir", box=False, source="ldap", email=f"dir@{D}"), user("dir2", box=False, source="ldap", email=f"boss@{D}"),
+                user("sso", box=False, source="oidc", email=f"sso@{D}")])
+    await db.commit()
+    res = await a.initialize(db)
+    assert {r[0] for r in res.added} == {f"{x}@{D}" for x in ("noreply", "admin", "kim", "sus", "dir")}
+    assert {u.username for u in (await db.execute(select(User).where(User.mail_address.is_(None)))).scalars()} == {"wait", "dir2", "sso"}
+
+
+async def test_initialize_refuses_a_mail_server_with_other_accounts(db, server):  # noqa: F811
+    """사용하던 메일 서버에서 가져오기 대신 실행하면 나머지 주소가 없는 주소가 되므로 거부한다."""
+    server["postfix-accounts.cf"] = FRESH + f"shared@{D}|{{SHA512-CRYPT}}$6$ii$jj\n"
+    db.add(user("admin", box=False, is_admin=True))
+    await db.commit()
+    with pytest.raises(a.DirectoryError, match=f"shared@{D}"):
+        await a.initialize(db)
+    await db.rollback()
+    assert not await d.ready(db)
+
+
+async def test_initialize_requires_directory_mode(db, server, use_mode):  # noqa: F811
+    use_mode("off")
+    server["postfix-accounts.cf"] = FRESH
+    with pytest.raises(a.DirectoryError, match="off"):
+        await a.initialize(db)
+    assert not await d.ready(db)

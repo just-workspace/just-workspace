@@ -586,6 +586,8 @@ def step_unpack(ctx: eng.Context) -> None:
         ctx.store.write("install.json", install)
         ctx.log("설치 id 를 백업의 것으로 맞췄습니다")
     changes["JW_INSTALL_ID"] = ctx.store.install()["install_id"]
+    # 메일 디렉터리의 방식은 백업의 DB(사서함 주소)와 일치해야 한다 — 변수가 없는 백업은 계정 파일 방식이다
+    changes["MAIL_DIRECTORY_MODE"] = render.mail_directory_mode(env.get("MAIL_DIRECTORY_MODE"))
     # 2) 신규 생성하는 값 — 설치 관리자 내부 키, 백업에 없던 비밀값
     if not have.get("JW_INSTALLER_KEY"):
         changes["JW_INSTALLER_KEY"] = pysecrets.token_hex(24)

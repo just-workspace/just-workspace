@@ -243,6 +243,8 @@ class ZoneManager:
         if "onlyoffice" in ctx.zone_services(zone_id) and not eng.wait_docs_ready(ctx.http, ctx.sleep, ctx.log):
             ctx.warn("docs_not_ready")
         eng.configure_backend(ctx)
+        if zone_id == "mail":
+            eng.prepare_mail_directory(ctx)
         self._stage(job, "connect", "done")
 
     def _guard(self, fn, job: dict, ctx: eng.Context) -> eng.StepError | None:

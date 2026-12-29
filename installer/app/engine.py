@@ -303,6 +303,9 @@ def step_config(ctx: Context) -> None:
         changes["JW_INSTALLER_KEY"] = pysecrets.token_hex(24)
     if have.get("JW_INSTALL_ID") != install["install_id"]:
         changes["JW_INSTALL_ID"] = install["install_id"]
+    if not ctx.store.locked and "MAIL_DIRECTORY_MODE" not in have:
+        # 신규 설치에서만 결정한다. 메일 구역을 선택하지 않은 설치도 기록해 두고, 나중에 메일 구역을 켤 때 적용한다
+        changes["MAIL_DIRECTORY_MODE"] = render.NEW_INSTALL_MAIL_DIRECTORY
     if changes:
         ctx.store.update_env_secrets(changes)
     plan = ctx.write_stack()
@@ -673,7 +676,28 @@ def step_zones(ctx: Context, *, configure: bool = True) -> None:
         configure_backend(ctx)
 
 
+def prepare_mail_directory(ctx: Context) -> None:
+    """메일 디렉터리 방식의 새 메일 서버 — 발신 계정과 기존 사용자를 등록하고 조회를 시작한다(여러 번 실행해도 결과가 같다).
+
+    등록하기 전에는 메일 서버가 모든 수신을 일시 거부하므로(유실은 없다) 실패하면 단계를 실패로 처리한다. 계정 파일 방식이거나
+    내장 메일을 사용하지 않으면 실행하지 않는다.
+    """
+    if not ctx.plan.mail_builtin or render.mail_directory_mode(ctx.secrets().get("MAIL_DIRECTORY_MODE")) != "on":
+        return
+    r = ctx.docker.exec("ws-backend", ["python", "-m", "app.cli", "mail-directory", "init"], timeout=180)
+    ctx.log(r.text[-800:])
+    if not r.ok:
+        raise StepError("mail_directory_failed", "see_log", detail=(r.err or r.out)[-300:])
+
+
 def step_admin(ctx: Context) -> None:
+    create_admin(ctx)
+    prepare_mail_directory(ctx)          # 첫 관리자의 사서함을 포함하여 등록하므로 계정을 생성한 뒤에 실행한다
+    # 단계가 완료된 뒤에 삭제한다 — 먼저 삭제하면 이 단계의 재시도가 응답 검증(비밀번호 필수)에서 중단된다
+    ctx.store.forget_answer_secret("admin.password")
+
+
+def create_admin(ctx: Context) -> None:
     admin = ctx.answers.admin
     password = admin.password
     if not password:
@@ -696,7 +720,6 @@ def step_admin(ctx: Context) -> None:
         if "관리자가 아닙니다" in r.text:
             raise StepError("admin_username_taken", "admin_choose_other_name", username=admin.username)
         raise StepError("admin_create_failed", "see_log")
-    ctx.store.forget_answer_secret("admin.password")
     ctx.log(f"관리자 계정 준비 완료: {admin.username}")
 
 

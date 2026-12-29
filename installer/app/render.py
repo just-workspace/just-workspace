@@ -41,12 +41,16 @@ EXTRA_ENV_KEY = "_extra_env"
 CARRIED_ENV = ("APP_NAME", "DOMAIN", "ADMIN_EMAILS")
 # 설정 화면이 없어 관리자가 `.env` 에서 직접 지정하는 변수. 재작성 시에도 소실되지 않도록 값을 `env.secret.json` 에 보관하고,
 # 재작성 직전에 현재 `.env` 의 값을 반영한다(settle_manual_env). `MANUAL_WRITTEN_KEY` 는 직전에 기록한 값이다.
-MANUAL_ENV = ("SAML_SPS_JSON",)
+MANUAL_ENV = ("SAML_SPS_JSON", "MAIL_DIRECTORY_MODE")
 MANUAL_WRITTEN_KEY = "_manual_env_written"
 # 설치 관리자가 관리하지 않는 변수 가운데 직전에 `.env` 에 기록한 것(settle_extra_env). 값 자체는 `EXTRA_ENV_KEY` 에 보관한다.
 EXTRA_WRITTEN_KEY = "_extra_env_written"
 # 구성에 따라 기록하지 않는 경우가 있는 관리 대상 변수 — `.env` 에 남아 있어도 관리자가 추가한 변수로 보지 않는다
 CONDITIONAL_ENV = frozenset({"JW_SOURCE_URL", "RBI_PUBLIC_ORIGIN", "RBI_PROTECTED"})
+# 신규 설치의 메일 디렉터리 방식(on | off, docs/operate.md "메일 디렉터리"). 이 값은 신규 설치의 config 단계에서 한 번만 사용하고
+# (app/engine.py step_config) 이후에는 저장된 값을 유지한다. 저장된 값이 없는 설치 — 1.1.0 이하에서 업데이트한 설치 — 는 항상 off 이다.
+# 신규 설치의 기본값을 off 로 되돌리려면 이 상수만 변경한다.
+NEW_INSTALL_MAIL_DIRECTORY = "on"
 CERT_ROOT = "/etc/letsencrypt/live"
 SITE_CA_FILE = "site-ca/ca.pem"                         # 스택 폴더 기준 — 업로드한 인증서의 발급 CA(동반된 체인 + 별도 업로드한 CA, 적용 엔진이 기록)
 SITE_CA_MOUNT = "/etc/ssl/certs/jw-site-ca.pem"         # 컨테이너 내 — 코드 저장소는 시스템 CA 폴더의 파일로 읽고, backend 는 기동 시 CA 번들에 추가
@@ -330,6 +334,8 @@ def env_sections(answers: Answers, secrets: dict, facts: Facts, plan: Plan,
         ("FEATURE_BUILTIN_MAILSERVER", "true" if plan.mail_builtin else "false"),
         ("DOVECOT_MASTER_USER", "portal" if plan.mail_builtin else ""),
         ("DOVECOT_MASTER_PASSWORD", s("DOVECOT_MASTER_PASSWORD") if plan.mail_builtin else ""),
+        # 메일 사용자·주소의 조회 위치. 내장 메일을 사용하지 않는 동안에는 영향이 없으며, 메일 구역을 켜면 적용된다
+        ("MAIL_DIRECTORY_MODE", mail_directory_mode(s("MAIL_DIRECTORY_MODE"))),
         ("MAIL_SSL_TYPE", "letsencrypt"),      # 인증서를 /etc/letsencrypt/live/mail.<도메인>/ 에서 읽음을 의미
         *smtp,
     ]))
@@ -395,6 +401,11 @@ def env_sections(answers: Answers, secrets: dict, facts: Facts, plan: Plan,
         ("LDAP_PLAIN_BIND", "127.0.0.1"),
     ]))
     return carry_extra_env(sections, secrets.get(EXTRA_ENV_KEY))
+
+
+def mail_directory_mode(value: str | None) -> str:
+    """backend·메일 서버와 같은 판정 — `on` 만 디렉터리 방식이고 그 외(값 없음 포함)는 계정 파일 방식이다."""
+    return "on" if (value or "").strip().lower() == "on" else "off"
 
 
 def settle_source_url(store, facts: Facts, stack_dir) -> None:

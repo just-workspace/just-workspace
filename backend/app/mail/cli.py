@@ -70,6 +70,19 @@ async def _import(db, args) -> int:
     return 0
 
 
+async def _init(db, args) -> int:
+    from app.mail import directory_admin as a
+
+    res = await a.initialize(db)
+    if res.added:
+        print("등록한 주소")
+        _print_rows(res.added)
+    if res.skipped:
+        print(f"사서함을 부여하지 못한 사용자(같은 주소가 이미 사용 중): {', '.join(res.skipped)}")
+    print("메일 디렉터리의 사용을 시작했습니다" if res.ready else "메일 디렉터리를 이미 사용하고 있습니다")
+    return 0
+
+
 async def _check(db, args) -> int:
     from app.mail import directory_admin as a
 
@@ -180,6 +193,7 @@ def add_parsers(sub) -> None:
         return p
 
     add("status", _status, "현재 방식과 가져오기 여부를 표시한다")
+    add("init", _init, "새로 설치한 메일 서버의 계정을 등록하고 사용을 시작한다(설치 관리자가 실행한다)")
     p = add("import", _import, "계정 파일의 계정·별칭을 가져온다(--apply 가 없으면 결과만 표시)")
     p.add_argument("--apply", action="store_true")
     p.add_argument("--accept", action="store_true", help="확인이 필요한 항목이 있어도 적용한다")

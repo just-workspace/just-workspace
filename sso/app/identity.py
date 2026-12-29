@@ -117,6 +117,8 @@ class SessionInfo:
     sid: str
     # 보안 정책상 2단계 인증 등록이 필수이나 미등록 상태 — 어설션을 발급하지 않는다.
     mfa_setup_required: bool = False
+    # 이 세션이 2단계 인증을 거쳤는지 여부
+    mfa: bool = False
 
 
 async def check_backend_session(cookie: str) -> dict | None:
@@ -144,7 +146,7 @@ async def check_backend_session(cookie: str) -> dict | None:
         return None
 
 
-async def _get_system_setting(db: AsyncSession, key: str) -> str | None:
+async def get_system_setting(db: AsyncSession, key: str) -> str | None:
     """backend 의 system_settings 값 하나(읽기 전용)."""
     return (await db.execute(text("SELECT value FROM system_settings WHERE key = :k"), {"k": key})).scalar_one_or_none()
 
@@ -157,7 +159,7 @@ async def local_mfa_setup_required(db: AsyncSession | None, identity: Identity) 
     if db is None:
         return False
     try:
-        policy = (await _get_system_setting(db, "auth.require_2fa")) or "off"
+        policy = (await get_system_setting(db, "auth.require_2fa")) or "off"
         if policy != "all" and not (policy == "admins" and identity.is_admin):
             return False
         has_totp = (
@@ -209,12 +211,31 @@ async def resolve_session_info(db: AsyncSession, cookie: str | None) -> SessionI
             logger.info("세션 거부: backend 판정 무효(폐기·유휴 만료 등) user=%s", identity.username)
             return None
         mfa_setup = bool(verdict.get("mfa_setup_required"))
+        mfa = bool(verdict.get("mfa"))
     else:
         if (datetime.now(signed_at.tzinfo) - signed_at).total_seconds() > FALLBACK_MAX_AGE:
             return None
-        mfa_setup = await local_mfa_setup_required(db, identity)
+        mfa = "mfa" in (data.get("amr") or [])
+        # 쿠키의 amr 은 backend 가 서명한 값이다. 외부 IdP 나 Duo 로 2단계를 거친 세션은 OTP 앱이 없어도 등록을 요구하지 않는다
+        mfa_setup = not mfa and await local_mfa_setup_required(db, identity)
     return SessionInfo(identity=identity, signed_at=signed_at, sid=str(data.get("sid") or ""),
-                       mfa_setup_required=mfa_setup)
+                       mfa_setup_required=mfa_setup, mfa=mfa)
+
+
+async def resolve_logout_identity(db: AsyncSession, cookie: str | None) -> Identity | None:
+    """로그아웃을 전파할 사용자. 서명과 token_version 만 확인한다.
+
+    유휴 로그아웃 등으로 워크스페이스 세션이 먼저 종료되어도 SP 에는 세션이 남아 있으므로, 그 경우에도 전파해야 한다.
+    전파는 SP 의 세션을 종료하는 동작이므로 같은 사용자의 서명된 쿠키만 확인하면 충분하다.
+    """
+    try:
+        data = _signer.loads(cookie or "", max_age=SESSION_MAX_AGE)
+    except BadSignature:
+        return None
+    if not isinstance(data, dict) or "user_id" not in data or data.get("purpose"):
+        return None
+    found = await get_user_by_id(db, data["user_id"])
+    return found[0] if found and data.get("tv") == found[1] else None
 
 
 async def resolve_session(db: AsyncSession, cookie: str | None) -> Identity | None:
@@ -236,3 +257,40 @@ async def get_group_names(db: AsyncSession, user_id: str) -> list[str]:
         )
     ).scalars().all()
     return sorted({r for r in rows if r})
+
+
+async def get_group_ids(db: AsyncSession, user_id: str) -> set[str]:
+    """사용자가 속한 워크스페이스 그룹 id."""
+    return set((await db.execute(text("SELECT group_id FROM group_members WHERE user_id = :u"), {"u": user_id})).scalars().all())
+
+
+async def get_saml_registry(db: AsyncSession) -> list[dict] | None:
+    """관리 화면에 등록한 SAML SP(backend 의 sso_apps 표, 읽기 전용).
+
+    backend 가 표를 만들기 전이거나 DB 에 장애가 있으면 None 이다. 호출자는 직전의 등록부를 유지한다.
+    """
+    try:
+        rows = await db.execute(text(
+            "SELECT entity_id, name, enabled, config, allowed_groups FROM sso_apps WHERE protocol = 'saml' ORDER BY entity_id"))
+        return [dict(r) for r in rows.mappings().all()]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("SP 등록부 조회 실패: %s", type(exc).__name__)
+        await db.rollback()
+        return None
+
+
+async def revoke_backend_session(sid: str, user_id: str) -> bool:
+    """backend 내부 API 로 워크스페이스 세션을 종료한다. 실패하면 False."""
+    if not settings.internal_api_key or not sid:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=SESSION_CHECK_TIMEOUT) as client:
+            r = await client.post(
+                f"{settings.backend_url.rstrip('/')}/api/internal/sessions/revoke",
+                json={"sid": sid, "user_id": user_id},
+                headers={"X-Internal-Key": settings.internal_api_key},
+            )
+        return r.status_code == 200 and bool(r.json().get("ok"))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("세션 종료 API 호출 실패: %s", type(exc).__name__)
+        return False

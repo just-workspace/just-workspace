@@ -34,17 +34,24 @@ from saml2.saml import (
     NAMEID_FORMAT_UNSPECIFIED,
     NameID,
 )
-from saml2.samlp import STATUS_PARTIAL_LOGOUT, STATUS_SUCCESS, Status, StatusCode
+from saml2.samlp import (
+    STATUS_NO_AUTHN_CONTEXT,
+    STATUS_PARTIAL_LOGOUT,
+    STATUS_REQUESTER,
+    STATUS_SUCCESS,
+    Status,
+    StatusCode,
+    StatusMessage,
+)
 from saml2.server import Server
 from saml2.sigver import get_xmlsec_binary
 from saml2.xmldsig import DIGEST_SHA256, SIG_RSA_SHA256
 
+from app.authn_context import PPT, requested_from_message
 from app.saml_keys import cert_body, ensure_keypair
 from app.saml_sps import ServiceProvider
 
 logger = logging.getLogger(__name__)
-
-AUTHN_CONTEXT_PPT = "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport"
 
 # 응답 속성. 로컬 이름 = SAML Name = FriendlyName (Basic 이름 형식).
 ATTRIBUTE_NAMES = ("uid", "mail", "displayName", "groups")
@@ -75,9 +82,9 @@ class _Server(Server):
         return False
 
 
-def _attribute_converter() -> AttributeConverter:
+def _attribute_converter(names: tuple) -> AttributeConverter:
     conv = AttributeConverter(NAME_FORMAT_BASIC)
-    mapping = {n: n for n in ATTRIBUTE_NAMES}
+    mapping = {n: n for n in names}
     conv.from_dict({"identifier": NAME_FORMAT_BASIC, "to": mapping, "fro": mapping})
     return conv
 
@@ -88,6 +95,8 @@ class ParsedRequest:
     request_id: str
     force_authn: bool
     message: object  # pysaml2 메시지 인스턴스
+    requested_authn: dict | None = None     # RequestedAuthnContext(app/authn_context.py)
+    subject: str | None = None              # 요청이 지정한 사용자(Subject 의 NameID)
 
 
 class SamlIdp:
@@ -115,6 +124,10 @@ class SamlIdp:
         # SP 별로 다르게 적용하기 위해 서명 강제 인스턴스와 비강제 인스턴스를 별도로 둔다.
         self._lenient = self._build(base_conf, require_signed=False)
         self._strict = self._build(base_conf, require_signed=True)
+        # pysaml2 는 등록되지 않은 이름의 속성을 다른 형식으로 전송한다. 속성 매핑을 사용하는 SP 를 위해 이름 묶음마다 별도의 서버를
+        # 처음 사용할 때 생성한다
+        self._base_conf = base_conf
+        self._mapped: dict[tuple, _Server] = {}
 
     # ── 구성 ───────────────────────────────────────────────
 
@@ -161,13 +174,21 @@ class SamlIdp:
             },
         }
 
-    def _build(self, base_conf: dict, *, require_signed: bool) -> _Server:
+    def _build(self, base_conf: dict, *, require_signed: bool, names: tuple = ATTRIBUTE_NAMES) -> _Server:
         conf = copy.deepcopy(base_conf)
         conf["service"]["idp"]["want_authn_requests_signed"] = require_signed
         cfg = IdPConfig()
         cfg.load(conf)
-        cfg.attribute_converters = [_attribute_converter()]
+        cfg.attribute_converters = [_attribute_converter(names)]
         return _Server(config=cfg)
+
+    def _server_for(self, attributes: dict[str, list[str]]) -> _Server:
+        names = tuple(sorted(attributes))
+        if set(names) <= set(ATTRIBUTE_NAMES):
+            return self._lenient
+        if names not in self._mapped:
+            self._mapped[names] = self._build(self._base_conf, require_signed=False, names=names)
+        return self._mapped[names]
 
     # ── 메타데이터 ─────────────────────────────────────────
 
@@ -249,7 +270,9 @@ class SamlIdp:
             raise SamlRequestError("요청한 응답 바인딩을 지원하지 않습니다(HTTP-POST 만 지원)")
 
         force = str(getattr(msg, "force_authn", "") or "").strip().lower() in ("true", "1")
-        return ParsedRequest(sp=sp, request_id=msg.id, force_authn=force, message=msg)
+        subject = getattr(getattr(getattr(msg, "subject", None), "name_id", None), "text", None)
+        return ParsedRequest(sp=sp, request_id=msg.id, force_authn=force, message=msg,
+                             requested_authn=requested_from_message(msg), subject=(subject or "").strip() or None)
 
     def parse_logout_request(self, binding: str, saml_msg: str, relay_state: str | None,
                              *, sigalg: str | None = None, raw_query: bytes | None = None):
@@ -266,26 +289,17 @@ class SamlIdp:
         name_id_value: str,
         attributes: dict[str, list[str]],
         authn_instant: datetime,
+        class_ref: str = PPT,
     ) -> str:
         """서명된 Response(어설션 서명 + 응답 서명) XML 을 base64 로 반환한다."""
-        if sp.name_id_format == NAMEID_FORMAT_PERSISTENT:
-            name_id = NameID(
-                format=sp.name_id_format,
-                name_qualifier=self.entity_id,
-                sp_name_qualifier=sp.entity_id,
-                text=name_id_value,
-            )
-        else:
-            name_id = NameID(format=sp.name_id_format, text=name_id_value)
-
-        resp = self._lenient.create_authn_response(
+        resp = self._server_for(attributes).create_authn_response(
             identity=attributes,
             in_response_to=in_response_to,
             destination=sp.acs_url,
             sp_entity_id=sp.entity_id,
-            name_id=name_id,
+            name_id=self._name_id(sp, name_id_value),
             authn={
-                "class_ref": AUTHN_CONTEXT_PPT,
+                "class_ref": class_ref,
                 "authn_instant": int(authn_instant.astimezone(timezone.utc).timestamp()),
             },
             sign_response=True,
@@ -295,18 +309,42 @@ class SamlIdp:
         )
         return base64.b64encode(str(resp).encode("utf-8")).decode("ascii")
 
+    def _name_id(self, sp: ServiceProvider, value: str) -> NameID:
+        if sp.name_id_format == NAMEID_FORMAT_PERSISTENT:
+            return NameID(format=sp.name_id_format, name_qualifier=self.entity_id, sp_name_qualifier=sp.entity_id, text=value)
+        return NameID(format=sp.name_id_format, text=value)
+
+    def create_no_authn_context(self, sp: ServiceProvider, in_response_to: str | None) -> str:
+        """요구된 인증 등급을 충족할 수 없음을 알리는 서명된 응답(어설션 없음). base64."""
+        status = Status(
+            status_code=StatusCode(value=STATUS_REQUESTER, status_code=StatusCode(value=STATUS_NO_AUTHN_CONTEXT)),
+            status_message=StatusMessage(text="requested authentication context is not available"),
+        )
+        # 공개 메서드(create_error_response)는 1차 코드를 Responder 로 고정하므로 사용하지 않는다
+        resp = self._lenient._response(  # noqa: SLF001
+            in_response_to, sp.acs_url, status, None, True, sign_alg=SIG_RSA_SHA256, digest_alg=DIGEST_SHA256,
+        )
+        return base64.b64encode(str(resp).encode("utf-8")).decode("ascii")
+
+    def create_logout_request(self, sp: ServiceProvider, name_id_value: str) -> str:
+        """SP 의 slo_url 로 전송할 서명된 LogoutRequest 의 HTTP-Redirect 주소."""
+        _id, req = self._lenient.create_logout_request(
+            sp.slo_url, self.entity_id, name_id=self._name_id(sp, name_id_value),
+            reason="urn:oasis:names:tc:SAML:2.0:logout:user", sign=False,
+        )
+        info = self._lenient.apply_binding(BINDING_HTTP_REDIRECT, str(req), sp.slo_url, "", sign=True, sigalg=SIG_RSA_SHA256)
+        return dict(info["headers"])["Location"]
+
     def create_logout_response(self, sp: ServiceProvider, request_msg, binding: str,
-                               relay_state: str | None) -> dict:
+                               relay_state: str | None, *, full: bool = False) -> dict:
         """LogoutResponse 를 생성한다.
 
-        상태는 Success 에 2차 코드 PartialLogout 을 추가한다. ws-sso 는 워크스페이스 세션을
-        종료할 수단이 없어(app/saml_router.py 의 slo 설명 참고) 전체 로그아웃이 아니기 때문이다.
+        워크스페이스 세션을 종료하지 않았으면(full=False) Success 에 2차 코드 PartialLogout 을 추가한다.
 
         반환: {"binding": ..., "url": ..., "saml": base64 (POST) | None, "location": (Redirect)}
         """
-        status = Status(
-            status_code=StatusCode(value=STATUS_SUCCESS, status_code=StatusCode(value=STATUS_PARTIAL_LOGOUT))
-        )
+        second = None if full else StatusCode(value=STATUS_PARTIAL_LOGOUT)
+        status = Status(status_code=StatusCode(value=STATUS_SUCCESS, status_code=second))
         if binding == BINDING_HTTP_REDIRECT:
             xml = self._lenient.create_logout_response(request_msg, [binding], status=status, sign=False)
             info = self._lenient.apply_binding(

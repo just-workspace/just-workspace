@@ -142,7 +142,7 @@ def test_local_mfa_setup_rule(monkeypatch, policy, has_totp, expected):
         assert key == "auth.require_2fa"
         return policy
 
-    monkeypatch.setattr(identity, "_get_system_setting", _setting)
+    monkeypatch.setattr(identity, "get_system_setting", _setting)
     assert asyncio.run(identity.local_mfa_setup_required(_Db(has_totp), USER)) is expected
 
 

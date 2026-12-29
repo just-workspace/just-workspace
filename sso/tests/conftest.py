@@ -134,8 +134,15 @@ def make_cookie(*, age: int = 0, tv: int = TOKEN_VERSION, **extra) -> str:
     return s.dumps({"user_id": USER.id, "tv": tv, "sid": "sid-1", **extra})
 
 
+@pytest.fixture
+def registry() -> dict:
+    """관리 화면의 등록부와 설정 — rows 는 sso_apps 행, settings 는 system_settings 값, groups 는 사용자의 그룹 id."""
+    return {"rows": [], "settings": {}, "groups": set()}
+
+
 @pytest.fixture(autouse=True)
-def _fake_backend(monkeypatch):
+def _fake_backend(monkeypatch, registry):
+    from app import saml_router
     async def fake_get_user_by_id(db, user_id):
         return (USER, TOKEN_VERSION) if user_id == USER.id else None
 
@@ -144,6 +151,21 @@ def _fake_backend(monkeypatch):
 
     async def fake_db():
         yield None
+
+    async def fake_registry(db):
+        return registry["rows"]
+
+    async def fake_setting(db, key):
+        return registry["settings"].get(key)
+
+    async def fake_group_ids(db, user_id):
+        return registry["groups"]
+
+    monkeypatch.setattr(identity, "get_saml_registry", fake_registry)
+    monkeypatch.setattr(identity, "get_system_setting", fake_setting)
+    monkeypatch.setattr(identity, "get_group_ids", fake_group_ids)
+    monkeypatch.setattr(saml_router, "REFRESH_SECONDS", 0)
+    saml_router.reset_idp()
 
     monkeypatch.setattr(identity, "get_user_by_id", fake_get_user_by_id)
     monkeypatch.setattr(identity, "get_group_names", fake_group_names)

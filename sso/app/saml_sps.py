@@ -1,7 +1,9 @@
 """SAML SP 등록부.
 
-backend 의 OAUTH_CLIENTS_JSON 과 동일한 정적 등록 방식이다. 환경 변수 SAML_SPS_JSON 에
-SP entityID 를 키로 하는 JSON 객체를 지정한다.
+출처는 두 곳이다.
+  .env          환경 변수 SAML_SPS_JSON. backend 의 OAUTH_CLIENTS_JSON 과 동일한 정적 등록 방식이다
+  관리 화면     backend 의 sso_apps 표(관리 › 보안·SSL › SSO 앱). 읽기 전용으로 조회하며 .env 의 같은 항목보다 우선한다
+항목의 형식은 같다. SAML_SPS_JSON 에는 SP entityID 를 키로 하는 JSON 객체를 지정한다. 전체 키는 sso/README.md 참고.
 
     {
       "https://sp.example.com/saml/metadata": {
@@ -18,13 +20,15 @@ SP entityID 를 키로 하는 JSON 객체를 지정한다.
 등록되지 않은 SP 의 요청은 오류 화면(HTTP 400)으로 종료한다. 요청에 포함된 주소로
 리디렉션하지 않는다 — 미등록 SP 로 응답을 전송하면 공개 리디렉터가 된다.
 
-설정 오류는 기동 시점에 예외로 처리한다. 잘못된 항목을 오류 표시 없이 건너뛰면 등록한 SP 가
-동작하지 않는 원인을 파악할 수 없다.
+.env 의 설정 오류는 기동 시점에 예외로 처리한다. 잘못된 항목을 오류 표시 없이 건너뛰면 등록한 SP 가
+동작하지 않는 원인을 파악할 수 없다. 관리 화면의 항목은 저장할 때 검사하므로, 읽을 수 없는 행은 로그를 남기고 제외한다.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import logging
 from dataclasses import dataclass
 from urllib.parse import urlparse
 from xml.sax.saxutils import escape, quoteattr
@@ -47,6 +51,11 @@ NAME_ID_FORMATS = {
 # Artifact 는 지원하지 않는다. 따라서 ACS 바인딩은 HTTP-POST 만 지원한다.
 _ACS_BINDINGS = {"http-post": BINDING_HTTP_POST, BINDING_HTTP_POST.lower(): BINDING_HTTP_POST}
 
+# 속성 매핑의 원천 — backend 의 app/auth/sso_apps.py ATTRIBUTE_SOURCES 와 같다
+ATTRIBUTE_SOURCES = ("username", "email", "display_name", "first_name", "last_name", "groups")
+
+logger = logging.getLogger(__name__)
+
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
@@ -65,6 +74,17 @@ class ServiceProvider:
     name_id_format: str
     allow_idp_initiated: bool
     display_name: str
+    # 추가로 전송할 속성 ((이름, 원천), …). 이름이 같은 기본 속성은 이 값으로 대체한다
+    attribute_map: tuple = ()
+    # 2단계 인증을 거친 세션에 사용할 인증 등급(app/authn_context.py)
+    mfa_authn_context: str | None = None
+    # 알 수 없는 인증 등급만 요구하는 요청을 거부한다
+    strict_authn_context: bool = False
+    # 요청이 지정한 사용자(login_hint·Subject)와 로그인된 사용자가 다르면 다시 로그인하게 한다
+    honor_login_hint: bool = False
+    # 아래는 관리 화면에 등록한 SP 에만 적용된다. 접근 허용 그룹은 그룹 id 이며 "admin" 은 관리자를 의미한다
+    registered: bool = False
+    allowed_groups: tuple = ()
 
     @property
     def cert_body(self) -> str | None:
@@ -181,7 +201,31 @@ def _parse_one(entity_id: str, cfg) -> ServiceProvider:
         name_id_format=name_id_format,
         allow_idp_initiated=_check_bool(cfg.get("allow_idp_initiated"), "allow_idp_initiated", entity_id, False),
         display_name=display_name,
+        attribute_map=_check_attribute_map(cfg.get("attribute_map"), entity_id),
+        mfa_authn_context=_check_class_ref(cfg.get("mfa_authn_context"), entity_id),
+        strict_authn_context=_check_bool(cfg.get("strict_authn_context"), "strict_authn_context", entity_id, False),
+        honor_login_hint=_check_bool(cfg.get("honor_login_hint"), "honor_login_hint", entity_id, False),
     )
+
+
+def _check_attribute_map(value, entity_id: str) -> tuple:
+    if not value:
+        return ()
+    if not isinstance(value, dict) or any(
+            not name or len(name) > 256 or any(c in name for c in "<>\"'& \t\r\n") or src not in ATTRIBUTE_SOURCES
+            for name, src in value.items()):
+        raise SpConfigError(
+            f"SP {entity_id!r}: attribute_map 은 {{속성 이름: 원천}} 형식이며 원천은 {'·'.join(ATTRIBUTE_SOURCES)} 중 하나여야 합니다"
+        )
+    return tuple(value.items())
+
+
+def _check_class_ref(value, entity_id: str) -> str | None:
+    if not value:
+        return None
+    if not isinstance(value, str) or len(value) > 512 or any(c.isspace() for c in value):
+        raise SpConfigError(f"SP {entity_id!r}: mfa_authn_context 는 URI 문자열이어야 합니다")
+    return value
 
 
 def load_sps(raw: str) -> dict[str, ServiceProvider]:
@@ -199,4 +243,20 @@ def load_sps(raw: str) -> dict[str, ServiceProvider]:
         if not isinstance(entity_id, str) or not entity_id.strip() or entity_id != entity_id.strip():
             raise SpConfigError(f"SP entityID {entity_id!r} 가 비어 있거나 앞뒤 공백을 포함합니다")
         out[entity_id] = _parse_one(entity_id, cfg)
+    return out
+
+
+def merge_registry(env: dict[str, ServiceProvider], rows: list[dict]) -> dict[str, ServiceProvider]:
+    """.env 의 SP 에 관리 화면의 등록부(sso_apps 행)를 합친다. 끈 행은 같은 entityID 의 .env 항목도 제외한다."""
+    out = dict(env)
+    for row in rows:
+        eid = row["entity_id"]
+        out.pop(eid, None)
+        if not row["enabled"]:
+            continue
+        try:
+            sp = _parse_one(eid, {**json.loads(row["config"]), "display_name": row["name"]})
+            out[eid] = dataclasses.replace(sp, registered=True, allowed_groups=tuple(json.loads(row["allowed_groups"])))
+        except (SpConfigError, ValueError, TypeError) as exc:
+            logger.error("관리 화면에 등록된 SP 를 읽을 수 없어 제외함: %s", exc)
     return out

@@ -3,7 +3,8 @@
   GET       /sso/saml/metadata   IdP 메타데이터
   GET|POST  /sso/saml/sso        AuthnRequest 수신(HTTP-Redirect·HTTP-POST), IdP 개시(?sp=)
   GET       /sso/saml/continue   로그인 후 보류 요청 재개
-  GET|POST  /sso/saml/slo        SP 개시 LogoutRequest 수신
+  GET|POST  /sso/saml/slo        SP 개시 LogoutRequest 수신, 전파한 LogoutRequest 의 응답 수신
+  POST      /sso/saml/logout     IdP 개시 단일 로그아웃(워크스페이스의 로그아웃)
 
 인증은 backend 가 수행한다(app/identity.py). 세션이 없으면 보류 요청을 서명 토큰에 담아
 backend 로그인 화면으로 보내고, 로그인 후 /continue 로 복귀하여 응답을 발급한다.
@@ -19,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import html
+import json
 import logging
 import secrets
 import time
@@ -32,11 +34,11 @@ from saml2.saml import NAMEID_FORMAT_EMAILADDRESS, NAMEID_FORMAT_PERSISTENT
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app import identity
+from app import authn_context, identity
 from app.config import settings
 from app.identity import SESSION_COOKIE, get_db
 from app.saml_idp import SamlIdp, SamlRequestError, decoded_redirect_params
-from app.saml_sps import ServiceProvider, load_sps
+from app.saml_sps import ServiceProvider, load_sps, merge_registry
 
 logger = logging.getLogger(__name__)
 
@@ -51,27 +53,59 @@ PENDING_MAX_AGE = 600
 MAX_RELAY_STATE = 2048
 MAX_FORM_BODY = 512 * 1024
 
+# 관리 화면의 등록부와 설정을 다시 읽는 주기(초)
+REFRESH_SECONDS = 10.0
+
 _idp: SamlIdp | None = None
+_state: dict = {"checked": 0.0, "rows": [], "slo": False, "mfa_grade": False}
+
+
+def _build(sps: dict[str, ServiceProvider]) -> SamlIdp:
+    return SamlIdp(
+        entity_id=settings.entity_id,
+        base_url=settings.base_url,
+        data_dir=settings.sso_data_dir,
+        xmlsec_binary=settings.xmlsec_binary,
+        sps=sps,
+    )
 
 
 def get_idp() -> SamlIdp:
-    """IdP 인스턴스(최초 사용 시 생성). SP 등록부는 env 로 고정되므로 프로세스 수명 동안 유지한다."""
+    """IdP 인스턴스(최초 사용 시 .env 의 등록부로 생성). 요청 처리에는 관리 화면의 등록부를 포함하는 current_idp 를 사용한다."""
     global _idp
     if _idp is None:
-        _idp = SamlIdp(
-            entity_id=settings.entity_id,
-            base_url=settings.base_url,
-            data_dir=settings.sso_data_dir,
-            xmlsec_binary=settings.xmlsec_binary,
-            sps=load_sps(settings.saml_sps_json),
-        )
+        _idp = _build(load_sps(settings.saml_sps_json))
     return _idp
+
+
+async def current_idp(db: AsyncSession) -> SamlIdp:
+    """.env 와 관리 화면의 등록부를 합친 IdP. REFRESH_SECONDS 마다 다시 읽고, 등록부가 바뀐 경우에만 다시 생성한다."""
+    global _idp
+    now = time.monotonic()
+    if _idp is not None and _state["checked"] and now - _state["checked"] < REFRESH_SECONDS:
+        return _idp
+    _state["checked"] = now
+    rows = await identity.get_saml_registry(db)
+    if rows is None:
+        return get_idp()
+    _state["slo"] = await identity.get_system_setting(db, "sso.saml.slo") == "true"
+    _state["mfa_grade"] = await identity.get_system_setting(db, "sso.saml.mfa_authn_context") == "true"
+    if _idp is None or rows != _state["rows"]:
+        sps = merge_registry(load_sps(settings.saml_sps_json), rows)
+        try:
+            _idp = await run_in_threadpool(_build, sps)
+            _state["rows"] = rows
+            logger.info("SAML SP 등록부 반영: %d개", len(sps))
+        except Exception:  # noqa: BLE001 — 등록부의 항목 하나 때문에 다른 SP 의 로그인까지 중단하지 않는다
+            logger.exception("SP 등록부를 반영하지 못해 이전 등록부를 유지함")
+    return get_idp()
 
 
 def reset_idp() -> None:
     """테스트용: 설정 변경 후 IdP 를 재생성하게 한다."""
     global _idp
     _idp = None
+    _state.update(checked=0.0, rows=[], slo=False, mfa_grade=False)
 
 
 def _pending_serializer() -> URLSafeTimedSerializer:
@@ -212,17 +246,49 @@ async def _groups_attr(db: AsyncSession, ident: identity.Identity) -> list[str]:
     return out
 
 
-async def _issue(db: AsyncSession, sp: ServiceProvider, info: identity.SessionInfo,
-                 in_response_to: str | None, relay_state: str | None) -> Response:
-    ident = info.identity
+async def _allowed(db: AsyncSession, sp: ServiceProvider, ident: identity.Identity) -> bool:
+    """접근 허용 그룹의 판정 — backend 의 sso_apps.user_allowed 와 같은 규칙."""
+    if not sp.allowed_groups or (ident.is_admin and ADMIN_GROUP_MARKER in sp.allowed_groups):
+        return True
+    return not (await identity.get_group_ids(db, ident.id)).isdisjoint(sp.allowed_groups)
+
+
+def name_id_for(sp: ServiceProvider, ident: identity.Identity) -> str:
+    """SP 에 전달할 NameID. 이메일 형식인데 이메일이 없는 계정이면 빈 문자열."""
     if sp.name_id_format == NAMEID_FORMAT_PERSISTENT:
-        name_id_value = persistent_name_id(ident.id, sp.entity_id)
-    elif sp.name_id_format == NAMEID_FORMAT_EMAILADDRESS:
-        if not ident.email:
-            return _error_page("계정에 이메일 주소가 없어 이 서비스에 로그인할 수 없습니다.")
-        name_id_value = ident.email
-    else:
-        name_id_value = ident.username
+        return persistent_name_id(ident.id, sp.entity_id)
+    return ident.email if sp.name_id_format == NAMEID_FORMAT_EMAILADDRESS else ident.username
+
+
+def split_name(display_name: str) -> tuple[str, str]:
+    """표시 이름 → (이름, 성). 공백이 있으면 첫 단어가 이름, 공백이 없는 한글 이름은 첫 글자가 성이다. 구분할 수 없으면 둘 다 표시 이름이다."""
+    first, _, rest = display_name.strip().partition(" ")
+    if rest:
+        return first, rest.strip()
+    if len(first) >= 2 and all("가" <= ch <= "힣" for ch in first):
+        return first[1:], first[0]
+    return first, first
+
+
+def _mapped_attributes(sp: ServiceProvider, ident: identity.Identity, groups: list[str]) -> dict[str, list[str]]:
+    name = ident.display_name or ident.username
+    first, last = split_name(name)
+    source = {
+        "username": [ident.username], "email": [ident.email] if ident.email else [], "display_name": [name],
+        "first_name": [first], "last_name": [last], "groups": groups,
+    }
+    return {attr: source[src] for attr, src in sp.attribute_map if source[src]}
+
+
+async def _issue(db: AsyncSession, sp: ServiceProvider, info: identity.SessionInfo,
+                 in_response_to: str | None, relay_state: str | None, class_ref: str = authn_context.PPT) -> Response:
+    ident = info.identity
+    if not await _allowed(db, sp, ident):
+        logger.info("SAML 접근 허용 그룹에 속하지 않아 거부 sp=%s user=%s", sp.entity_id, ident.username)
+        return _error_page("이 서비스를 사용할 권한이 없습니다. 관리자에게 문의하십시오.", 403)
+    name_id_value = name_id_for(sp, ident)
+    if not name_id_value:
+        return _error_page("계정에 이메일 주소가 없어 이 서비스에 로그인할 수 없습니다.")
 
     attributes: dict[str, list[str]] = {
         "uid": [ident.username],
@@ -233,8 +299,12 @@ async def _issue(db: AsyncSession, sp: ServiceProvider, info: identity.SessionIn
     groups = await _groups_attr(db, ident)
     if groups:
         attributes["groups"] = groups
+    mapped = _mapped_attributes(sp, ident, groups)
+    # pysaml2 는 속성 이름의 대소문자를 구분하지 않으므로 이름이 같은 기본 속성은 제외한다
+    lowered = {k.lower() for k in mapped}
+    attributes = {**{k: v for k, v in attributes.items() if k.lower() not in lowered}, **mapped}
 
-    idp = get_idp()
+    idp = await current_idp(db)
     # xmlsec1 하위 프로세스를 두 번(어설션·응답 서명) 호출하므로 이벤트 루프 외부에서 실행한다.
     saml_response = await run_in_threadpool(
         idp.create_authn_response,
@@ -243,8 +313,9 @@ async def _issue(db: AsyncSession, sp: ServiceProvider, info: identity.SessionIn
         name_id_value=name_id_value,
         attributes=attributes,
         authn_instant=info.signed_at,
+        class_ref=class_ref,
     )
-    logger.info("SAML 응답 발급 sp=%s user=%s", sp.entity_id, ident.username)
+    logger.info("SAML 응답 발급 sp=%s user=%s context=%s", sp.entity_id, ident.username, class_ref)
     return _post_form(sp.acs_url, "SAMLResponse", saml_response, relay_state, sp.display_name)
 
 
@@ -252,6 +323,31 @@ def _login_redirect(token: str, *, force: bool) -> RedirectResponse:
     target = f"/sso/saml/continue?p={token}"
     prefix = "/login?force=1&redirect=" if force else "/login?redirect="
     return RedirectResponse(prefix + quote(target, safe=""), status_code=302)
+
+
+async def _decide_and_issue(db: AsyncSession, sp: ServiceProvider, info: identity.SessionInfo, pending: dict) -> Response:
+    """2단계 등록 필수 정책과 SP 가 요구한 인증 등급을 확인하고 발급한다."""
+    if info.mfa_setup_required:
+        return _enroll_redirect(_pending_serializer().dumps(pending), sp, info)
+    # .env 에만 등록되어 있고 인증 등급의 설정이 없는 SP 의 요구는 이전 버전과 같이 처리하지 않는다. 처리하면 등급을 요구하지만 응답의
+    # 등급을 확인하지 않던 기존 연동이 거부될 수 있다
+    aware = sp.registered or _state["mfa_grade"] or sp.mfa_authn_context or sp.strict_authn_context
+    decision = authn_context.decide(pending.get("rac") if aware else None, sp, mfa=info.mfa, mfa_grade=_state["mfa_grade"])
+    if decision.outcome == "ok":
+        return await _issue(db, sp, info, pending.get("rid"), pending.get("rs"), decision.class_ref)
+    if decision.outcome == "stepup" and not pending.get("su"):
+        # 2단계 인증이 필요하다 — 재인증 화면을 거친 후 같은 요청으로 복귀한다
+        target = f"/sso/saml/continue?p={_pending_serializer().dumps({**pending, 'su': 1})}"
+        return RedirectResponse(f"/login?stepup=1&redirect={quote(target, safe='')}", status_code=302)
+    logger.info("SAML 요구된 인증 등급을 충족할 수 없음 sp=%s user=%s", sp.entity_id, info.identity.username)
+    saml = await run_in_threadpool((await current_idp(db)).create_no_authn_context, sp, pending.get("rid"))
+    return _post_form(sp.acs_url, "SAMLResponse", saml, pending.get("rs"), sp.display_name)
+
+
+def _hint_mismatch(sp: ServiceProvider, ident: identity.Identity, hints: list[str]) -> bool:
+    """요청이 지정한 사용자가 로그인된 사용자와 다른지 여부(honor_login_hint 를 지정한 SP 만)."""
+    known = {ident.username.lower(), ident.email.lower(), persistent_name_id(ident.id, sp.entity_id)}
+    return sp.honor_login_hint and any(h.lower() not in known for h in hints)
 
 
 def _enroll_redirect(token: str, sp: ServiceProvider, info: identity.SessionInfo) -> RedirectResponse:
@@ -266,8 +362,8 @@ def _enroll_redirect(token: str, sp: ServiceProvider, info: identity.SessionInfo
 
 
 async def _authn(request: Request, db: AsyncSession, sp: ServiceProvider, request_id: str | None,
-                 force_authn: bool, relay_state: str | None) -> Response:
-    pending = {"sp": sp.entity_id, "rid": request_id, "rs": relay_state, "fa": None}
+                 force_authn: bool, relay_state: str | None, rac: dict | None = None, hints: list[str] | None = None) -> Response:
+    pending = {"sp": sp.entity_id, "rid": request_id, "rs": relay_state, "fa": None, **({"rac": rac} if rac else {})}
 
     if force_authn:
         # ForceAuthn: 기존 세션 유무와 무관하게 재로그인을 요구해야 한다.
@@ -286,16 +382,19 @@ async def _authn(request: Request, db: AsyncSession, sp: ServiceProvider, reques
     if info is None:
         token = _pending_serializer().dumps(pending)
         return _login_redirect(token, force=False)
-    if info.mfa_setup_required:
-        return _enroll_redirect(_pending_serializer().dumps(pending), sp, info)
-    return await _issue(db, sp, info, request_id, relay_state)
+    if _hint_mismatch(sp, info.identity, hints or []):
+        # 다른 사용자가 로그인된 브라우저이다. 기존 세션으로 발급하지 않고 ForceAuthn 과 같이 다시 로그인하게 한다
+        logger.info("SAML 요청이 지정한 사용자와 로그인된 사용자가 다름 sp=%s user=%s", sp.entity_id, info.identity.username)
+        pending["fa"] = int(time.time())
+        return _login_redirect(_pending_serializer().dumps(pending), force=True)
+    return await _decide_and_issue(db, sp, info, pending)
 
 
 async def _sp_initiated(request: Request, db: AsyncSession, binding: str, params: dict[str, str]) -> Response:
     saml_request = params.get("SAMLRequest")
     relay_state = _check_relay_state(params.get("RelayState"))
     raw_query = request.scope.get("query_string", b"") if binding == BINDING_HTTP_REDIRECT else None
-    idp = get_idp()
+    idp = await current_idp(db)
     parsed = await run_in_threadpool(
         idp.parse_authn_request,
         binding,
@@ -304,7 +403,8 @@ async def _sp_initiated(request: Request, db: AsyncSession, binding: str, params
         sigalg=params.get("SigAlg") if binding == BINDING_HTTP_REDIRECT else None,
         raw_query=raw_query,
     )
-    return await _authn(request, db, parsed.sp, parsed.request_id, parsed.force_authn, relay_state)
+    hints = [h.strip()[:320] for h in (params.get("login_hint"), params.get("username"), parsed.subject) if h and h.strip()]
+    return await _authn(request, db, parsed.sp, parsed.request_id, parsed.force_authn, relay_state, parsed.requested_authn, hints)
 
 
 # ── 엔드포인트 ──────────────────────────────────────────
@@ -353,7 +453,7 @@ async def _idp_initiated(request: Request, db: AsyncSession, params: dict[str, s
     요청 ID 가 없어 SP 가 응답을 자신의 요청과 대조할 수 없으므로 로그인 CSRF 에 취약하다.
     따라서 기본값은 거부이며, allow_idp_initiated 를 지정한 SP 만 허용한다.
     """
-    sp = get_idp().sps.get(params["sp"])
+    sp = (await current_idp(db)).sps.get(params["sp"])
     if sp is None:
         raise SamlRequestError("등록되지 않은 서비스(SP)입니다")
     if not sp.allow_idp_initiated:
@@ -375,7 +475,7 @@ async def resume(request: Request, p: str = "", db: AsyncSession = Depends(get_d
     if not isinstance(data, dict):
         return _error_page("로그인 요청이 올바르지 않습니다.")
 
-    sp = get_idp().sps.get(data.get("sp") or "")
+    sp = (await current_idp(db)).sps.get(data.get("sp") or "")
     if sp is None:
         return _error_page("등록되지 않은 서비스(SP)입니다.")
 
@@ -386,28 +486,99 @@ async def resume(request: Request, p: str = "", db: AsyncSession = Depends(get_d
     if fa is not None and info.signed_at.timestamp() <= float(fa):
         # 재인증 요청 이전에 생성된 세션 — 재로그인을 요구한다(동일 보류 토큰, 만료 시각도 유지).
         return _login_redirect(p, force=True)
-    if info.mfa_setup_required:
-        return _enroll_redirect(_pending_serializer().dumps(data), sp, info)
-    return await _issue(db, sp, info, data.get("rid"), data.get("rs"))
+    return await _decide_and_issue(db, sp, info, data)
 
 
-async def _slo(request: Request, binding: str, params: dict[str, str]) -> Response:
+# ── 단일 로그아웃 ───────────────────────────────────────
+
+
+def _propagation_page(frames: list[str], next_url: str) -> HTMLResponse:
+    """각 SP 의 LogoutRequest 를 숨은 iframe 으로 전송한 후 next_url 로 이동하는 화면(프런트 채널).
+
+    SP 가 응답하지 않아도 2.5초 후 이동한다. SP 의 쿠키가 SameSite=None 이 아니거나 브라우저가 제3자 쿠키를 차단하면 그 SP 의
+    세션은 유지된다. 이는 프런트 채널 방식의 한계이다.
+    """
+    nonce = secrets.token_urlsafe(16)
+    origins = sorted({f"{u.scheme}://{u.netloc}" for u in map(urlparse, frames)})
+    iframes = "".join(f'<iframe src="{_esc(u)}" title="logout" sandbox="allow-scripts allow-same-origin allow-forms"></iframe>' for u in frames)
+    # </script> 가 포함되어도 스크립트가 끊기지 않도록 "<"를 이스케이프한다
+    target = json.dumps(next_url).replace("<", "\\u003c")
+    body = (
+        "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        f"<title>로그아웃</title><style nonce=\"{nonce}\">{_PAGE_STYLE}a{{color:#93c5fd}}iframe{{display:none}}</style></head>"
+        f'<body><main><p>연결된 서비스에서 로그아웃하는 중입니다.</p><p><a href="{_esc(next_url)}">계속</a></p>{iframes}</main>'
+        f'<script nonce="{nonce}">setTimeout(function(){{window.location.replace({target})}},{2500 if frames else 0})</script></body></html>'
+    )
+    return HTMLResponse(body, headers={
+        "Content-Security-Policy": (
+            f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; frame-src {' '.join(origins) or chr(39) + 'none' + chr(39)}; "
+            "form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+        ),
+        "Cache-Control": "no-store",
+    })
+
+
+async def _logout_frames(db: AsyncSession, ident: identity.Identity, exclude: str | None = None) -> list[str]:
+    """slo_url 이 있는 SP 마다 서명된 LogoutRequest 의 주소."""
+    idp = await current_idp(db)
+    out: list[str] = []
+    for sp in idp.sps.values():
+        name_id = name_id_for(sp, ident)
+        if not sp.slo_url or sp.entity_id == exclude or not name_id or not await _allowed(db, sp, ident):
+            continue
+        try:
+            out.append(await run_in_threadpool(idp.create_logout_request, sp, name_id))
+        except Exception as exc:  # noqa: BLE001 — SP 하나의 실패로 전체 로그아웃을 중단하지 않는다
+            logger.warning("LogoutRequest 생성 실패 sp=%s: %s", sp.entity_id, type(exc).__name__)
+    return out
+
+
+def _same_origin(request: Request) -> bool:
+    u, mine = urlparse(request.headers.get("origin") or request.headers.get("referer") or ""), urlparse(settings.base_url)
+    return (u.scheme, u.netloc.lower()) == (mine.scheme, mine.netloc.lower())
+
+
+@router.post("/logout")
+async def idp_initiated_logout(request: Request, db: AsyncSession = Depends(get_db)) -> Response:
+    """IdP 개시 단일 로그아웃 — 워크스페이스에서 로그아웃하면 화면이 이 주소로 폼을 전송한다(같은 출처만 허용).
+
+    워크스페이스 세션을 종료하고 모든 SP 에 LogoutRequest 를 전송한 후 로그인 화면으로 이동한다. 설정이 꺼져 있으면 세션만 종료한다.
+    """
+    if not _same_origin(request):
+        return _error_page("다른 사이트에서 전송한 로그아웃 요청은 처리하지 않습니다.", 403)
+    await current_idp(db)
+    cookie = request.cookies.get(SESSION_COOKIE)
+    info = await identity.resolve_session_info(db, cookie)
+    if info is not None and not await identity.revoke_backend_session(info.sid, info.identity.id):
+        # 세션이 유지되는데 로그아웃된 것처럼 표시하지 않는다
+        return _error_page("로그아웃하지 못했습니다. 워크스페이스로 돌아가 다시 시도하십시오.", 503)
+    ident = info.identity if info else await identity.resolve_logout_identity(db, cookie)
+    frames = await _logout_frames(db, ident) if ident and _state["slo"] else []
+    logger.info("IdP 개시 로그아웃 user=%s 전파=%d", ident.username if ident else "-", len(frames))
+    resp = _propagation_page(frames, "/login")
+    resp.delete_cookie(SESSION_COOKIE, path="/")
+    return resp
+
+
+async def _slo(request: Request, db: AsyncSession, binding: str, params: dict[str, str]) -> Response:
     """SP 개시 단일 로그아웃.
 
-    제한 사항: ws-sso 는 워크스페이스(backend) 세션을 종료할 수 없다. backend 의 내부 API
-    (backend/app/auth/internal_router.py)에 세션 폐기 엔드포인트가 없으며, 서비스 간 쓰기 경로를
-    여기서 새로 만들지 않는다. 따라서 요청을 검증한 후 PartialLogout 상태로 응답만 한다.
-    워크스페이스 로그아웃은 사용자가 별도로 수행해야 한다.
+    관리 화면의 "SAML 단일 로그아웃"(sso.saml.slo)이 꺼져 있으면 요청을 검증한 후 PartialLogout 으로 응답만 한다. 켜져 있으면 다음
+    조건을 모두 충족할 때 워크스페이스 세션을 종료하고 다른 SP 에도 전파한 후 Success 로 응답한다.
+      - SP 의 인증서로 요청의 서명을 검증했다. 서명이 없는 요청은 누구나 생성할 수 있다(로그아웃 CSRF)
+      - 브라우저의 세션이 요청의 NameID 가 가리키는 사용자의 세션이다. HTTP-POST 바인딩에는 SameSite=Lax 쿠키가 포함되지 않으므로
+        세션을 종료하려면 SP 가 HTTP-Redirect 를 사용해야 한다
     """
     if params.get("SAMLResponse") and not params.get("SAMLRequest"):
-        # IdP 는 SP 로 LogoutRequest 를 전송하지 않으므로 LogoutResponse 를 수신할 일이 없다.
-        raise SamlRequestError("이 IdP 는 로그아웃 응답을 받지 않습니다")
+        # 전파한 LogoutRequest 에 대한 SP 의 응답(숨은 iframe). 결과에 따라 달라지는 동작이 없으므로 해석하지 않는다
+        return HTMLResponse("<!doctype html><title>logout</title>", headers={"Cache-Control": "no-store"})
     saml_request = params.get("SAMLRequest")
     if not saml_request:
         raise SamlRequestError("SAML 로그아웃 요청이 없습니다")
     relay_state = _check_relay_state(params.get("RelayState"))
     raw_query = request.scope.get("query_string", b"") if binding == BINDING_HTTP_REDIRECT else None
-    idp = get_idp()
+    idp = await current_idp(db)
     sp, msg = await run_in_threadpool(
         idp.parse_logout_request,
         binding,
@@ -418,27 +589,41 @@ async def _slo(request: Request, binding: str, params: dict[str, str]) -> Respon
     )
     if not sp.slo_url:
         raise SamlRequestError("이 서비스에는 로그아웃 응답 주소(slo_url)가 등록되어 있지 않습니다")
-    out = await run_in_threadpool(idp.create_logout_response, sp, msg, binding, relay_state)
-    logger.info("SAML SLO 응답 sp=%s (워크스페이스 세션은 유지)", sp.entity_id)
-    if out["binding"] == BINDING_HTTP_REDIRECT:
-        return RedirectResponse(out["location"], status_code=302, headers={"Cache-Control": "no-store"})
-    return _post_form(out["url"], "SAMLResponse", out["saml"], relay_state, sp.display_name)
+    full = False
+    frames: list[str] = []
+    if _state["slo"] and sp.cert_pem and binding == BINDING_HTTP_REDIRECT:
+        info = await identity.resolve_session_info(db, request.cookies.get(SESSION_COOKIE))
+        name_id = (getattr(getattr(msg, "name_id", None), "text", None) or "").strip()
+        if info is not None and name_id and name_id == name_id_for(sp, info.identity):
+            full = await identity.revoke_backend_session(info.sid, info.identity.id)
+            frames = await _logout_frames(db, info.identity, exclude=sp.entity_id) if full else []
+    out = await run_in_threadpool(idp.create_logout_response, sp, msg, binding, relay_state, full=full)
+    logger.info("SAML SLO 응답 sp=%s 세션 종료=%s 전파=%d", sp.entity_id, full, len(frames))
+    if out["binding"] != BINDING_HTTP_REDIRECT:
+        return _post_form(out["url"], "SAMLResponse", out["saml"], relay_state, sp.display_name)
+    if frames:
+        resp: Response = _propagation_page(frames, out["location"])
+    else:
+        resp = RedirectResponse(out["location"], status_code=302, headers={"Cache-Control": "no-store"})
+    if full:
+        resp.delete_cookie(SESSION_COOKIE, path="/")
+    return resp
 
 
 @router.get("/slo")
-async def slo_redirect(request: Request) -> Response:
+async def slo_redirect(request: Request, db: AsyncSession = Depends(get_db)) -> Response:
     try:
         params = decoded_redirect_params(request.scope.get("query_string", b""))
-        return await _slo(request, BINDING_HTTP_REDIRECT, params)
+        return await _slo(request, db, BINDING_HTTP_REDIRECT, params)
     except (SamlRequestError, UnicodeDecodeError) as exc:
         msg = str(exc) if isinstance(exc, SamlRequestError) else "요청 매개변수가 올바르지 않습니다."
         return _error_page(msg)
 
 
 @router.post("/slo")
-async def slo_post(request: Request) -> Response:
+async def slo_post(request: Request, db: AsyncSession = Depends(get_db)) -> Response:
     try:
         params = await _read_form(request)
-        return await _slo(request, BINDING_HTTP_POST, params)
+        return await _slo(request, db, BINDING_HTTP_POST, params)
     except SamlRequestError as exc:
         return _error_page(str(exc))

@@ -12,7 +12,7 @@ import { Room, RoomEvent, Track, type Participant, type RemoteTrack, type Remote
 import { UiButton, UiIcon, UiIconButton, UiMenu, UiStatusDot, UiTooltip, addToast } from '@jw/ui'
 import type { RemoteApi, RemoteLivekit } from './api'
 import { fmtDuration, hasKey, type T } from './i18n'
-import { decodeHost, encode, fmtRate, isLossy, isReleaseCombo, keyMsg, mouseButton, pointerToRatio, QUALITY_MODES, qualityOf, summarizeStats, TOPIC, wheel, type HostMsg, type QualityMode, type SpecialKey, type StreamStats, type ViewerMsg } from './protocol'
+import { ClipboardRequest, decodeHost, encode, fmtRate, isLossy, isReleaseCombo, keyMsg, mouseButton, pointerToRatio, QUALITY_MODES, qualityOf, summarizeStats, TOPIC, wheel, type HostMsg, type QualityMode, type SpecialKey, type StreamStats, type ViewerMsg } from './protocol'
 
 /** 선택한 화질은 이 브라우저에 저장한다(다음 접속에도 적용) */
 const Q_KEY = 'rd.quality'
@@ -60,6 +60,7 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
   const stageRef = useRef<HTMLDivElement | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const roomRef = useRef<Room | null>(null)
+  const clipRequest = useRef(new ClipboardRequest())
   const peerRef = useRef('')
   const trackRef = useRef<RemoteVideoTrack | null>(null)
   const heldKeys = useRef<Set<string>>(new Set())
@@ -114,6 +115,8 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
       if (status === 'ended' || status === 'expired' || status === 'denied') setPhase('ended')
       return false
     }
+    clipRequest.current.cancel()
+    setHostClip(null)
     peerRef.current = info.peer_identity
     try { await roomRef.current?.disconnect() } catch { /* 이전 방 */ }
     const room = new Room({ adaptiveStream: false, dynacast: false })
@@ -129,12 +132,17 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
       if (trackRef.current === track) trackRef.current = null
     })
     room.on(RoomEvent.DataReceived, (payload: Uint8Array, participant?: Participant, _k?: unknown, topic?: string) => {
-      if (topic !== TOPIC || participant?.identity !== peerRef.current) return
+      if (closingRef.current || roomRef.current !== room || topic !== TOPIC || participant?.identity !== peerRef.current) return
       const m: HostMsg | null = decodeHost(payload)
       if (!m) return
       if (m.t === 'info') { setMons(m.mons); setCurMon(m.cur); setHostQ(m.q != null) }
       else if (m.t === 'q') setHostQ(true)
-      else if (m.t === 'clip') void navigator.clipboard.writeText(m.text).then(() => addToast('success', t('clip.copied')), () => setHostClip(m.text))
+      // [받기]를 누른 뒤 10초 안의 첫 응답만 받는다. 요청하지 않은 'clip' 은 버린다(SEC-07).
+      // 받은 값은 곧바로 내 클립보드에 쓰고, 브라우저가 막으면 미리보기로 남겨 직접 복사하게 한다.
+      else if (m.t === 'clip' && clipRequest.current.consume()) {
+        const text = m.text
+        void navigator.clipboard.writeText(text).then(() => addToast('success', t('clip.copied')), () => setHostClip(text))
+      }
       else if (m.t === 'state') setHostState(m.s)
       else if (m.t === 'err') addToast('warning', hasKey(`err.${m.code}`) ? t(`err.${m.code}`) : t('err.generic'))
     })
@@ -156,6 +164,8 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
   // ── E: 끊김 → 재연결(최대 5회) ──
   const attempt = useRef<(n: number) => void>(() => {})
   const lost = useCallback(async () => {
+    clipRequest.current.cancel()
+    setHostClip(null)
     uncapture()
     attempt.current(1)
   }, [uncapture])
@@ -411,7 +421,11 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
           />
           {sep}
           <UiIconButton icon="upload" label={t('viewer.clipSend')} disabled={phase !== 'live'} onClick={() => void sendClipboard()} />
-          <UiIconButton icon="download" label={t('viewer.clipRecv')} disabled={phase !== 'live'} onClick={() => send({ t: 'clipreq' })} />
+          <UiIconButton icon="download" label={t('viewer.clipRecv')} disabled={phase !== 'live'} onClick={() => {
+            setHostClip(null)
+            clipRequest.current.begin()
+            send({ t: 'clipreq' })
+          }} />
           {sep}
           <UiIconButton icon="minimize-2" label={t('viewer.fit')} pressed={fit} onClick={() => setFit(true)} />
           <UiIconButton icon="scan" label={t('viewer.actual')} pressed={!fit} onClick={() => setFit(false)} />
@@ -465,10 +479,11 @@ export function RemoteViewer({ api, t, request, onClose }: { api: RemoteApi; t: 
         </div>
       )}
 
-      {hostClip != null && (
+      {phase === 'live' && hostClip != null && (
         <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 16px 0' }}>
           <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 10, background: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', fontSize: 13 }}>
             <span>{t('clip.received', { n: hostClip.length })}</span>
+            <pre dir="auto" style={{ margin: 0, maxWidth: '35vw', maxHeight: 96, overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{hostClip}</pre>
             <UiButton size="xs" variant="secondary" onClick={() => void takeHostClip()}>{t('clip.copy')}</UiButton>
             <UiButton size="xs" variant="ghost" onClick={() => setHostClip(null)}>{t('clip.dismiss')}</UiButton>
           </div>

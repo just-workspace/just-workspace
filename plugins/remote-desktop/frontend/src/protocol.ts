@@ -199,3 +199,23 @@ export function fmtRate(kbps: number | null): string | null {
   if (kbps == null) return null
   return kbps >= 1000 ? `${(kbps / 1000).toFixed(kbps >= 10_000 ? 0 : 1)} Mbps` : `${kbps} kbps`
 }
+
+
+/** 한 번의 받기 요청에 첫 응답만 허용한다. 방을 바꾸거나 종료하면 대기를 취소한다. */
+export class ClipboardRequest {
+  private deadline = 0
+
+  begin(now = performance.now()) {
+    this.deadline = now + 10_000
+  }
+
+  cancel() {
+    this.deadline = 0
+  }
+
+  consume(now = performance.now()): boolean {
+    const pending = now < this.deadline
+    this.cancel()
+    return pending
+  }
+}

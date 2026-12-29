@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeHost, encode, fmtRate, isLossy, isReleaseCombo, keyMsg, mouseButton, pointerToRatio, qualityOf, summarizeStats, wheel, MAX_CLIP } from './protocol'
+import { ClipboardRequest, decodeHost, encode, fmtRate, isLossy, isReleaseCombo, keyMsg, mouseButton, pointerToRatio, qualityOf, summarizeStats, wheel, MAX_CLIP } from './protocol'
 import { cleanCodeInput, codeFormatOk, joinErrorKind } from './api'
 
 const dec = (b: Uint8Array) => JSON.parse(new TextDecoder().decode(b))
@@ -122,4 +122,18 @@ describe('화질·통계', () => {
     expect(fmtRate(1234)).toBe('1.2 Mbps')
     expect(fmtRate(800)).toBe('800 kbps')
   })
+})
+
+
+it('accepts only one clipboard preview per live request within ten seconds', () => {
+  const request = new ClipboardRequest()
+  expect(request.consume(1)).toBe(false)
+  request.begin(10)
+  expect(request.consume(11)).toBe(true)
+  expect(request.consume(12)).toBe(false)
+  request.begin(20)
+  expect(request.consume(10_020)).toBe(false)
+  request.begin(30_000)
+  request.cancel()
+  expect(request.consume(30_001)).toBe(false)
 })

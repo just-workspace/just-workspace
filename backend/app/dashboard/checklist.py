@@ -60,6 +60,20 @@ async def _exists(db: AsyncSession, stmt) -> bool:
         return False
 
 
+async def _uses_duo(db: AsyncSession, user: User) -> bool:
+    """Duo 로 2단계 인증을 사용하는지 여부 — 필수로 적용되거나 사용자가 기본 수단으로 선택한 경우."""
+    from app.auth import duo
+
+    try:
+        async with db.begin_nested():          # 조회에 실패해도 호출자의 트랜잭션과 객체를 유지한다
+            cfg = await duo.get_config(db)
+            return bool(cfg["enabled"] and (cfg["mode"] == "required" or user.mfa_method == "duo")
+                        and await duo.applies(db, user, cfg))
+    except Exception as e:  # noqa: BLE001
+        logger.debug("Duo 적용 여부를 확인하지 못했습니다: %s", e)
+        return False
+
+
 def _on(module_id: str, blocked: frozenset[str]) -> bool:
     return is_module_enabled(module_id) and module_id not in blocked
 
@@ -111,7 +125,7 @@ async def compute(db: AsyncSession, user: User, blocked: frozenset[str] = frozen
         done["upload_file"] = await _exists(db, select(FileIndex.id).where(FileIndex.scope == uid, FileIndex.is_dir == False))  # noqa: E712
     done["install_app"] = await _exists(db, select(UserDevice.id).where(UserDevice.user_id == uid, UserDevice.revoked_at.is_(None)))
     done["enable_push"] = await _exists(db, select(PushSubscription.id).where(PushSubscription.user_id == uid))
-    done["enable_2fa"] = bool(user.totp_secret)
+    done["enable_2fa"] = bool(user.totp_secret) or await _uses_duo(db, user)
     return done
 
 

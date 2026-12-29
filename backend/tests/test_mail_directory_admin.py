@@ -395,3 +395,59 @@ def test_installer_password_hash_is_supported():
     exec("import base64, hashlib\n" + re.search(r"def ssha512\(.*?\n\n\n", source, re.S).group(0), scope)      # noqa: S102
     stored = scope["ssha512"]("generated-password", "seed")
     assert d.verify_mailbox_password(stored, "generated-password") and not d.verify_mailbox_password(stored, "other")
+
+
+async def test_welcome_mail_waits_for_a_new_mailbox(db, use_mode, server, monkeypatch):  # noqa: F811
+    """계정 파일에 추가한 사서함은 메일서버가 다시 읽은 후에 환영 메일을 보낸다 — 바로 보내면 반송된다. 승인 요청은 대기하지 않는다."""
+    import asyncio
+
+    from app.admin import router as ar
+    from app.mail import mailserver as ms
+
+    async def none(*_a, **_k):
+        return []
+
+    for name in ("app.calendar.service.get_calendars", "app.calendar.service.create_calendar",
+                 "app.contacts.service.get_address_books", "app.contacts.service.create_address_book"):
+        monkeypatch.setattr(name, none)
+    order: list[str] = []
+    ready = asyncio.Event()
+
+    async def wait(email, **_k):
+        await ready.wait()
+        order.append(f"ready {email}")
+        return True
+
+    async def welcome(email, _username):
+        order.append(f"welcome {email}")
+
+    monkeypatch.setattr(ms, "wait_mailbox_ready", wait)
+    monkeypatch.setattr(ar, "_send_welcome_email", welcome)
+    use_mode("off")
+    db.add_all([user("newbie", box=False, active=False), user("other", box=False, active=False)])
+    await db.commit()
+    assert await ar.activate_user(db, await db.get(User, "newbie")) is True
+    assert order == []
+    ready.set()
+    await asyncio.gather(*ar._welcome_tasks)
+    assert order == [f"ready newbie@{D}", f"welcome newbie@{D}"]
+    # 메일 디렉터리 방식에서는 승인과 동시에 수신할 수 있으므로 대기하지 않는다
+    use_mode("on")
+    order.clear()
+    await ar.activate_user(db, await db.get(User, "other"))
+    assert order == [f"welcome other@{D}"]
+
+
+async def test_wait_mailbox_ready_polls_dovecot(monkeypatch):
+    from app.mail import mailserver as ms
+
+    calls: list[list[str]] = []
+
+    def run(cmd, *_a):
+        calls.append(cmd)
+        return (0 if len(calls) == 3 else 67), ""
+    monkeypatch.setattr(ms, "_docker_exec", run)
+    assert await ms.wait_mailbox_ready("a@example.com", interval=0) is True
+    assert calls == [["doveadm", "user", "a@example.com"]] * 3
+    assert await ms.wait_mailbox_ready("a@example.com", timeout=0, interval=0) is False
+    assert await ms.wait_mailbox_ready("--help") is False

@@ -80,6 +80,24 @@ async def create_account(email: str, password: str) -> bool:
     return False
 
 
+async def wait_mailbox_ready(email: str, timeout: float = 60.0, interval: float = 2.0) -> bool:
+    """계정 파일에 추가한 사서함을 dovecot 이 인식할 때까지 대기한다. 시간 안에 인식하면 True.
+
+    `setup email add` 는 계정 파일만 변경하며, dovecot·postfix 는 변경 감지기가 수 초에서 수십 초 후에 다시 읽게 한다.
+    그 전에 수신한 메일은 "User unknown" 으로 반송된다.
+    """
+    if not _EMAIL_RE.match(email or ""):
+        return False
+    deadline = asyncio.get_running_loop().time() + timeout
+    while True:
+        rc, _ = await asyncio.to_thread(_docker_exec, ["doveadm", "user", email])
+        if rc == 0:
+            return True
+        if asyncio.get_running_loop().time() >= deadline:
+            return False
+        await asyncio.sleep(interval)
+
+
 async def delete_account(email: str) -> bool:
     """Delete a mail account from docker-mailserver.
 

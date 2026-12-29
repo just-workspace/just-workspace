@@ -97,3 +97,33 @@ def test_links_point_to_real_frontend_routes():
     assert links["profile_photo"] == "/settings/account"
     assert links["install_app"] == "/api/apps"
     assert links["enable_push"] == "/settings/notifications" and links["enable_2fa"] == "/settings/security"
+
+
+@pytest.mark.asyncio
+async def test_duo_counts_as_two_step_verification(db, monkeypatch):
+    """Duo 가 필수로 적용되거나 사용자가 Duo 를 선택했으면 OTP 앱이 없어도 완료로 판정한다."""
+    from app.auth import duo
+
+    cfg = {"enabled": True, "mode": "optional", "break_glass": []}
+
+    async def get_config(_db):
+        return cfg
+
+    async def applies(_db, user, _cfg):
+        return user.id == "bob"
+
+    monkeypatch.setattr(duo, "get_config", get_config)
+    monkeypatch.setattr(duo, "applies", applies)
+    bob = await db.get(User, "bob")
+
+    async def done():
+        return _done(await cl.get_checklist(user=bob, db=db))["enable_2fa"]
+
+    assert await done() is False              # 선택 정책이며 사용자가 선택하지 않았다
+    bob.mfa_method = "duo"
+    assert await done() is True
+    bob.mfa_method = None
+    cfg["mode"] = "required"
+    assert await done() is True
+    cfg["enabled"] = False
+    assert await done() is False

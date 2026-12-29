@@ -290,8 +290,10 @@ async def sweep(db, force: bool = False) -> int:
             except FileNotFoundError:
                 pass
         old = _now() - KEEP_ROWS
-        await db.execute(delete(AIArtifact).where(AIArtifact.created_at < old))
-        await db.execute(delete(AIArtifactJob).where(AIArtifactJob.created_at < old))
+        # 기본 동작은 호출자 세션의 객체마다 조건을 파이썬으로 평가한다. 시간대가 있는 값과 없는 값이 섞이면 TypeError 가 발생하고,
+        # 아래의 rollback 이 호출자의 객체를 모두 만료시켜 이후의 속성 접근이 실패한다(MissingGreenlet)
+        for model in (AIArtifact, AIArtifactJob):
+            await db.execute(delete(model).where(model.created_at < old).execution_options(synchronize_session=False))
         await db.commit()
     except Exception:  # noqa: BLE001
         logger.warning("[artifacts] sweep failed", exc_info=True)

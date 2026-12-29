@@ -579,3 +579,21 @@ async def test_chat_stream_emits_artifact_and_restores(env, monkeypatch):
     out = await ai_router.get_messages.__wrapped__(env.conv, user=env.alice, db=env.db)
     [m] = [x for x in out["messages"] if x["role"] == "assistant"]
     assert m["artifacts"][0]["artifact"]["id"] == arts_ev[0]["artifact"]["id"]
+
+
+async def test_sweep_does_not_expire_the_callers_objects(db, monkeypatch, tmp_path):  # noqa: F811
+    """오래된 행을 삭제할 때 호출자 세션의 객체를 만료시키지 않는다. 시간대가 없는 값과 있는 값이 섞여 있어도 삭제한다."""
+    monkeypatch.setattr(arts, "file_path", lambda aid: tmp_path / aid)
+    now = arts._now()
+    old = AIArtifactJob(user_id="alice", name="a.zip", kind="docs", status="done", created_at=now - arts.KEEP_ROWS - timedelta(days=1))
+    fresh = AIArtifactJob(user_id="alice", name="a.zip", kind="docs", status="done", created_at=now)
+    naive = AIArtifactJob(user_id="alice", name="a.zip", kind="docs", status="done", created_at=now.replace(tzinfo=None))
+    db.add_all([old, fresh, naive])
+    await db.commit()
+    for o in (fresh, naive):
+        await db.refresh(o)
+    fresh.created_at = now
+    old_id = old.id
+    await arts.sweep(db, force=True)
+    assert fresh.status == "done" and naive.status == "done"      # 만료되었으면 지연 조회가 발생하여 실패한다
+    assert (await db.execute(select(AIArtifactJob.id).where(AIArtifactJob.id == old_id))).first() is None

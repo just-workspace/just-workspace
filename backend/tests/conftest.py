@@ -53,6 +53,9 @@ def _reset_process_caches():
     jwks = sys.modules.get("app.auth.jwks")
     if jwks is not None:
         jwks._cache.update(active=None, all=None, at=0.0, gen=None)
+    artifacts = sys.modules.get("app.ai.artifacts")
+    if artifacts is not None:
+        artifacts._last_sweep = 0.0         # 정리는 프로세스마다 10분에 한 번 실행된다
     gate = sys.modules.get("app.modules.gate")
     if gate is not None:
         gate.invalidate()

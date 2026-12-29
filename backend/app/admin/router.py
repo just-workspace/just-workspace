@@ -367,6 +367,7 @@ async def activate_user(db: AsyncSession, user: User, send_welcome: bool = True)
     # 존재하기만 하면 충분하다. 가입 시점이 아닌 승인 시점에 생성하는 이유는,
     # 승인 전 계정에까지 사서함을 부여하면 스팸 가입자가 본 서버 도메인 주소를 보유하게 되기 때문이다.
     mail_created = True
+    new_account = False
     if await builtin_mailserver_enabled(db):
         from app.mail import directory as mail_directory
         try:
@@ -374,7 +375,7 @@ async def activate_user(db: AsyncSession, user: User, send_welcome: bool = True)
                 from app.mail.mailserver import account_exists, create_account
                 exists = await account_exists(user.email)
                 if not exists:
-                    mail_created = await create_account(user.email, secrets.token_urlsafe(24))
+                    mail_created = new_account = await create_account(user.email, secrets.token_urlsafe(24))
                 await mail_directory.assign_mailbox(db, user, legacy=False)
             else:
                 mail_created = await mail_directory.assign_mailbox(db, user)
@@ -401,13 +402,32 @@ async def activate_user(db: AsyncSession, user: User, send_welcome: bool = True)
         logger.warning("Failed to create default calendar/address book for %s: %s", user.username, e)
 
     if send_welcome:
-        try:
-            await _send_welcome_email(user.email, user.username)
-            logger.info("Welcome email sent to %s", user.email)
-        except Exception as e:
-            logger.warning("Failed to send welcome email to %s: %s", user.email, e)
+        if new_account:
+            # 계정 파일에 추가한 사서함은 메일서버가 파일을 다시 읽을 때까지 수신할 수 없다. 바로 보내면 반송되므로 준비된 후에
+            # 보내며, 승인 요청이 대기하지 않도록 백그라운드에서 처리한다
+            task = asyncio.create_task(_welcome(user.email, user.username, wait=True))
+            _welcome_tasks.add(task)
+            task.add_done_callback(_welcome_tasks.discard)
+        else:
+            await _welcome(user.email, user.username)
 
     return mail_created
+
+
+_welcome_tasks: set[asyncio.Task] = set()
+
+
+async def _welcome(email: str, username: str, wait: bool = False) -> None:
+    try:
+        if wait:
+            from app.mail.mailserver import wait_mailbox_ready
+
+            if not await wait_mailbox_ready(email):
+                logger.warning("Mailbox for %s is not ready yet — sending the welcome email anyway", email)
+        await _send_welcome_email(email, username)
+        logger.info("Welcome email sent to %s", email)
+    except Exception as e:
+        logger.warning("Failed to send welcome email to %s: %s", email, e)
 
 
 # ── POST /api/admin/users/{user_id}/approve — 승인 ──────────

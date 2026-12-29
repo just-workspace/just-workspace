@@ -818,3 +818,43 @@ def test_compose_does_not_see_the_installers_own_version_env(monkeypatch):
     r = SubprocessRunner(binary=sys.executable).run(
         ["-c", "import os;print(os.environ.get('JW_APP_VERSION'), os.environ.get('JW_VERSION'), os.environ.get('JW_HOST_DIR'))"])
     assert r.out.strip() == "None None /opt/just-workspace"
+
+
+# ─── 조치가 필요한 구성(check-config) ───
+
+
+def _config(host, *items):
+    host.runner.on("exec", "ws-backend", "check-config", "--json", out="로그 한 줄\n" + json.dumps(
+        [{"key": k, "vars": v, "text": f"{k} 조치 방법"} for k, v in items], ensure_ascii=False) + "\n")
+
+
+def test_config_warnings_are_shown_but_do_not_stop_the_update(host):
+    mgr = ready(host, "1.0.1")
+    _config(host, ("mail_sender_login", {"login": "it@example.com", "from": "noreply@example.com"}))
+    mgr, job_id = run_to_end(host, mgr, lambda m: m.apply("1.0.1", "now", None))
+    job = mgr.job_raw(job_id)
+    assert job["status"] == "done"
+    detail = {s["id"]: s.get("detail") or {} for s in job["steps"]}
+    want = [{"key": "mail_sender_login", "vars": {"login": "it@example.com", "from": "noreply@example.com"}}]
+    assert detail["preflight"]["warnings"] == want and detail["verify"]["warnings"] == want
+    assert any("조치 방법" in line for line in mgr.read_log(job_id))
+
+
+def test_verify_reports_what_the_old_backend_could_not_check(host):
+    """이전 버전의 backend 에는 명령이 없다 — 새 버전으로 교체한 뒤 확인 단계에서 보고한다."""
+    from app.docker_api import Result
+
+    host.runner.on("exec", "ws-backend", "check-config", fn=lambda a, i: Result(2, "", "invalid choice: 'check-config'")
+                   if host.env_version() == "1.0.0" else json.dumps([{"key": "gitea_token_scopes", "vars": {"scopes": "read:admin"}}]))
+    mgr = ready(host, "1.0.1")
+    mgr, job_id = run_to_end(host, mgr, lambda m: m.apply("1.0.1", "now", None))
+    job = mgr.job_raw(job_id)
+    detail = {s["id"]: s.get("detail") or {} for s in job["steps"]}
+    assert job["status"] == "done" and "warnings" not in detail["preflight"]
+    assert detail["verify"]["warnings"] == [{"key": "gitea_token_scopes", "vars": {"scopes": "read:admin"}}]
+
+
+@pytest.mark.parametrize("out", ["", "not json", "{}", '[1, {"x": 1}]'])
+def test_unreadable_config_check_is_ignored(host, out):
+    host.runner.on("exec", "ws-backend", "check-config", out=out)
+    assert host.manager().config_warnings(lambda _l: None) == []

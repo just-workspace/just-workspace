@@ -14,6 +14,7 @@ Usage:
     python -m app.cli link-gitea kim --login kim-dev    # 기존 계정에 Gitea 계정 지정(--unlink: 해제)
     python -m app.cli oauth-clients [--delete <ID>]     # 동적 등록(DCR)된 OAuth 클라이언트 목록·삭제
     python -m app.cli revoke-oidc-keys --yes            # OIDC 서명 키 즉시 폐기(유출 대응) 후 새 키 생성
+    python -m app.cli check-config                      # 업데이트 후 조치가 필요한 구성(메일 발신 계정·Git 토큰 범위) 확인
     python -m app.cli setup-token                       # 최초 관리자 생성용 설정 토큰 재발급(관리자가 없는 경우에만)
     python -m app.cli configure < settings.json         # DB 에 저장되는 설정 입력(설치 관리자용, 표준 입력 JSON)
     python -m app.cli migrate                           # DB 스키마 변경 단계 적용(실패 시 종료 코드 1)
@@ -694,6 +695,27 @@ def _cmd_verify_audit(args: argparse.Namespace) -> int:
     return 0 if out["ok"] else 1
 
 
+def _cmd_check_config(args: argparse.Namespace) -> int:
+    """조치가 필요한 구성을 출력한다. --json 이면 종료 코드는 항상 0 이다(설치 관리자용)."""
+    from app import advisories
+    from app.db.session import async_session
+
+    async def _go() -> list[dict]:
+        async with async_session() as db:
+            return await advisories.collect(db)
+
+    items = asyncio.run(_go())
+    if args.json:
+        print(json.dumps([{**i, "text": " — ".join(advisories.describe(i))} for i in items], ensure_ascii=False))
+        return 0
+    for item in items:
+        title, body = advisories.describe(item)
+        print(f"[주의] {title}\n  {body}")
+    if not items:
+        print("조치가 필요한 항목이 없습니다")
+    return 1 if items else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="app.cli", description="Workspace CLI")
     sub = parser.add_subparsers(dest="command")
@@ -747,6 +769,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     va = sub.add_parser("verify-audit", help="감사 기록의 해시 체인을 검증한다(문제가 있으면 종료 코드 1)")
     va.set_defaults(func=_cmd_verify_audit)
+
+    cc = sub.add_parser("check-config", help="업데이트 후 조치가 필요한 구성을 확인한다(있으면 종료 코드 1, 변경하지 않음)")
+    cc.add_argument("--json", action="store_true", help="JSON 목록으로 출력한다(종료 코드 0)")
+    cc.set_defaults(func=_cmd_check_config)
 
     st = sub.add_parser("setup-token", help="첫 관리자 만들기용 설정 토큰을 다시 발급한다(관리자가 없을 때만)")
     st.set_defaults(func=_cmd_setup_token)

@@ -158,6 +158,7 @@ info "5/5 backend 가 준비되기를 기다립니다(스키마 변경 단계가
 if wait_backend 300 && docker exec ws-backend python -c \
     "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=5)" 2>/dev/null; then
   ok "업데이트 완료 — $(docker exec ws-backend python -m app.cli schema-version 2>/dev/null | sed 's/^/DB 스키마 버전 /' || true)"
+  docker exec ws-backend python -m app.cli check-config 2>/dev/null || true      # 조치가 필요한 구성 안내
   info "로그: $LOG_FILE"
   exit 0
 fi

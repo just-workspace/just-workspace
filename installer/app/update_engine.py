@@ -959,6 +959,23 @@ class UpdateManager:
         except ValueError:
             return {}
 
+    def config_warnings(self, log) -> list[dict]:
+        """조치가 필요한 구성 — 실행 중인 backend 가 판정한다(`app.cli check-config`). 이 명령이 없는 버전이면 빈 목록.
+
+        `detail.warnings` 의 형식 `{"key", "vars"}` 로 반환하고, 조치 방법은 작업 기록에 남긴다. 주의이며 실패 사유가 아니다.
+        """
+        r = self.docker.exec("ws-backend", ["python", "-m", "app.cli", "check-config", "--json"], timeout=120)
+        try:
+            found = json.loads(r.out.strip().splitlines()[-1]) if r.ok and r.out.strip() else []
+        except ValueError:
+            return []
+        out = []
+        for item in found if isinstance(found, list) else []:
+            if isinstance(item, dict) and isinstance(item.get("key"), str):
+                log(f"주의: {item.get('text') or item['key']}")
+                out.append({"key": item["key"], "vars": item.get("vars") if isinstance(item.get("vars"), dict) else {}})
+        return out
+
     def step_preflight(self, job: dict, step: dict, log) -> None:
         version = job["path"][job["version_index"]]
         manifest = self.manifest(version)
@@ -984,6 +1001,9 @@ class UpdateManager:
         step["detail"].update(schema={"current": current_schema, "target": target_schema,
                                       "changes": bool(target_schema and current_schema and target_schema > current_schema)},
                               plugin_warnings=warnings, free_bytes=free)
+        config = self.config_warnings(log)
+        if config:
+            step["detail"]["warnings"] = config
         log(f"{version}: manifest 검증 통과, 스키마 {current_schema} → {target_schema if target_schema is not None else '?'}, "
             f"여유 공간 {free}")
 
@@ -1377,6 +1397,10 @@ class UpdateManager:
     def step_verify(self, job: dict, step: dict, log) -> None:
         version = job["path"][job["version_index"]]
         self._verify(version, step, log, self.manifest_or_none(version))
+        # 이전 버전의 사전 점검에는 이 판정이 없었을 수 있다 — 새 버전의 backend 로 다시 확인한다
+        config = self.config_warnings(log)
+        if config:
+            step["detail"]["warnings"] = [*step["detail"].get("warnings", []), *config]
 
     # ─── 롤백 · 복원 ───
 

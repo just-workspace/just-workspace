@@ -45,7 +45,7 @@ function flavor(job: UpdateJob): 'auto' | 'manual' | 'beta' {
 }
 
 export function JobView({ jobId, onFinished }: { jobId: string; onFinished?: () => void }) {
-  const { t } = useI18n()
+  const { t, te } = useI18n()
   const navigate = useNavigate()
   useMaintenanceExempt()
   const [job, setJob] = useState<UpdateJob | null>(null)
@@ -179,6 +179,10 @@ export function JobView({ jobId, onFinished }: { jobId: string; onFinished?: () 
     percent: s.detail?.percent ?? null,
   }))
 
+  // 사전 점검과 확인 단계가 같은 항목을 보고할 수 있다 — 항목별로 마지막 값만 표시한다. 문구가 없는 항목은 작업 기록에만 남는다
+  const warnings = [...new Map(job.steps.flatMap(s => s.detail?.warnings ?? []).map(w => [w.key, w])).values()]
+    .filter(w => te(`admin.update.warning.${w.key}.title`))
+
   return (
     <>
       <div className="flex flex-wrap items-start gap-3">
@@ -227,6 +231,12 @@ export function JobView({ jobId, onFinished }: { jobId: string; onFinished?: () 
           <UiCard className="overflow-hidden">
             <StepRows steps={steps} label={t(isUpdate ? 'admin.update.apply.steps' : 'admin.update.rollback.steps')} failure={failure} />
           </UiCard>
+
+          {warnings.map(w => (
+            <UiCallout key={w.key} tone="warning" data-testid={`update-warning-${w.key}`} title={t(`admin.update.warning.${w.key}.title`)}>
+              <span className="break-words">{t(`admin.update.warning.${w.key}.body`, w.vars ?? {})}</span>
+            </UiCallout>
+          ))}
 
           {done && (
             <UiCallout tone="success" role="status" data-testid="update-job-done"

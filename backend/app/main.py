@@ -110,6 +110,23 @@ async def _calendar_subscription_loop():
         await asyncio.sleep(600)
 
 
+async def _advisory_notice():
+    """새 버전의 첫 기동 — 업데이트로 동작이 변경되어 조치가 필요한 구성이 있으면 관리자에게 알린다(버전마다 한 번)."""
+    import logging
+    from app import advisories
+    from app.db.session import async_session as _s
+    from app.jobs.lock import try_acquire
+    from app.version import APP_VERSION
+
+    await asyncio.sleep(90)               # Git·메일 구역의 기동 후
+    try:
+        if await try_acquire("advisories", ttl=600):
+            async with _s() as db:
+                await advisories.notify_once(db, APP_VERSION)
+    except Exception as e:
+        logging.getLogger(__name__).error("Advisory check failed: %s", e)
+
+
 async def _backup_loop():
     """예약 백업 — enabled + 지정 시각(UTC)에 하루 1회 실행 + 보존정책 적용."""
     import logging

@@ -54,6 +54,20 @@ describe('적용 진행', () => {
     expect(screen.queryByTestId('update-failure')).toBeNull()
   })
 
+  it('조치가 필요한 설정은 항목별로 한 번 표시하고, 문구가 없는 항목은 표시하지 않는다', async () => {
+    const j = fx.jobs.done()
+    const vars = { login: 'it@example.com', from: 'noreply@example.com', logins: 'noreply@example.com,it@example.com' }
+    j.steps[0].detail = { warnings: [{ key: 'mail_sender_login', vars }] }
+    j.steps[5].detail = { warnings: [{ key: 'docs_not_ready', vars: {} }, { key: 'mail_sender_login', vars }, { key: 'unknown_key' }] }
+    on('GET', '/jobs/job1', j)
+    await renderUpdate('/admin/update/apply/job1')
+    const box = await screen.findAllByTestId('update-warning-mail_sender_login')
+    expect(box.length).toBe(1)
+    expect(text(box[0])).toContain('MAIL_SYSTEM_LOGINS=noreply@example.com,it@example.com')
+    expect(screen.getByTestId('update-warning-docs_not_ready')).toBeTruthy()
+    expect(screen.queryByTestId('update-warning-unknown_key')).toBeNull()
+  })
+
   it('migrate 전 실패: "이 단계부터 다시"와 "되돌리기" 둘 중 고른다', async () => {
     on('GET', '/jobs/job1', fx.jobs.failedBeforeMigrate())
     on('POST', '/jobs/job1/action', () => { on('GET', '/jobs/job1', fx.jobs.pulling()); return fx.jobs.pulling() })

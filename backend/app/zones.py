@@ -208,6 +208,7 @@ LOOPS: list[tuple[str, str]] = [
     ("calendar", "app.main:_reminder_loop"),                 # 일정 알림
     ("mail", "app.mail.poller:run_poller"),                  # 메일 인박스 폴러(새 메일 이벤트)
     ("core", "app.main:_backup_loop"),                       # 예약 백업
+    ("core", "app.main:_advisory_notice"),                   # 새 버전의 첫 기동 — 조치가 필요한 구성 알림(한 번 실행하고 종료)
     ("meetings", "app.meetings.calls:run_call_state_loop"),  # 채널 통화 상태 대조(웹훅 누락 보정)
     ("core", "app.files.retention:run_retention"),           # 버전·휴지통·업로드 세션 만료 정리
     ("core", "app.db.redis_handoff:run_handoff"),            # 과거 Redis 에만 존재하던 값을 DB 로 이전(기동 후 1회)

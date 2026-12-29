@@ -46,12 +46,14 @@ export type Available =
 export type AvailableUpdate = Extract<Available, { state: 'update' }>
 
 export interface PullImage { name: string; status: 'pending' | 'pulling' | 'done' | 'failed'; percent: number | null }
+/** 실패는 아니나 관리자가 확인해야 하는 항목 — 문구는 admin.update.warning.<key> */
+export interface StepWarning { key: string; vars?: Record<string, unknown> }
 export interface JobStep {
   id: string
   status: StepStatus
   started_at?: string | null
   finished_at?: string | null
-  detail?: { images?: PullImage[]; percent?: number | null }
+  detail?: { images?: PullImage[]; percent?: number | null; warnings?: StepWarning[] }
 }
 export interface UpdateJob {
   id: string

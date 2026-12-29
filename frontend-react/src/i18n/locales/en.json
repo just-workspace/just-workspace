@@ -2238,6 +2238,20 @@
           "body": "It will try again in the next window ({window}). If it fails at the same point, it pauses again."
         }
       },
+      "warning": {
+        "mail_sender_login": {
+          "title": "System mail may be rejected",
+          "body": "The sending account ({login}) is not allowed to send as {from}, so invitation and password reset mail is rejected. Either set the From address to the sending account in Admin › Mail delivery, or add MAIL_SYSTEM_LOGINS={logins} to .env and recreate the mail server container. No action is needed if the From address is an alias of the sending account."
+        },
+        "gitea_token_scopes": {
+          "title": "The Git admin token is missing scopes",
+          "body": "GITEA_TOKEN lacks the {scopes} scope, so Git is limited to read-only access to public repositories for every user. Issue a new token with a Gitea site administrator account and replace it."
+        },
+        "docs_not_ready": {
+          "title": "The document server is not ready yet",
+          "body": "Open a document in a few minutes to check. If it still does not open, see the document server container logs."
+        }
+      },
       "notes": {
         "none": "There's no new version to install right now",
         "version": "Version",

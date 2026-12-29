@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admin import audit
 from app.admin import settings as admin_settings
 from app.admin.router import _client_ip, require_admin, user_status
+from app.auth.schemas import single_address
 from app.config import get_settings
 from app.db.models import AuditLog, User
 from app.db.session import get_db
@@ -44,14 +45,6 @@ BODY_MAX = 5000
 
 PLACEHOLDERS = ("name", "username", "requested_at", "site", "admin")
 _TOKEN = re.compile(r"\{(" + "|".join(PLACEHOLDERS) + r")\}")
-# 주소 하나만 허용한다. 쉼표·공백·꺾쇠·줄바꿈이 있으면 여러 수신자나 다른 머리글로 해석될 수 있다
-_ADDRESS = re.compile(r"[^\s@,;:<>()\[\]\\\"]+@[^\s@,;:<>()\[\]\\\"]+\.[^\s@,;:<>()\[\]\\\"]+")
-
-
-def valid_address(value: str | None) -> str | None:
-    v = (value or "").strip()
-    return v if len(v) <= 255 and _ADDRESS.fullmatch(v) else None
-
 
 def one_line(value: str | None) -> str:
     """머리글에 사용할 값 — 제어문자와 줄바꿈을 공백으로 바꾼다."""
@@ -78,7 +71,7 @@ async def _default_reply_to(db: AsyncSession, admin: User) -> str | None:
 
     if not await admin_settings.builtin_mailserver_enabled(db):
         return None
-    return valid_address(builtin_address(admin))
+    return single_address(builtin_address(admin))
 
 
 class SendIn(BaseModel):
@@ -125,7 +118,7 @@ async def get_identity_mail(user_id: str, admin: User = Depends(require_admin), 
         select(func.max(AuditLog.created_at), func.count(AuditLog.id))
         .where(AuditLog.action == AUDIT_ACTION, AuditLog.resource_id == user.id))).one()
     return {
-        "to": valid_address(user.recovery_email), "status": user_status(user), "template": await _template(db),
+        "to": single_address(user.recovery_email), "status": user_status(user), "template": await _template(db),
         "reply_to": await _default_reply_to(db, admin), "last_sent_at": last, "sent_count": count or 0,
     }
 
@@ -136,10 +129,10 @@ async def send_identity_mail(user_id: str, data: SendIn, request: Request, admin
     user = await _user(db, user_id)
     if user_status(user) != "pending":
         raise HTTPException(status_code=400, detail="승인 대기 중인 사용자에게만 보낼 수 있습니다")
-    to = valid_address(user.recovery_email)
+    to = single_address(user.recovery_email)
     if to is None:
         raise HTTPException(status_code=400, detail="사용할 수 있는 복구 이메일이 없습니다")
-    reply_to = valid_address(data.reply_to)
+    reply_to = single_address(data.reply_to)
     if data.reply_to and data.reply_to.strip() and reply_to is None:
         raise HTTPException(status_code=400, detail="답장 주소의 형식이 올바르지 않습니다")
     subject = one_line(render(data.subject, user, admin))[:SUBJECT_MAX]

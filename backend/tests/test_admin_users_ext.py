@@ -230,6 +230,10 @@ async def test_invites_create_list_revoke(db, monkeypatch):
     assert row.token_hash != token and row.token_hash == ux.token_digest(token)   # 원문은 저장하지 않음
     assert (await ux.find_open_invite(db, token)).id == inv["id"]
 
+    # 여러 주소로 해석될 수 있는 값은 거부한다. 링크 하나가 여러 사람에게 발송된다
+    for bad in ("a@x.com,b@y.com", "a@x.com b@y.com", "a@x.com\nBcc: b@y.com"):
+        with pytest.raises(HTTPException):
+            await ux.create_invites(ux.InviteCreate(emails=[bad]), _Req(), admin=admin, db=db)
     res = await ux.create_invites(ux.InviteCreate(count=2, send_email=False), _Req(), admin=admin, db=db)
     assert len(res["invites"]) == 2 and not any(i["emailed"] for i in res["invites"])
 

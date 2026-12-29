@@ -138,3 +138,32 @@ async def test_template_is_saved_and_cleared(client, sent):
     assert (await client.get(_url(u))).json()["template"] == {"subject": "제목", "body": "본문"}
     r = await client.put("/api/admin/identity-mail/template", json={"subject": "", "body": " "}, headers=web())
     assert r.json() == {"subject": None, "body": None}
+
+
+BAD_ADDRESSES = [
+    "a@x.com,b@y.com", "a@x.com;b@y.com", "a@x.com b@y.com", "kim <a@x.com>", "a@x.com\nBcc: b@y.com", "a\x00@x.com", "a@x.com\tb",
+    '"a"@x.com', "a@b@x.com", "a@localhost", "a@x..com", "@x.com", "a" * 250 + "@x.com",
+]
+
+
+@pytest.mark.parametrize("value", BAD_ADDRESSES)
+def test_registration_profile_and_recovery_accept_one_address_only(value):
+    """인증·재설정 링크가 여러 사람에게 발송되지 않도록 저장하는 모든 경로에서 주소 하나만 허용한다."""
+    from pydantic import ValidationError
+
+    from app.auth.recovery_email import RecoveryEmailRequest
+    from app.auth.schemas import ProfileUpdateRequest, RegisterRequest
+
+    for make in (lambda: RegisterRequest(username="minji", password="Tr0ub4dor&3-horse", display_name="민지", recovery_email=value),
+                 lambda: ProfileUpdateRequest(recovery_email=value), lambda: RecoveryEmailRequest(recovery_email=value)):
+        with pytest.raises(ValidationError):
+            make()
+
+
+def test_ordinary_addresses_are_normalized():
+    from app.auth.schemas import ProfileUpdateRequest, RegisterRequest
+
+    for raw, want in ((" Kim.Lee+tag@Example.CO.KR ", "kim.lee+tag@example.co.kr"), ("o'brien_1@sub.example-a.com",) * 2):
+        assert RegisterRequest(username="minji", password="Tr0ub4dor&3-horse", display_name="민지", recovery_email=raw).recovery_email == want
+        assert ProfileUpdateRequest(recovery_email=raw).recovery_email == want
+    assert ProfileUpdateRequest(display_name="x").recovery_email is None

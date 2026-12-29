@@ -586,9 +586,11 @@ async def create_invites(
         from app.groups.models import Group
         if not await db.get(Group, body.group_id):
             raise HTTPException(status_code=400, detail="그룹을 찾을 수 없습니다")
+    from app.auth.schemas import single_address
     emails = [e.strip() for e in body.emails if e and e.strip()]
     for e in emails:
-        if "@" not in e or len(e) > 255:
+        # 여러 주소로 해석될 수 있는 값은 거부한다. 초대 링크 하나가 여러 사람에게 발송된다
+        if single_address(e) is None:
             raise HTTPException(status_code=400, detail=f"메일 주소 형식이 올바르지 않습니다: {e}")
     expires = datetime.now(timezone.utc) + timedelta(days=body.expires_days)
     made: list[tuple[UserInvite, str]] = []

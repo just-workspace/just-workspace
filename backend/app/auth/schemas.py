@@ -5,6 +5,26 @@ from app.auth import password_policy
 from pydantic import BaseModel, field_validator, Field
 
 
+_ADDRESS = re.compile(r"[^\s@,;:<>()\[\]\\\"\x00-\x20\x7f]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+
+
+def single_address(value: str | None) -> str | None:
+    """이메일 주소 하나이면 앞뒤 공백을 제거한 값, 아니면 None.
+
+    복구 이메일과 초대 메일의 주소는 To 머리글에 그대로 포함된다. 쉼표·세미콜론·공백·꺾쇠·제어 문자가 있으면 여러 수신자로 해석되어
+    인증·재설정·초대 링크가 다른 사람에게도 발송된다. 값을 저장할 때만 검사하며, 이미 저장된 값의 사용에는 적용하지 않는다.
+    """
+    v = (value or "").strip()
+    return v if len(v) <= 254 and _ADDRESS.fullmatch(v) else None
+
+
+def _recovery_address(value: str) -> str:
+    v = single_address(value)
+    if v is None:
+        raise ValueError("올바른 이메일 주소를 하나만 입력하십시오")
+    return v.lower()
+
+
 class UserResponse(BaseModel):
     id: str
     username: str
@@ -76,11 +96,7 @@ class RegisterRequest(BaseModel):
     @field_validator("recovery_email")
     @classmethod
     def validate_recovery_email(cls, v: str) -> str:
-        v = v.strip().lower()
-        # Domain-specific recovery email validation is handled by frontend
-        if "@" not in v or "." not in v.split("@")[-1]:
-            raise ValueError("올바른 이메일 주소를 입력하십시오")
-        return v
+        return _recovery_address(v)
 
     @field_validator("display_name")
     @classmethod
@@ -111,13 +127,7 @@ class ProfileUpdateRequest(BaseModel):
     @field_validator("recovery_email")
     @classmethod
     def validate_recovery_email(cls, v: str | None) -> str | None:
-        if v is None:
-            return v
-        v = v.strip().lower()
-        # Domain-specific recovery email validation is handled by frontend
-        if "@" not in v or "." not in v.split("@")[-1]:
-            raise ValueError("올바른 이메일 주소를 입력하십시오")
-        return v
+        return None if v is None else _recovery_address(v)
 
 
 class ChangePasswordRequest(BaseModel):

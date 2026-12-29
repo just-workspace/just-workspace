@@ -271,9 +271,11 @@ class RecoveryEmailRequest(BaseModel):
             return ""
         # 단일 주소만 허용 — 쉼표·세미콜론·꺾쇠·공백·따옴표·복수의 @ 는 거부한다. To 헤더에 그대로 포함되는 값이므로
         # 복수 주소가 혼입되면 확인 링크가 제3자에게도 송신된다. 판정은 파일 공유 메일과 동일한 규칙(share_email)을 사용한다.
+        # 가입 화면과 같은 규칙(schemas.single_address)도 함께 적용한다.
+        from app.auth.schemas import single_address
         from app.files.share_email import normalize_recipients
         good, _bad = normalize_recipients([v])
-        if len(good) != 1:
+        if len(good) != 1 or single_address(good[0]) is None:
             raise ValueError("올바른 이메일 주소를 하나만 입력하십시오")
         return good[0]
 

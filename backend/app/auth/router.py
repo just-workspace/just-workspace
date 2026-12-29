@@ -494,6 +494,15 @@ async def begin_second_factor(
     }
 
 
+def mask_email(addr: str | None) -> str:
+    """화면에 표시할 주소 — 앞 두 글자와 도메인만 남긴다. 신청자가 주소를 잘못 입력했는지 확인할 수 있는 최소한의 정보이다."""
+    local, at, domain = (addr or "").strip().rpartition("@")
+    if not at or not local:
+        return ""
+    keep = local[:2] if len(local) > 2 else local[:1]
+    return f"{keep}{'*' * max(3, len(local) - len(keep))}@{domain}"
+
+
 @router.post("/login")
 @limiter.limit("10/minute")
 async def login_post(request: Request, body: LoginRequest, db: AsyncSession = Depends(get_db)):
@@ -548,6 +557,17 @@ async def login_post(request: Request, body: LoginRequest, db: AsyncSession = De
         await _audit_login_failure(db, body.username, "bad_credentials", client)
         raise HTTPException(status_code=401, detail="사용자명 또는 비밀번호가 올바르지 않습니다")
     await security_policy.clear_failures(body.username)
+
+    # 승인 대기 중이며 복구 이메일을 인증하지 않은 사용자 — 승인 대기만 안내하면 인증이 필요한 사실과 재발송 방법을 알 수 없다.
+    # 비밀번호가 맞는 경우에만 도달하므로 계정의 상태가 다른 사람에게 노출되지 않는다. 정지된 사용자는 아래의 안내를 유지한다.
+    if (not user.is_active and not user.email_verified and user.recovery_email
+            and user.suspended_at is None and user.last_login_at is None):
+        await _audit_login_failure(db, body.username, "email_unverified", client, user=user)
+        return JSONResponse(status_code=403, content={
+            "detail": f"이메일 인증이 필요합니다. 복구 이메일({mask_email(user.recovery_email)})로 보낸 인증 링크를 여십시오. "
+                      "인증한 후 관리자가 승인하면 로그인할 수 있습니다.",
+            "code": "email_unverified",
+        })
 
     if not user.is_active:
         await _audit_login_failure(db, body.username, "inactive", client, user=user)
@@ -798,7 +818,8 @@ async def register(request: Request, body: RegisterRequest, db: AsyncSession = D
 
     if reg_mode == "open":
         return {"message": "가입이 완료되었습니다. 로그인하십시오."}
-    return {"message": "가입 신청이 완료되었습니다. 복구 이메일로 전송된 인증 링크를 확인하십시오."}
+    return {"message": f"가입 신청이 완료되었습니다. 복구 이메일({mask_email(body.recovery_email)})로 보낸 인증 링크를 여십시오. "
+                       "인증한 후 관리자가 승인하면 로그인할 수 있습니다. 메일이 보이지 않으면 스팸함을 확인하십시오."}
 
 
 # ── GET /api/auth/invites/{token} — 초대 링크 확인(가입 화면 사전 입력) ──

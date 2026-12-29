@@ -95,6 +95,10 @@ async def client():
     from app.main import app
     from app.db.session import engine as app_engine
 
+    # 미들웨어는 첫 요청에서 한 번 생성되어 그 시점의 설정(APP_URL 등)을 보관한다. 첫 요청을 보낸 시험이 설정을 바꾼 상태이면 같은
+    # 프로세스의 이후 시험이 그 값으로 판정되므로(Origin 검사의 403) 시험마다 다시 생성한다
+    app.middleware_stack = None
+
     # lifespan(init_db)은 PostgreSQL 전용 마이그레이션을 실행하므로 생략하고, 테이블만 생성한다
     async with app_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

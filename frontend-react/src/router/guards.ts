@@ -13,8 +13,16 @@ import { getSharedState, setSharedState } from '~/lib/state'
 
 export interface GuardTarget {
   path: string
+  /** 쿼리('?' 포함, 없으면 빈 문자열) — 로그인 후 복귀할 주소에 포함한다 */
+  search?: string
   /** 알려진 라우트와의 일치 여부 */
   matched: boolean
+}
+
+/** 로그인 화면 주소 — 복귀할 주소(경로 + 쿼리)를 redirect 에 포함한다. 대시보드('/')이면 생략한다 */
+export function loginRedirect(to: GuardTarget): string {
+  const back = to.path + (to.search && to.search !== '?' ? to.search : '')
+  return back === '/' ? '/login' : `/login?redirect=${encodeURIComponent(back)}`
 }
 
 /** 앱 시작 시 1회 — 사용자 정보를 먼저 조회한 뒤 첫 화면 표시 */
@@ -52,7 +60,7 @@ export async function authGuard(to: GuardTarget): Promise<string | null> {
   if (!loading && !user && authUncertain()) {
     await fetchUser()
     if (authStore.getState().user) return authGuard(to)
-    if (authUncertain()) return `/login?redirect=${encodeURIComponent(to.path)}`
+    if (authUncertain()) return loginRedirect(to)
   }
 
   // If not loading and no user, check demo mode
@@ -68,7 +76,8 @@ export async function authGuard(to: GuardTarget): Promise<string | null> {
         // Fallback to login page
       }
     }
-    return '/login'
+    // 메일·알림의 링크로 진입한 사용자가 로그인 후 원래 화면으로 이동하도록 한다
+    return loginRedirect(to)
   }
 
   // 관리자 정책(2단계 인증 필수) 적용 대상이나 인증 앱 미등록 상태 → 설정 › 보안으로 리다이렉트
@@ -159,6 +168,32 @@ export async function setupGuard(to: GuardTarget): Promise<string | null> {
   return null
 }
 
+// 모듈 목록의 조회가 실패하거나 지연되면 이 시간 동안 이동마다 다시 대기하지 않는다
+const MODULES_RETRY_MS = 30_000
+// 목록 응답의 대기 상한. $fetch 에는 제한 시간이 없으므로 응답이 지연되면 화면 전환이 함께 중단된다. 초과하면 판정 없이
+// 이동을 허용하고, 요청은 유지하여 뒤늦게 도착한 목록을 저장한다.
+const MODULES_WAIT_MS = 5_000
+let _modulesRetryAt = 0
+let _modulesWaitMs = MODULES_WAIT_MS
+/** 테스트용 */
+export function _resetModuleRetry(waitMs: number = MODULES_WAIT_MS) { _modulesRetryAt = 0; _modulesWaitMs = waitMs }
+
+async function ensureModulesLoaded(): Promise<void> {
+  if (platformStore.getState().loaded || Date.now() < _modulesRetryAt) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const late = await Promise.race([
+      fetchModules().then(() => false),
+      new Promise<boolean>((res) => { timer = setTimeout(() => res(true), _modulesWaitMs) }),
+    ])
+    if (late) _modulesRetryAt = Date.now() + MODULES_RETRY_MS
+  } catch {
+    _modulesRetryAt = Date.now() + MODULES_RETRY_MS
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
 /** 세 가드를 순서대로 실행. 리다이렉트할 주소 또는 null 반환 */
 export async function runGuards(to: GuardTarget): Promise<string | null> {
   await bootAuth()
@@ -167,7 +202,7 @@ export async function runGuards(to: GuardTarget): Promise<string | null> {
   // 주소를 직접 입력해 진입한 첫 이동에서도 판정할 수 있도록, 로그인한 사용자이면 모듈 목록(필요 시 구역 목록 포함)을 먼저 조회한다.
   // 조회 실패(일시 오류) 시 판정을 보류하고 이동을 허용한다.
   if (authStore.getState().user && to.matched) {
-    if (!platformStore.getState().loaded) await fetchModules()
+    await ensureModulesLoaded()
     if (Object.keys(ZONE_ROUTES).some(prefix => under(to.path, prefix))) await fetchAppConfig()
   }
   const m = moduleGuard(to)

@@ -8,6 +8,14 @@
 
 const MAX = 4000
 
+/** 화면 측 오류의 요청 번호(xxxx-xxxx, 16진 8자리) — 서버 요청 번호가 없는 오류에 부여한다 */
+export function clientRequestId(): string {
+  const a = new Uint8Array(4)
+  try { crypto.getRandomValues(a) } catch { for (let i = 0; i < 4; i++) a[i] = Math.floor(Math.random() * 256) }
+  const h = Array.from(a, b => b.toString(16).padStart(2, '0')).join('')
+  return `${h.slice(0, 4)}-${h.slice(4)}`
+}
+
 function text(v: unknown, n: number) {
   return typeof v === 'string' ? v.slice(0, n) : ''
 }

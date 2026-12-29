@@ -106,7 +106,7 @@ export default function AdminZonesPage() {
       if (finished && !stopped) {
         // 활성화된 구역 변경 시 목록, 모듈, 설치된 구역을 다시 수신하여 메뉴에 반영한다
         await load()
-        void fetchModules()
+        fetchModules().catch(() => {})
         void refetchAppConfig()
       }
     }

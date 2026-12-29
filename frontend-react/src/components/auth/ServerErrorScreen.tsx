@@ -12,7 +12,7 @@
 import { useEffect, useState } from 'react'
 import { useI18n } from '~/i18n'
 import { $fetch, errorRequestId } from '~/lib/api'
-import { reportClientError } from '~/lib/clientErrorReport'
+import { clientRequestId, reportClientError } from '~/lib/clientErrorReport'
 import { navigateTo, useRoute } from '~/lib/router'
 import { useSiteConfig } from '~/composables/useSiteConfig'
 import { toast } from '~/composables/useToast'
@@ -25,13 +25,6 @@ import { UiStatusDot } from '~/components/ui/StatusDot'
 export interface AuthServerErrorScreenProps {
   /** 라우터 오류 경계가 전달하는 오류(statusCode·message·data(원래 오류)·cause) */
   error?: { statusCode?: number; message?: string; data?: any; cause?: any } | null
-}
-
-function shortId() {
-  const a = new Uint8Array(4)
-  try { crypto.getRandomValues(a) } catch { for (let i = 0; i < 4; i++) a[i] = Math.floor(Math.random() * 256) }
-  const h = Array.from(a, b => b.toString(16).padStart(2, '0')).join('')
-  return `${h.slice(0, 4)}-${h.slice(4)}`
 }
 
 /**
@@ -80,7 +73,7 @@ export function AuthServerErrorScreen({ error }: AuthServerErrorScreenProps) {
   const { appName, brandLogo } = useSiteConfig()
   const route = useRoute()
 
-  const [requestId] = useState(() => serverRequestId(error) || shortId())
+  const [requestId] = useState(() => serverRequestId(error) || clientRequestId())
   useEffect(() => {
     // 서버 번호가 없는 오류(화면 측)는 동일 번호로 콘솔과 서버 로그(/api/client-error)에 기록한다
     if (!serverRequestId(error)) {

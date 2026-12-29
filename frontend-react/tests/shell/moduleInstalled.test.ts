@@ -44,7 +44,7 @@ describe('모듈 판정', () => {
 
   it('목록 모양이 아닌 답은 받은 것으로 치지 않는다(전부 꺼지지 않게 보류 유지)', async () => {
     api.modules = {}
-    await fetchModules()
+    await expect(fetchModules()).rejects.toThrow()          // 호출하는 쪽이 안내할 수 있도록 오류를 전달한다
     expect(platformStore.getState().loaded).toBe(false)
     expect(isModuleEnabled('mail')).toBe(true)
 

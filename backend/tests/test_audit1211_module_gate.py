@@ -459,3 +459,27 @@ async def test_public_links_ignore_group_limit_but_not_disable(client, clean):
     assert not _module_403(await client.get("/api/files/shared/no-such-token"), "files")
     await _set_enabled("files", False)
     assert _module_403(await client.get("/api/files/shared/no-such-token"), "files")
+
+
+@pytest.mark.asyncio
+async def test_module_list_identifies_bearer_clients(client, clean):
+    """번들 앱은 쿠키 없이 Authorization 만 전송한다 — 허용된 그룹원과 관리자에게는 제한된 모듈도 표시한다(감사 93)."""
+    from app.groups.models import Group, GroupMember, ModuleGrant
+
+    member, other, admin = await make_user(), await make_user(), await make_user(is_admin=True)
+    async with async_session() as s:
+        s.add(Group(id="g-bearer", name="bearer"))
+        await s.commit()
+        s.add_all([GroupMember(group_id="g-bearer", user_id=member.id), ModuleGrant(group_id="g-bearer", module_id="chat")])
+        await s.commit()
+
+    async def listed(user) -> bool:
+        client.cookies.clear()
+        headers = {"Authorization": f"Bearer {_tok(user.id)}"} if user else {}
+        r = await client.get("/api/platform/modules", headers=headers)
+        return "chat" in {m["id"] for m in r.json()["modules"]}
+
+    assert await listed(member) and await listed(admin)
+    assert not await listed(other) and not await listed(None)
+    await _login(client, member)                                   # 쿠키 로그인은 종전과 동일
+    assert "chat" in {m["id"] for m in (await client.get("/api/platform/modules")).json()["modules"]}

@@ -35,6 +35,7 @@ import { prosemirrorJSONToYXmlFragment } from '@tiptap/y-tiptap'
 import * as Y from 'yjs'
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness'
 import { useI18n, i18n } from '~/i18n'
+import { $fetch, errorStatus } from '~/lib/api'
 import { authStore } from '~/composables/useAuth'
 import { addToast } from '~/composables/useToast'
 import { wsUrl, wsProtocols } from '~/lib/runtimeConfig'
@@ -47,6 +48,15 @@ const MSG_AWARENESS = 3
 const MSG_ACCESS = 4
 /** 서버가 "권한 없음" 으로 연결을 종료할 때의 닫힘 코드(backend wiki/collab.py) */
 const CLOSE_FORBIDDEN = 4003
+/** 세션이 폐기되었거나 만료되어 서버가 연결을 종료할 때의 닫힘 코드(backend app/realtime/ws_guard.py) */
+const CLOSE_REVOKED = 4001
+/** 연속으로 4001 로 종료된 경우의 재접속 횟수와 간격 */
+const AUTH_RETRY_MAX = 2
+export const AUTH_RETRY_DELAY_MS = 5000
+/** 접속 자체가 연속으로 거부된 횟수가 이 값에 도달하면 세션을 확인한다(수락 전의 거부는 닫힘 코드가 전달되지 않는다) */
+const REJECT_CHECK = 2
+export const RECONNECT_MS = 3000
+const RECONNECT_MAX_MS = 30_000
 const SEED_ORIGIN = 'seed'
 const REMOTE_ORIGIN = 'remote'
 /** 접속 후 선행 접속자의 상태를 대기하는 시간 — 응답이 없으면 단독 접속으로 간주하고 저장본으로 시드 */
@@ -185,6 +195,11 @@ export function WikiCollabEditor({ pageId, initialContent, readonly, onSave, onC
   const latest = useRef({ initialContent, readonly, onChange, onSave, onUpdateState, pageId })
   latest.current = { initialContent, readonly, onChange, onSave, onUpdateState, pageId }
 
+  // 연속으로 4001 로 종료된 횟수 — 메시지를 수신하면(인증 통과) 초기화한다
+  const authFailuresRef = useRef(0)
+  // 한 번도 열리지 못하고 종료된 연속 횟수
+  const rejectedRef = useRef(0)
+
   function setConn(v: boolean) { connectedRef.current = v; setConnected(v) }
   function setPeerList(v: WikiPeer[]) { peersRef.current = v; setPeers(v) }
   function setEd(v: Editor | null) { editorRef.current = v; setEditor(v) }
@@ -265,8 +280,11 @@ export function WikiCollabEditor({ pageId, initialContent, readonly, onSave, onC
     const socket = new WebSocket(getWsUrl(), wsProtocols())
     socket.binaryType = 'arraybuffer'
     wsRef.current = socket
+    let openedAt = 0
 
     socket.onopen = () => {
+      openedAt = Date.now()
+      rejectedRef.current = 0
       setConn(true)
       // 선행 접속자의 편집을 수신한다(재접속이면 단절 중의 변경분 포함)
       socket.send(frame(MSG_SYNC_REQUEST, Y.encodeStateVector(doc)))
@@ -291,18 +309,30 @@ export function WikiCollabEditor({ pageId, initialContent, readonly, onSave, onC
         if (doc === ydocRef.current) setRevoked('none')
         return
       }
-      // Reconnect after 3s
-      setTimeout(() => {
-        if (ydocRef.current && !ydocRef.current.isDestroyed) {
-          connectWs(doc)
-        }
-      }, 3000)
+      const reconnect = (ms: number) => {
+        setTimeout(() => { if (ydocRef.current === doc && !doc.isDestroyed) connectWs(doc) }, ms)
+      }
+      const revoked = ev?.code === CLOSE_REVOKED
+      // 접속을 유지하다가 종료된 경우는 연속 실패로 집계하지 않는다 — 단독 편집 중에는 수신하는 메시지가 없을 수 있다
+      if (openedAt && Date.now() - openedAt > 10_000) authFailuresRef.current = 0
+      if (revoked) authFailuresRef.current += 1
+      if (!openedAt) rejectedRef.current += 1
+      if (authFailuresRef.current > AUTH_RETRY_MAX) return
+      // 세션이 폐기되었거나 만료되면 접속이 계속 거부된다. 3초마다 반복하지 않고 세션을 먼저 확인한다 — 만료이면(공통 401 처리가
+      // 로그인 화면으로 이동시킨다) 중지하고, 유효하거나 확인할 수 없으면(서버 재시작 중) 간격을 늘려 재접속한다
+      if (revoked || rejectedRef.current >= REJECT_CHECK) {
+        const ms = revoked ? AUTH_RETRY_DELAY_MS : Math.min(RECONNECT_MS * 2 ** (rejectedRef.current - 1), RECONNECT_MAX_MS)
+        $fetch('/api/auth/me').then(() => reconnect(ms), (e) => { if (errorStatus(e) !== 401) reconnect(ms) })
+        return
+      }
+      reconnect(RECONNECT_MS)
     }
 
     socket.onmessage = (event) => {
       try {
         const data = new Uint8Array(event.data)
         if (!data.length) return
+        authFailuresRef.current = 0
         const type = data[0]
         const body = data.subarray(1)
         const awareness = awarenessRef.current

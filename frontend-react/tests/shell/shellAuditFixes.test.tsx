@@ -65,8 +65,24 @@ describe('UiModal — 스크림 클릭', () => {
 
 describe('AppErrorBoundary', () => {
   let spy: ReturnType<typeof vi.spyOn>
-  beforeEach(() => { spy = vi.spyOn(console, 'error').mockImplementation(() => {}); toastStore.setState({ toasts: [] }) })
-  afterEach(() => { spy.mockRestore() })
+  let fetchSpy: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    spy = vi.spyOn(console, 'error').mockImplementation(() => {}); toastStore.setState({ toasts: [] })
+    fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }))
+  })
+  afterEach(() => { spy.mockRestore(); fetchSpy.mockRestore() })
+
+  it('요청 번호를 표시하고 같은 번호로 서버와 콘솔에 기록한다(감사 #92)', () => {
+    function Page(): never { throw new Error('boom-render') }
+    renderInRouter(<AppErrorBoundary scope="app"><Page /></AppErrorBoundary>)
+    const box = screen.getByTestId('error-request-id').querySelector('input') as HTMLInputElement
+    expect(box.value).toMatch(/^[0-9a-f]{4}-[0-9a-f]{4}$/)
+    const call = fetchSpy.mock.calls.find((c: unknown[]) => c[0] === '/api/client-error')
+    const body = JSON.parse(String((call![1] as RequestInit).body))
+    expect(body).toMatchObject({ request_id: box.value, message: 'boom-render' })
+    expect(body.stack).toContain('component stack')
+    expect(spy.mock.calls.some((c: unknown[]) => String(c[0]).includes(`[req ${box.value}]`))).toBe(true)
+  })
 
   it('렌더 오류가 나면 빈 화면이 아니라 오류 타일을 그리고, 다시 시도로 복구한다', () => {
     let broken = true

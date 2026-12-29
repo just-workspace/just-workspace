@@ -83,7 +83,8 @@ export default function AdminModulesPage() {
       if (r.plugin) {
         await $fetch(`/api/admin/plugins/${r.id}`, { method: 'PATCH', body: { enabled: v } })
         setPlugins(list => list.map(x => (x.id === r.id ? { ...x, enabled: v } : x)))
-        await fetchModules()
+        // 전환은 이미 반영되었다 — 목록 재조회의 실패를 전환 실패로 표시하지 않는다
+        await fetchModules().catch(() => {})
       } else {
         await toggleModule(r.id, v)
       }

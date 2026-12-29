@@ -96,7 +96,7 @@ export function buildRoutes(defs: AppRouteDef[] = ROUTES): RouteObject[] {
         const matches = matchRoutes(tree, url.pathname) ?? []
         const leaf = matches[matches.length - 1]
         const matched = !!leaf && !(leaf.route.handle as RouteMeta | undefined)?.notFound
-        const to = await runGuards({ path: url.pathname, matched })
+        const to = await runGuards({ path: url.pathname, search: url.search, matched })
         if (to) throw redirect(to)
         return null
       },

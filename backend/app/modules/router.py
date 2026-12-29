@@ -19,9 +19,11 @@ router = APIRouter(tags=["platform"])
 async def list_modules(request: Request, db: AsyncSession = Depends(get_db)):
     """Return modules with enabled status. 로그인 시 그룹 권한으로 제한 모듈 필터(nav 숨김)."""
     modules = await get_enabled_modules(db)
-    from app.middleware.access_log import _extract_user_id
     from app.groups import service as gs
-    uid = _extract_user_id(request)
+    from app.modules.gate import resolve_user_id
+    # 엔드포인트 인증과 동일한 토큰(쿠키, 없으면 Bearer)으로 식별한다. 쿠키만 확인하면 번들 앱의 사용자가 익명으로 판정되어
+    # 허용된 그룹원·관리자에게도 제한된 모듈이 목록에서 제외되고, 화면의 모듈 가드가 진입을 차단한다.
+    uid = await resolve_user_id(request.scope, db)
     is_admin = False
     if uid:
         u = await db.get(User, uid)
